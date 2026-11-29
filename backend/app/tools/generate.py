@@ -107,7 +107,7 @@ class GenerateBasslineArgs(_MakeArgs):
         description="root = 근음 (기본) · root_fifth = 근음과 5음 번갈아 · octave = 근음과 옥타브 위 번갈아 (디스코 · 하우스) · walking = 워킹 베이스 (재즈, 4분음표)",
     )
     genre: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin"] | None = Field(
-        default=None, description="장르. 말했을 때만 — 킥 자리에 더해 그 장르 반주가 당겨 치는 엇박도 친다 (반주가 베이스 리듬을 따라 치니 장르 느낌이 같이 산다)",
+        default=None, description="장르. 말했을 때만 — 반주가 치는 자리를 같이 친다. 편곡 · 반주를 장르로 깔았으면 \"다른 버전\"에도 같은 장르를 넣어 (빼면 반주와 리듬이 어긋난다)",
     )
 
 

@@ -71,6 +71,22 @@ def test_genre_bass_also_plays_the_comp_spots_and_keys_keep_the_genre_rhythm():
     assert 8 not in {n.start for n in keys.notes} and "소울 당겨 치기" in k.summary  # 7.5박에서 당겨 친 F를 끈다
 
 
+def test_other_versions_keep_bass_and_keys_on_the_same_spots():
+    """"다른 버전"에도 반주 · 베이스가 같은 자리 — 소울 반주 2번 리듬 · 베이스 쿵 - 따 쿵으로 바꿔 27~83%로 떨어졌다.
+    LLM이 베이스 다른 버전에 장르를 빼먹어도 깔린 반주 리듬에서 장르를 읽는다 (팝 · 소울은 여섯 자리 중 다섯이 같다)."""
+    for genre in ("soul", "pop"):
+        p = with_kicks(keys_only(), [b * 4 for b in range(4)])
+        p = run_tool(p, "generate_bassline", {"genre": genre}).project
+        bass_id = p.tracks[-1].id
+        p = run_tool(p, "generate_chords", {"pattern": "stab", "style": genre}).project
+        keys_id = p.tracks[-1].id
+        for tool, args in (("generate_chords", {"pattern": "stab", "style": genre, "track_id": keys_id, "version": 2}),
+                           ("generate_bassline", {"track_id": bass_id, "version": 2})):
+            q = run_tool(p, tool, args).project
+            bass, keys = (next(t for t in q.tracks if t.id == i) for i in (bass_id, keys_id))
+            assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}, (genre, tool)
+
+
 def test_other_version_leaves_the_kick_for_a_set_rhythm():
     p = with_kicks(keys_only(), [b * 4 for b in range(4)])
     made, first = bass_of(p)

@@ -212,6 +212,32 @@ def _line(notes: list[Note], chords: list[ChordSpan], scale: set[int], others: l
     return out
 
 
+def _comp_genre(project: Project, start: float, end: float, bpb: float) -> str | None:
+    """이미 깔린 끊어 치는 반주(치는 자리마다 3음 넘게)가 어느 장르 리듬(GENRE_COMP 첫 리듬)인지. "베이스 다른 버전"에 LLM이
+    장르를 빼먹어도 반주와 같은 자리를 치게. 치는 자리와 그 장르 자리가 서로 가장 많이(8할 넘게) 겹치는 장르, 없으면 None."""
+    if abs(bpb - 4) > 1e-6:
+        return None
+    for t in project.tracks:
+        if t.is_drum or 32 <= t.program <= 39:
+            continue
+        hits: dict[float, int] = {}
+        for n in t.notes:
+            if start - 1e-6 <= n.start < end - 1e-6:
+                hits[round(n.start, 4)] = hits.get(round(n.start, 4), 0) + 1
+        if len(hits) < 4 or median(hits.values()) < 3:
+            continue
+        lo, hi = min(hits), max(hits) + 1e-6
+        score = {}
+        for g, comp in GENRE_COMP.items():
+            want = {round(k * 2 * bpb + o, 4) for k in range(int(lo // (2 * bpb)), math.ceil(hi / (2 * bpb)))
+                    for o, _ in comp[0] if lo - 1e-6 <= k * 2 * bpb + o < hi}
+            score[g] = len(want & hits.keys()) / max(len(want), len(hits))
+        best = max(score, key=score.get)  # 가장 잘 맞는 것 — 팝 · 소울은 여섯 자리 중 다섯이 같다
+        if score[best] >= 0.8:
+            return best
+    return None
+
+
 def bass_notes(
     project: Project, start: float = 0.0, end: float | None = None, style: str = "root", program: int | None = None,
     version: int = 1, progression: list[str] | None = None, bars_per_chord: float = 1.0, genre: str | None = None,
@@ -236,6 +262,11 @@ def bass_notes(
     kicks = kick_hits(project, start, end) if style != "walking" else []
     options: list[list[tuple[float, float]] | None] = ([None] if kicks else []) + [list(r) for r in BASS_RHYTHMS]
     pick = [list(WALK)] if style == "walking" else options
+    genre = genre or _comp_genre(project, start, end, bpb)
+    if style != "walking" and genre in GENRE_COMP and abs(bpb - 4) < 1e-6:
+        # 장르 베이스는 "다른 버전"에도 반주와 같은 자리 — 정해 둔 리듬(쿵 - 따 쿵)으로 바꿨더니 반주와 같이 치는 비율이 27~83%로
+        # 떨어졌다. 버전은 같이 치는 자리의 음 순서(근음 · 5음 · 옥타브)를 바꾼다
+        pick = [None]
     rhythm = pick[(version - 1) % len(pick)]
     bar_range = range(int(start // bpb), math.ceil(end / bpb))
     comp = GENRE_COMP.get(genre or "") if rhythm is None and abs(bpb - 4) < 1e-6 else None
@@ -286,7 +317,7 @@ def bass_notes(
                 root, ivs = pitches[0] if _bass_pc(c) == c.root else _root_pitch(c.root), INTERVALS.get(c.quality, (0, 4, 7))
                 moves = [root + next((i for i in ivs if i in (6, 7, 8)), 7), root, root + 12, root]
                 for j, (h, d) in enumerate(mine[1:], 1):
-                    want = moves[(j - 1) % len(moves)]
+                    want = moves[(j - 1 + version - 1) % len(moves)]
                     pitches[j] = root if want % 12 in _rubs(c, others, h, min(h + d, e)) else want
             if nxt is not None and len(mine) > 1 and min(last_len, e - last_start) <= APPROACH:
                 pitches[-1] = _approach(_root_pitch(_bass_pc(nxt)), scale, rubs=rubs)

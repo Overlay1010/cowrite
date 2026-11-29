@@ -341,6 +341,10 @@ CASES: list[Case] = [
     case("O07", "편곡", "lofi_melody_pad", "있는 패드랑 안 부딪히게 아르페지오 하나 더 깔아줘",
          [Call("generate_chords", {"pattern": "arpeggio", "track_id": None})],
          alt=[(Call("arrange", {"parts": Parts((("arp", None),))}),)], note="파트 하나 — 어느 쪽이든 점검은 결과에 붙는다"),
+    case("O09", "편곡", "lofi_melody", "팝 느낌으로 드럼, 베이스, 피아노 반주 깔아줘",
+         [Call("arrange", {"style": "pop", "parts": Parts((("drums", None), ("bass", None), ("keys", None)), fields=(
+             ("keys", "program", OneOf(frozenset({0}))),))})],
+         note="말한 악기는 계획에 — 비워 둬 팝 반주가 비브라폰 · 폴리신스로 깔렸다 (앱 [듣기6], 2026-11-29)"),
     case("O08", "편곡", "lofi_melody", "패드 하나 깔아줘", [Call("generate_chords", {"pattern": "pad", "track_id": None})],
          note="파트 하나는 지금처럼 generate_* (arrange로 가지 않음)"),
     # ---------- 내 샘플 (샘플팩 이름표가 있을 때 use_sample, GM 악기 set_instrument가 아님) ----------
@@ -371,4 +375,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 139 and len({c.id for c in CASES}) == 139
+assert len(CASES) == 140 and len({c.id for c in CASES}) == 140

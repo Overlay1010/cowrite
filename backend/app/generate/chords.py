@@ -561,17 +561,19 @@ def chord_notes(
     # 베이스가 있으면 첫 버전은 베이스 리듬을 따라 친다 — 장르 리듬(팝 3-3-2)을 따로 쳤더니 킥에 맞춘 베이스와 치는 자리가
     # 24~33%만 겹쳐 "베이스랑 코드랑 리듬이 안 맞는다"는 말을 들었다 (2026-11-29). "다른 버전"은 장르 리듬
     bass = _bass_hits(project, start, end) if pattern == "stab" else None
+    covered = False
     comp = GENRE_COMP.get(style or "") if abs(bpb - 4) < 1e-6 else None
     if bass and comp:  # 베이스가 장르 반주 자리를 이미 같이 치면(bass_notes genre) 장르 리듬 그대로 — 따라 치면 킥 자리까지 빽빽해진다
         want = [round(k * 2 * bpb + o, 4) for k in range(int(start // (2 * bpb)), math.ceil(end / (2 * bpb))) for o, _ in comp[0]
                 if start - 1e-6 <= k * 2 * bpb + o < end - 1e-6]
         if want and sum(h in set(bass) for h in want) >= COVERED * len(want):
             bass = None
+            covered = True  # "다른 버전"도 베이스가 치는 그 장르 리듬(첫 리듬) — 버전은 보이싱만 바꾼다 (소울 2번 리듬으로 바꿨더니 62%)
     along = bass if version == 1 else None
     if bass and version > 1:  # 버전 2부터 장르 리듬 1번부터 (베이스를 따르는 게 버전 1을 차지)
         version -= 1
     if pattern == "stab":
-        notes, chords = _stab(chords, voiced, start, end, bpb, version, velocity, style, along)
+        notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along)
     elif pattern == "arpeggio":
         notes = _arpeggio(chords, voiced, start, end, version, velocity)
     else:

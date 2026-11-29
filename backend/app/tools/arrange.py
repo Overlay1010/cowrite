@@ -20,6 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.generate.chords import GENRE_COMP
 from app.models.project import Project
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.generate import (
@@ -56,7 +57,8 @@ class PartPlan(BaseModel):
 
     role: Role = Field(description="drums · bass · pad(길게 누르는 화음) · keys(끊어 치는 반주 · 컴핑) · arp(아르페지오)")
     bars: tuple[Bar, Bar] | None = Field(default=None, description="[시작, 끝] 마디, 끝 포함. 없으면 곡 전체")
-    program: int | None = Field(default=None, ge=0, le=127, description="악기(GM). 말이 없으면 비워 둬")
+    program: int | None = Field(default=None, ge=0, le=127,
+                                description="악기(GM). 악기 이름을 말했으면 꼭 넣어 ('피아노 반주' → 0, '전자 피아노' → 4). 말이 없으면 비워 둬")
     bass_style: Literal["root", "root_fifth", "octave", "walking"] | None = Field(
         default=None, description="bass만. 말이 없으면 비워 둬 (장르에 맞춰)")
     density: DensityLevel | None = Field(default=None, description="drums만. 하이햇 밀도. 말이 없으면 비워 둬")
@@ -335,7 +337,9 @@ def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
     for d in done:
         d["row"].update(summary=d["summary"], tracks=[t.name for t in out.tracks if t.id in d["ids"]])
     walking = any(p.role == "bass" and (p.bass_style or GENRE_BASS_STYLE.get(args.style or "")) == "walking" for p in parts)
-    if walking:  # 워킹 베이스는 킥을 따르지 않는다 (4분음표로 걸음) — 비율이 낮아도 문제처럼 읽히지 않게 뺀다
+    # 워킹 베이스는 킥을 따르지 않는다 (4분음표로 걸음). 장르 베이스는 반주 자리 + 1 · 3박 킥이라(bass_notes) 비율이 17~53%로
+    # 낮게 나와 에이전트가 "킥에 맞춰 움직여요"라고 틀리게 말했다 — 둘 다 문제처럼 읽히지 않게 뺀다
+    if walking or args.style in GENRE_COMP:
         report.kick_lock = None
     plan = " → ".join(f"{ROLE_KO[r['role']]}({r['bars']})" for r in rows if r["ok"] and not r.get("auto"))
     head = f"계획대로 깔았어요: {plan}" + (f" · 장르 {DRUM_STYLES[args.style]}" if args.style else "")

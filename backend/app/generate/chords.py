@@ -26,7 +26,7 @@ from statistics import mean, median
 
 from app.generate.check import playable
 from app.harmony import ChordSpan
-from app.harmony.harmonize import song_chords
+from app.harmony.harmonize import _is_bass, song_chords
 from app.harmony.analyze import melody_ids
 from app.harmony.reharm import INTERVALS, TENSION
 from app.harmony.voicing import revoice
@@ -414,18 +414,21 @@ def song_end(project: Project) -> float:
 # ---------- 무늬 ----------
 
 def _stab(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: float, bpb: float, version: int,
-          velocity: int, style: str | None = None) -> tuple[list[Note], list[ChordSpan]]:
+          velocity: int, style: str | None = None, along: list[float] | None = None) -> tuple[list[Note], list[ChordSpan]]:
     """리듬으로 화음을 끊어 친다. 장르가 있으면(4/4) 그 장르의 두 마디 리듬, 없으면 마디마다 같은 리듬(STAB_RHYTHMS).
     코드가 바뀌기 바로 앞에서 시작해 넘어가는 음은 다음 코드를 당겨 치고, 그 코드의 첫 박은 이어 끄니 다시 치지 않는다.
     리듬 자리가 없는 짧은 코드(반 마디 · 뒷박 리듬)도 첫 박에 한 번은 친다. 같은 높이가 겹치지 않게 다음 칠 때까지만 끈다.
     (음, 검사용 코드 — 당겨 친 자리부터 다음 코드로 본다)."""
     patterns = GENRE_COMP.get(style or "") if abs(bpb - 4) < 1e-6 else None
-    if patterns:
+    if along:  # 베이스와 같은 자리에서 치고 다음 칠 때까지 끈다 (당겨 치기 없음 — 베이스가 이미 코드 첫 박을 친다)
+        grid, lengths, patterns, style = along, {round(h, 4): 0.0 for h in along}, [()], "soul"  # soul = HELD
+    elif patterns:
         rhythm, cycle = patterns[(version - 1) % len(patterns)], 2 * bpb
     else:
         rhythm, cycle = tuple((o, d) for o, d in STAB_RHYTHMS[(version - 1) % len(STAB_RHYTHMS)] if o < bpb - 1e-6), bpb
-    grid = sorted(k * cycle + o for k in range(int(start // cycle), math.ceil(end / cycle)) for o, _ in rhythm)
-    lengths = {round(k * cycle + o, 4): d for k in range(int(start // cycle), math.ceil(end / cycle)) for o, d in rhythm}
+    if not along:
+        grid = sorted(k * cycle + o for k in range(int(start // cycle), math.ceil(end / cycle)) for o, _ in rhythm)
+        lengths = {round(k * cycle + o, 4): d for k in range(int(start // cycle), math.ceil(end / cycle)) for o, d in rhythm}
     hits: list[tuple[float, int, bool]] = []  # (시작, 코드 번호, 당겨 침)
     pushed: set[int] = set()
     for h in grid:
@@ -554,8 +557,14 @@ def chord_notes(
     if not any(n.start < end and n.start + n.duration > start for t in project.tracks if not t.is_drum for n in t.notes):
         voiced = [_with_root(v, c, floor) for c, v in zip(chords, voiced)]
     chords, eased = _eased(chords, voiced)
+    # 베이스가 있으면 첫 버전은 베이스 리듬을 따라 친다 — 장르 리듬(팝 3-3-2)을 따로 쳤더니 킥에 맞춘 베이스와 치는 자리가
+    # 24~33%만 겹쳐 "베이스랑 코드랑 리듬이 안 맞는다"는 말을 들었다 (2026-11-29). "다른 버전"은 장르 리듬
+    bass = _bass_hits(project, start, end) if pattern == "stab" else None
+    along = bass if version == 1 else None
+    if bass and version > 1:  # 버전 2부터 장르 리듬 1번부터 (베이스를 따르는 게 버전 1을 차지)
+        version -= 1
     if pattern == "stab":
-        notes, chords = _stab(chords, voiced, start, end, bpb, version, velocity, style)
+        notes, chords = _stab(chords, voiced, start, end, bpb, version, velocity, style, along)
     elif pattern == "arpeggio":
         notes = _arpeggio(chords, voiced, start, end, version, velocity)
     else:
@@ -568,8 +577,19 @@ def chord_notes(
     rhythm = names[(version - 1) % len(names)] if names else ""
     if pattern == "stab" and style in GENRE_COMP and abs(bpb - 4) < 1e-6:
         rhythm = GENRE_COMP_NAMES[style]
+    if along:
+        rhythm = "베이스와 같은 리듬"
     feel = " · ".join(x for x in (rhythm, colors, eased, filled) if x)
     return notes, PadPlan(program, min(pitches), max(pitches), chords, feel)
+
+
+def _bass_hits(project: Project, start: float, end: float) -> list[float] | None:
+    """베이스 트랙이 치는 자리 (16분음표 격자로 묶음). 베이스가 없거나 너무 성기면(마디당 1번 미만) None."""
+    bass = [t for t in project.tracks if not t.is_drum and t.notes and _is_bass(t)]
+    if not bass:
+        return None
+    hits = sorted({round(n.start * 4) / 4 for t in bass for n in t.notes if start - 1e-6 <= n.start < end - 1e-6})
+    return hits if len(hits) >= (end - start) / project.beats_per_bar else None
 
 
 def _colored(project: Project, chords: list[ChordSpan], start: float, end: float) -> tuple[list[ChordSpan], str]:

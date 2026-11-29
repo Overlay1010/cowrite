@@ -61,6 +61,10 @@ def test_genre_bass_also_plays_the_comp_spots_and_keys_keep_the_genre_rhythm():
     bass = r.project.tracks[-1]
     assert r.checks == [] and {0, 1.5, 2.5, 4, 5.5, 7.5} <= {n.start for n in bass.notes}
     assert at(bass, 7.5).pitch % 12 == 5 and "소울 당겨 치기 자리" in r.summary
+    # 라인: 같이 치는 자리 사이가 비면 다음 음 바로 앞에 짧고 약한 음 (반주는 치지 않는 자리), 근음만 되풀이하지 않음
+    line = [n for n in bass.notes if n.velocity < at(bass, 0).velocity]
+    assert line and all(n.duration <= 0.5 for n in line)
+    assert len({n.pitch for n in bass.notes if n.start < 4}) > 1
     k = run_tool(r.project, "generate_chords", {"pattern": "stab", "style": "soul"})
     keys = k.project.tracks[-1]
     assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}

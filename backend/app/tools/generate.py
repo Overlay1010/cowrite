@@ -106,6 +106,9 @@ class GenerateBasslineArgs(_MakeArgs):
         default="root",
         description="root = 근음 (기본) · root_fifth = 근음과 5음 번갈아 · octave = 근음과 옥타브 위 번갈아 (디스코 · 하우스) · walking = 워킹 베이스 (재즈, 4분음표)",
     )
+    genre: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin"] | None = Field(
+        default=None, description="장르. 말했을 때만 — 킥 자리에 더해 그 장르 반주가 당겨 치는 엇박도 친다 (반주가 베이스 리듬을 따라 치니 장르 느낌이 같이 산다)",
+    )
 
 
 def _cross_check(project: Project, track_id: str) -> str:
@@ -198,7 +201,7 @@ def generate_bassline(project: Project, args: GenerateBasslineArgs) -> ToolResul
         # 바꾸면 콘트라베이스로). 사용자가 고른 소리(프렛리스 등)는 그대로
         if args.program is None and program in AUTO_SOUNDS:
             program = None
-        return bass_notes(song, start, end, args.style, program, version, args.progression, args.bars_per_chord)
+        return bass_notes(song, start, end, args.style, program, version, args.progression, args.bars_per_chord, args.genre)
 
     # 베이스는 지나가는 음이 있어 코드 밖 대신 음계 밖으로 검사한다 (코드 음이면 음계 밖이어도 된다)
     return _make(project, args, make, "Bass", STYLE_KO[args.style], key_check=True)

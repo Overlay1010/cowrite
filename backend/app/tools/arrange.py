@@ -146,7 +146,7 @@ def _run_part(project: Project, part: PartPlan, args: ArrangeArgs, song_bars: in
         return generate_bassline(project, GenerateBasslineArgs(
             style=part.bass_style or GENRE_BASS_STYLE.get(args.style or "", "root"),
             program=part.program if part.program is not None else GENRE_BASS.get(args.style or ""),
-            progression=args.progression, bars_per_chord=args.bars_per_chord, bars=part.bars,
+            progression=args.progression, bars_per_chord=args.bars_per_chord, bars=part.bars, genre=args.style,
         ))
     program = part.program
     if program is None:

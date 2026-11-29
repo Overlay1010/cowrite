@@ -1,6 +1,7 @@
 """베이스라인 만들기 (generate_bassline). 코드는 반주와 같이 곡의 코드(분석) 또는 사용자가 말한 진행을 따른다 (chords.follow).
 
-- 리듬: 드럼에 킥이 있으면 킥 자리에 친다 (16분음표 격자에 맞춰서, 다음 킥까지 누름). 킥이 없거나 다른 버전이면 정해 둔 리듬
+- 리듬: 드럼에 킥이 있으면 킥 자리에 친다 (16분음표 격자에 맞춰서, 다음 킥까지 누름). 킥이 없거나 다른 버전이면 정해 둔 리듬.
+  장르를 주면 킥 자리에 더해 그 장르 반주가 치는 자리도 치고, 반주가 다음 코드를 당겨 치는 자리에선 다음 근음을 당긴다
 - 음: 코드가 바뀌는 첫 음은 근음 (슬래시 코드면 그 베이스 음). 나머지는 스타일대로
   - root: 근음만 · root_fifth: 근음과 5음을 번갈아 · octave: 근음과 한 옥타브 위를 번갈아
   - walking: 4분음표로 근음 → 코드 음 → 코드 음 → 다음 근음으로 이어 주는 음 (재즈)
@@ -16,11 +17,11 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from statistics import median
 
 from app.generate.check import SCALES
-from app.generate.chords import ELECTRONIC_KITS, OVERLAP, follow, heard_velocity
+from app.generate.chords import ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, follow, heard_velocity
 from app.harmony import ChordSpan
 from app.harmony.harmonize import song_chords
 from app.harmony.analyze import KeyInfo, decide_key
@@ -171,7 +172,7 @@ def _walk(chord: ChordSpan, n: int, root: int, target: int | None, scale: set[in
 
 def bass_notes(
     project: Project, start: float = 0.0, end: float | None = None, style: str = "root", program: int | None = None,
-    version: int = 1, progression: list[str] | None = None, bars_per_chord: float = 1.0,
+    version: int = 1, progression: list[str] | None = None, bars_per_chord: float = 1.0, genre: str | None = None,
 ) -> tuple[list[Note], BassPlan]:
     """[start, end) 박에 코드대로 베이스. 코드가 없는 구간(N.C.)은 비운다. progression의 모르는 코드 이름은 ValueError."""
     program = bass_program(project, style) if program is None else program
@@ -199,7 +200,19 @@ def bass_notes(
         # 킥이 없는 마디(드럼 없는 인트로)는 첫 리듬으로 채운다 — 비워 두면 마디마다 2박 하나만 치고 쉬었다
         empty = [b for b in bar_range if not any(b * bpb - 1e-6 <= h < (b + 1) * bpb - 1e-6 for h in kicks)]
         fill = [b * bpb + o for b in empty for o, _ in BASS_RHYTHMS[0] if o < bpb - 1e-6 and start - 1e-6 <= b * bpb + o < end - 1e-6]
-        starts = sorted([*kicks, *fill])
+        # 장르를 말했으면 그 장르 반주(chords.GENRE_COMP 첫 리듬)가 치는 자리도 친다 — 킥만 따랐더니 반주와 치는 자리가 24~33%만
+        # 겹쳤다 (2026-11-29 "베이스도 반주 당겨 치는 자리 같이 치게"). 반주가 다음 코드를 당겨 치는 자리는 베이스도 다음 근음을 당긴다
+        comp = GENRE_COMP.get(genre or "") if abs(bpb - 4) < 1e-6 else None
+        cycles = range(int(start // (2 * bpb)), math.ceil(end / (2 * bpb)))
+        genre_hits = [(k * 2 * bpb + o, d) for k in cycles for o, d in (comp[0] if comp else ())]
+        starts = sorted({round(h, 4) for h in [*kicks, *fill, *(h for h, _ in genre_hits)] if start - 1e-6 <= h < end - 1e-6})
+        chords = list(chords)
+        for h, d in genre_hits:  # chords._stab의 당겨 치기와 같은 조건
+            for k in range(len(chords) - 1):
+                b = chords[k].end
+                if (abs(chords[k + 1].start - b) < 1e-6 and chords[k].start < h and 0 < b - h <= PUSH + 1e-6
+                        and h + d > b + 1e-6 and start - 1e-6 <= h and b < end - 1e-6):
+                    chords[k], chords[k + 1] = replace(chords[k], end=h), replace(chords[k + 1], start=h)
         hits = [(h, min(LONGEST, nxt - h)) for h, nxt in zip(starts, [*starts[1:], end])]
     else:
         bar_rhythm = [(o, d) for o, d in rhythm if o < bpb - 1e-6]
@@ -236,7 +249,7 @@ def bass_notes(
     if style == "walking":
         feel = "4분음표"
     elif rhythm is None:
-        feel = "드럼 킥에 맞춤"
+        feel = "드럼 킥에 맞춤" + (f" + {GENRE_COMP_NAMES[genre]} 자리" if genre in GENRE_COMP and abs(bpb - 4) < 1e-6 else "")
     else:
         feel = RHYTHM_NAMES[BASS_RHYTHMS.index(tuple(rhythm))] + (" (킥 없음)" if not kicks else "")
     feel = " · ".join(x for x in (feel, filled) if x)  # 멜로디가 쉬어 채운 마디도 결과에 (chords.fill_rests)

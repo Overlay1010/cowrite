@@ -54,6 +54,19 @@ def test_bass_locks_to_the_kick():
     assert all(n.duration <= 2 for n in bass.notes)
 
 
+def test_genre_bass_also_plays_the_comp_spots_and_keys_keep_the_genre_rhythm():
+    """장르를 주면 킥 자리에 더해 그 장르 반주가 치는 자리도 치고, 반주가 다음 코드를 당겨 치는 7.5박엔 다음 근음(F)을 당긴다.
+    그러면 반주는 장르 리듬(소울 당겨 치기)을 그대로 치면서 치는 자리가 모두 베이스와 겹친다 (2026-11-29)."""
+    r = run_tool(with_kicks(keys_only(), [b * 4 for b in range(4)]), "generate_bassline", {"genre": "soul"})
+    bass = r.project.tracks[-1]
+    assert r.checks == [] and {0, 1.5, 2.5, 4, 5.5, 7.5} <= {n.start for n in bass.notes}
+    assert at(bass, 7.5).pitch % 12 == 5 and "소울 당겨 치기 자리" in r.summary
+    k = run_tool(r.project, "generate_chords", {"pattern": "stab", "style": "soul"})
+    keys = k.project.tracks[-1]
+    assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}
+    assert 8 not in {n.start for n in keys.notes} and "소울 당겨 치기" in k.summary  # 7.5박에서 당겨 친 F를 끈다
+
+
 def test_other_version_leaves_the_kick_for_a_set_rhythm():
     p = with_kicks(keys_only(), [b * 4 for b in range(4)])
     made, first = bass_of(p)

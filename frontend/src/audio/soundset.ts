@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { LEVELS } from './levels'
+import { PROGRAM_DB } from './programlevels'
 import { HQ_NOTES, HQ_PROGRAMS, SALAMANDER_URL, TONEJS_URL } from './hqset'
 
 // 멜로디 악기 소리 세트. GM 세트 셋(FluidR3 · Musyng Kite · FatBoy)은 같은 GM 128개 악기를 mp3로 미리 녹음해 둔 것
@@ -88,9 +89,11 @@ export function noteSource(program: number, name: string): NoteSource {
   }
 }
 
-/** FluidR3와 같은 크기가 되도록 이 악기에 곱할 소리 크기 (1 = 그대로) */
+/** 이 악기에 곱할 소리 크기 (1 = 그대로): 세트를 FluidR3 크기로 맞추고, 악기끼리 같은 크기로 들리게 */
 export function levelGain(program: number): number {
   const id = currentSet().id
   const db = id === 'hq' ? (HQ_PROGRAMS[program]?.db ?? 0) : (LEVELS[id]?.[program] ?? 0)
-  return Math.pow(10, db / 20)
+  // 세트 보정(FluidR3에 맞춤) 위에 악기끼리 크기 맞춤 (programlevels.ts)
+  // shortcut: 악기끼리 맞춤은 FluidR3 한 옥타브 악구로 잰 값 — 고음질 녹음은 FluidR3와 대개 2dB 안(하프 · 실로폰 · 트롬본만 3~4.5dB)
+  return Math.pow(10, (db + (PROGRAM_DB[program] ?? 0)) / 20)
 }

@@ -60,7 +60,7 @@ def test_genre_bass_also_plays_the_comp_spots_and_keys_keep_the_genre_rhythm():
     r = run_tool(with_kicks(keys_only(), [b * 4 for b in range(4)]), "generate_bassline", {"genre": "soul"})
     bass = r.project.tracks[-1]
     assert r.checks == [] and {0, 1.5, 2.5, 4, 5.5, 7.5} <= {n.start for n in bass.notes}
-    assert at(bass, 7.5).pitch % 12 == 5 and "소울 당겨 치기 자리" in r.summary
+    assert at(bass, 7.5).pitch % 12 == 5 and "반주와 같은 리듬(소울 당겨 치기)" in r.summary
     # 라인: 같이 치는 자리 사이가 비면 다음 음 바로 앞에 짧고 약한 음 (반주는 치지 않는 자리), 근음만 되풀이하지 않음
     line = [n for n in bass.notes if n.velocity < at(bass, 0).velocity]
     assert line and all(n.duration <= 0.5 for n in line)

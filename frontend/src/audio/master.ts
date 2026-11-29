@@ -8,7 +8,8 @@ import * as Tone from 'tone'
  * 곡 전체 크기는 예전과 비슷하게(-22 ~ -19 LUFS) 두었다. 트랙이 많아 넘치는 곳은 리미터가 막는다.
  */
 export const MASTER_DB = 6
-export const DRUM_DB = -17
+// 악기끼리 크기를 맞추자(programlevels.ts) 피아노 멜로디가 8.5dB 커져 드럼이 멜로디보다 3~6dB 작아졌다 — 3dB 올림 (2026-11-29)
+export const DRUM_DB = -14
 const LIMIT_DB = -1
 
 /** 이 오디오 공간(지금 context — 음원 내보내기면 오프라인)에 마스터: 볼륨 → 리미터 → 스피커 */

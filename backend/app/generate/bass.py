@@ -332,7 +332,8 @@ def bass_notes(
     if style == "walking":
         feel = "4분음표"
     elif rhythm is None:
-        feel = f"{GENRE_COMP_NAMES[genre]} 자리 + 1 · 3박 킥 · 빈 곳에 이어 주는 음" if comp else "드럼 킥에 맞춤"
+        feel = (f"반주와 같은 리듬({GENRE_COMP_NAMES[genre]}) + 1 · 3박 킥, 빈 곳에 짧은 이어 주는 음" if comp  # "킥에 맞춰 3-3-2"로 답했다
+                else "드럼 킥에 맞춤")
     else:
         feel = RHYTHM_NAMES[BASS_RHYTHMS.index(tuple(rhythm))] + (" (킥 없음)" if not kicks else "")
     feel = " · ".join(x for x in (feel, filled) if x)  # 멜로디가 쉬어 채운 마디도 결과에 (chords.fill_rests)

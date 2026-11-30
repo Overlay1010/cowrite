@@ -5,7 +5,7 @@
   전자 드럼과 여러 샘플을 섞어 써서 ("드럼도 전자 드럼이 있고 여러 샘플을 쓴다"는 말을 들었다)
 - 다른 버전: 패턴 A → B, 그다음 팔레트를 바꾼다 (버전 1 A+팔레트1, 2 B+팔레트1, 3 A+팔레트2 …)
 - 밀도: 하이햇을 4분(낮음) · 그대로(보통) · 16분(높음)으로
-- 필인: 4마디마다(곡이 8마디 이상이면) 마지막 박을 탐 · 스네어 필인으로, 다음 마디 첫 박에 크래시
+- 필인: 멜로디를 따라 새 구간 앞 · 멜로디가 쉬는 마디 끝에만 (fill_bars), 다음 마디 첫 박에 크래시. "필인 넣어줘" · 멜로디가 없으면 4마디마다
 - 스윙: 로파이 57% · 붐뱁 54% (8분음표 — DAW처럼 뒷 8분음표만 늦춘다. 16분으로 했더니 8분 햇에는 스윙이 안 걸렸다).
   사람 느낌은 세기만 조금 흔든다 (타이밍은 격자 그대로 — 더 흔들려면 humanize)
 - 3/4처럼 4박이 아닌 박자는 마디 첫 박 킥 + 나머지 박 스네어(약하게) + 8분 햇
@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from random import Random
 
 from app.generate.grooves import GROOVE_STYLES, Groove, candidates, groove_notes, has_style
@@ -181,9 +181,49 @@ class DrumPlan:
     rolls: bool = False  # 하이햇 롤을 넣었나 (32분 · 셋잇단 — 검사가 그 자리를 박 어긋남으로 보지 않게)
     variation: bool = False  # 하이햇을 마디마다 바꿨나
     groove: Groove | None = None  # 실제 연주를 썼으면 그 루프 (위치가 연주 그대로라 박 검사를 하지 않는다)
+    fill_from: Groove | None = None  # 그 연주에 필인이 없어 필인을 빌려 온 같은 장르 연주
+    fill_why: dict[int, str] | None = None  # 멜로디에 맞췄으면 필인 마디(0부터) → 까닭 ("새 구간 앞" · "멜로디가 쉬는 곳")
 
 
-def _groove_plan(project: Project, start: float, end: float, style: str, density: str, fills: bool,
+def fill_bars(project: Project, start: float, end: float, fills: bool | None) -> tuple[dict[int, int], dict[int, str] | None]:
+    """(필인을 넣을 마디(0부터) → 필인 길이 상한(박), 멜로디에 맞췄으면 마디 → 까닭). 4/4만.
+    None(말이 없으면): 멜로디를 따른다 — 4마디 넘는 새 구간 앞(멜로디가 비는 만큼, 적어도 1박)과 곡 중간에 멜로디가 쉬는 자리의
+    마디 끝(1박 넘게 비면 비는 만큼 1 · 2박), 필인끼리 PHRASE 마디 넘게. 4마디마다 무조건 넣었더니 필인 자리의 72%(허밍 노래)에서
+    멜로디가 노래했고, 허밍은 프레이즈가 마디 칸에 안 맞아(다시 들어오는 자리 20곳 중 마디 첫 박 4곳) 마디 칸 대신 쉬는 곳을 본다.
+    True(\"필인 넣어줘\") · 따를 멜로디가 없으면: 4마디마다. False: 없음."""
+    bpb = project.beats_per_bar
+    if fills is False or abs(bpb - 4) > 1e-6:
+        return {}, None
+    from app.arrange.read import read_song  # 곡 읽기 (늦게 — 도구 목록과 돌고 도는 import)
+
+    first_bar, last_bar = int(start // bpb), math.ceil(end / bpb - 1e-9) - 1
+    song = read_song(project) if fills is None else None
+    if song is None or song.structure.rest_track is None:
+        bars = last_bar - first_bar + 1
+        every = PHRASE if bars >= 2 * PHRASE else (bars if bars >= 2 else 0)
+        return {first_bar + k: 2 for k in range(bars) if every and (k + 1) % every == 0}, None
+    st = song.structure
+
+    def free(line: float) -> int:  # 마디 줄 앞에서 멜로디가 쉬는 박 (2박까지, 1박 안 되면 0)
+        return max((2 if a <= line - 2 + 1e-6 else 1 for a, b in st.rests if a <= line - 1 + 1e-6 and b >= line - 0.5), default=0)
+
+    picks = [(s.start - 1, True) for s in st.sections[1:] if s.end - s.start + 1 >= PHRASE]  # (마디 줄, 새 구간인가)
+    picks += [(int((b + 0.5) // bpb), False) for a, b in st.rests if a >= 1 and b < song.bars * bpb - 0.5]  # 처음 · 끝 쉼은 빼고
+    kept: list[tuple[int, bool, int]] = []
+    for k, new in sorted(picks):
+        length = free(k * bpb)
+        if not 0 < k < song.bars or not (new or length):
+            continue
+        if kept and k - kept[-1][0] < PHRASE:
+            if new and not kept[-1][1]:  # 가까우면 새 구간 앞을 남긴다
+                kept[-1] = (k, new, max(1, length))
+            continue
+        kept.append((k, new, max(1, length)))
+    kept = [x for x in kept if first_bar <= x[0] - 1 <= last_bar]
+    return {k - 1: n for k, _, n in kept}, {k - 1: "새 구간 앞" if new else "멜로디가 쉬는 곳" for k, new, _ in kept}
+
+
+def _groove_plan(project: Project, start: float, end: float, style: str, density: str, fills: bool | None,
                  swing: float | None, version: int) -> tuple[list[Note], DrumPlan] | None:
     """실제 연주 루프로. 맞는 루프가 없으면 None (손으로 쓴 패턴으로)."""
     cands = candidates(style, project.tempo, density if density != "mid" else None, swing, seed=project.id)
@@ -192,10 +232,15 @@ def _groove_plan(project: Project, start: float, end: float, style: str, density
     groove = cands[(version - 1) % len(cands)]
     palettes = PALETTES[style]
     palette = palettes[((version - 1) // 2) % len(palettes)]
-    notes, filled = groove_notes(groove, start, end, fills=fills, density=density, crash=CRASH, toms=TOMS, phrase=PHRASE)
+    where, why = fill_bars(project, start, end, fills)
+    # 필인을 녹음하지 않은 연주(붐뱁 15/22 · 소울 17/28 …)는 손으로 쓴 탐 넷 대신 같은 장르에서 가장 맞는 연주의 필인을 빌린다
+    donor = next((g for g in cands if g.fill), None) if where and groove.fill is None else None
+    played = replace(groove, fill=donor.fill) if donor else groove
+    notes, filled = groove_notes(played, start, end, fills=where, density=density, crash=CRASH, toms=TOMS)
     if palette.back is not None:  # 뒷박을 클랩으로 (팝 소리 조합)
         notes = [n.model_copy(update={"pitch": palette.back}) if n.pitch == SNARE else n for n in notes]
-    return _untangle(notes), DrumPlan(style, palette, 50.0, filled, density, (version - 1) % len(cands) + 1, groove=groove)
+    return _untangle(notes), DrumPlan(style, palette, 50.0, filled, density, (version - 1) % len(cands) + 1, groove=groove,
+                                      fill_from=donor if filled else None, fill_why=why)
 
 
 def _bar_pattern(style: str, variant: int, bpb: float) -> dict[int, str]:
@@ -259,7 +304,7 @@ def _hat_bar(row: str, k: int, rng: Random, *, rolls: bool, variation: bool, swu
 
 def drum_notes(
     project: Project, start: float, end: float, style: str | None = None, density: str | None = None,
-    fills: bool = True, swing: float | None = None, version: int = 1, rolls: bool | None = None, variation: bool = True,
+    fills: bool | None = None, swing: float | None = None, version: int = 1, rolls: bool | None = None, variation: bool = True,
     real: bool = True,
 ) -> tuple[list[Note], DrumPlan]:
     """[start, end) 박에 드럼. 마디 단위로 깐다 (범위가 마디 중간에서 시작하면 그 마디의 남은 칸부터).
@@ -286,14 +331,13 @@ def drum_notes(
     if palette.back is not None and SNARE in pattern and palette.back not in pattern:
         pattern[palette.back] = pattern.pop(SNARE)  # 뒷박을 클랩으로
     first_bar, last_bar = int(start // bpb), math.ceil(end / bpb - 1e-9) - 1
-    bars = last_bar - first_bar + 1
-    fill_every = PHRASE if bars >= 2 * PHRASE else (bars if bars >= 2 else 0)
+    where, why = fill_bars(project, start, end, fills)
     notes: list[Note] = []
     filled = 0
     after_fill = False  # 바로 앞 마디에 필인을 넣었나 (크래시는 필인 뒤 첫 박에만 — 3/4처럼 필인이 없으면 크래시도 없다)
     for bar in range(first_bar, last_bar + 1):
         k = bar - first_bar
-        fill = fills and fill_every and (k + 1) % fill_every == 0 and abs(bpb - 4) < 1e-6
+        fill = bar in where
         lanes = dict(pattern)
         if fill:  # 마지막 박(13~16칸): 원래 음을 비우고 탐 넷 (트랩 · 하우스는 뒷박 소리를 16분으로 점점 세게)
             lanes = {lane: s[:12] + "...." for lane, s in lanes.items()}
@@ -326,7 +370,7 @@ def drum_notes(
                 vel = max(1, min(127, level + rng.randint(-jitter, jitter)))
                 length = 1.0 if lane in (CRASH, OPEN) else HIT
                 notes.append(Note(pitch=lane, start=round(t, 4), duration=round(min(length, end - t), 4), velocity=vel))
-    return _untangle(notes), DrumPlan(style, palette, pct, filled, density, variant + 1, rolls, variation)
+    return _untangle(notes), DrumPlan(style, palette, pct, filled, density, variant + 1, rolls, variation, fill_why=why)
 
 
 def _untangle(notes: list[Note]) -> list[Note]:

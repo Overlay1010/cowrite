@@ -309,7 +309,9 @@ CASES: list[Case] = [
          note="swap(닫힌 햇을 바꿈)이면 틀림"),
     case("B26", "만들기", "lofi_groove", "닫힌 햇 몇 개를 오픈햇으로 바꿔줘", [Call("vary_hats", {"open_hats": "swap", "space": OneOf(frozenset({None, "none"}))})]),
     # 실제 연주 스타일 (Groove MIDI) · 기계처럼 = 손으로 쓴 격자 패턴
-    case("B27", "만들기", "fl_style_loose", "펑키한 드럼 하나 더 깔아줘", [Call("generate_drums", {"style": "funk", "track_id": None})]),
+    case("B27", "만들기", "fl_style_loose", "펑키한 드럼 하나 더 깔아줘", [Call("generate_drums", {"style": "funk", "fills": None, "track_id": None})]),
+    # 필인은 말이 없으면 비워 둔다 (멜로디가 쉬는 곳 · 새 구간 앞에만) — 말하면 4마디마다
+    case("B32", "만들기", "lofi_groove", "필인 넣어서 팝 드럼 깔아줘", [Call("generate_drums", {"style": "pop", "fills": True, "track_id": None})]),
     case("B28", "만들기", "lofi_groove", "보사노바 느낌으로 드럼 만들어줘", [Call("generate_drums", {"style": "latin", "track_id": None})]),
     case("B29", "만들기", "waltz_3_4", "스윙 재즈 드럼 깔아줘", [Call("generate_drums", {"style": "jazz", "track_id": None})]),
     case("B30", "만들기", "fl_style_loose", "기계처럼 격자에 딱 맞는 록 드럼 깔아줘",
@@ -375,4 +377,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 140 and len({c.id for c in CASES}) == 140
+assert len(CASES) == 141 and len({c.id for c in CASES}) == 141

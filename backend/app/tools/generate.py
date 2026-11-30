@@ -228,7 +228,10 @@ class GenerateDrumsArgs(BaseModel):
     density: Literal["low", "mid", "high"] | None = Field(
         default=None, description="하이햇 밀도. low = 단순하게(4분), high = 촘촘하게(16분). 말이 없으면 비워 둬",
     )
-    fills: bool = Field(default=True, description="4마디마다 필인과 다음 마디 첫 박 크래시. \"필인 없이\"면 false")
+    fills: bool | None = Field(
+        default=None, description="필인과 다음 마디 첫 박 크래시. 말이 없으면 비워 둬 (새 구간 앞 · 멜로디가 쉬는 곳에만 — 다시 만들 때도 비워 두면 같은 자리 그대로). "
+        "\"필인 넣어줘 · 4마디마다 필인\" = true, \"필인 없이\" = false",
+    )
     rolls: bool | None = Field(
         default=None, description="하이햇 롤(32분 · 셋잇단으로 촤라락). 말이 없으면 비워 둬 (트랩만 넣음). \"롤 넣어줘\" = true, \"롤 빼줘\" = false",
     )
@@ -258,6 +261,13 @@ class GenerateDrumsArgs(BaseModel):
         return self
 
 
+def _fills_ko(plan: DrumPlan, whose: str = "") -> str:
+    where = ", ".join(f"{k + 1}마디 끝 — {why}" for k, why in sorted((plan.fill_why or {}).items()))
+    if plan.fills:
+        return f"{whose}필인 {plan.fills}번" + (f" ({where})" if where else "")
+    return "필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" if plan.fill_why is not None else "필인 없음"
+
+
 def _drum_detail(plan: DrumPlan, version: int, sounds: dict[int, str] | None = None) -> str:
     """결과에 적을 소리 · 리듬. sounds: 그 트랙에 들어간 소리만 (Hats 트랙이면 햇 소리만)."""
     mixed = " · ".join(DRUM_SOUNDS[s][0] for s in (plan.palette.sounds if sounds is None else sounds).values())
@@ -265,12 +275,13 @@ def _drum_detail(plan: DrumPlan, version: int, sounds: dict[int, str] | None = N
     if plan.groove is not None:
         g = plan.groove
         feel = [f"실제 드러머 연주 {g.bars}마디 루프 (Groove MIDI의 {g.drummer} · {g.label} · 원래 {g.bpm}bpm)", DENSITY_KO[plan.density]]
-        feel.append(f"같은 연주의 필인 {plan.fills}번" if plan.fills and g.fill else f"필인 {plan.fills}번" if plan.fills else "필인 없음")
+        borrowed = f"같은 장르 다른 연주({plan.fill_from.drummer} · {plan.fill_from.label})의 " if plan.fill_from else "같은 연주의 " if g.fill else ""
+        feel.append(_fills_ko(plan, borrowed))
         if g.features["swing"] >= 56:
             feel.append(f"연주의 스윙 {g.features['swing']}%")
         return f"{sound} · {' · '.join(feel)}" + (f" · 버전 {version}" if version > 1 else "")
     feel = [f"패턴 {plan.pattern}", DENSITY_KO[plan.density]]
-    feel.append(f"필인 {plan.fills}번" if plan.fills else "필인 없음")
+    feel.append(_fills_ko(plan))
     if plan.swing != 50:
         feel.append(f"스윙 {plan.swing:g}%")
     hats = [w for w, on in (("마디마다 변주", plan.variation), ("롤", plan.rolls)) if on]

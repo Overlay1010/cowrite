@@ -3,7 +3,7 @@
 재료: grooves.json (Groove MIDI Dataset, Google LLC · Magenta, CC BY 4.0 — scripts/build_grooves.py로 루프를 잘라 고름).
 - 찾기: 스타일이 맞는 루프 중 곡 템포에 가깝고(템포가 멀면 밀고 당김이 어색해진다) 밀도 · 스윙이 말과 맞는 것.
   점수가 비슷한 후보는 곡마다 순서를 바꾼다 (늘 같은 연주만 나오지 않게, 같은 곡이면 늘 같게). "다른 버전" = 다음 후보
-- 깔기: 루프를 마디째 되풀이하고, 4마디마다 같은 연주의 필인 마디(같은 드러머가 그 연주에서 친 것), 필인 뒤 첫 박에 크래시.
+- 깔기: 루프를 마디째 되풀이하고, 필인 자리(drums.fill_bars)에 같은 연주의 필인 마디(같은 드러머가 그 연주에서 친 것), 필인 뒤 첫 박에 크래시.
   위치 · 세기는 연주 그대로 (격자에 맞추지 않는다 — 그게 사람의 밀고 당김이다)
 - 4/4만 있다. 하우스 · 트랩은 데이터에 없어 손으로 쓴 패턴을 쓴다
 """
@@ -108,13 +108,12 @@ def lane_scales(groove: Groove) -> dict[str, float]:
     return out
 
 
-def groove_notes(groove: Groove, start: float, end: float, *, fills: bool, density: str, crash: int, toms: tuple[int, ...],
-                 phrase: int = 4) -> tuple[list[Note], int]:
-    """[start, end) 박에 루프를 마디째 잇는다 (4/4). (음, 넣은 필인 수). 세기는 레인 무리마다 맞춘다(lane_scales)."""
+def groove_notes(groove: Groove, start: float, end: float, *, fills: dict[int, int], density: str, crash: int,
+                 toms: tuple[int, ...]) -> tuple[list[Note], int]:
+    """[start, end) 박에 루프를 마디째 잇는다 (4/4). (음, 넣은 필인 수). fills: 필인을 넣을 마디 → 길이 상한(박).
+    세기는 레인 무리마다 맞춘다(lane_scales)."""
     scales = lane_scales(groove)
     first_bar, last_bar = int(start // 4), math.ceil(end / 4 - 1e-9) - 1
-    bars = last_bar - first_bar + 1
-    fill_every = phrase if bars >= 2 * phrase else (bars if bars >= 2 else 0)
     by_bar: dict[int, list[tuple[float, int, int]]] = {}
     for beat, lane, vel in groove.hits:
         by_bar.setdefault(min(groove.bars - 1, max(0, int(round(beat * 4)) // 16)), []).append((beat, lane, vel))
@@ -124,14 +123,15 @@ def groove_notes(groove: Groove, start: float, end: float, *, fills: bool, densi
     for bar in range(first_bar, last_bar + 1):
         k = bar - first_bar
         src = k % groove.bars
-        fill = bool(fills and fill_every and (k + 1) % fill_every == 0)
+        span = fills.get(bar, 0)
+        fill = span > 0
         hits = [(b - src * 4, lane, vel) for b, lane, vel in by_bar.get(src, [])]
         if fill:
             filled += 1
             if groove.fill:
                 # 필인이 시작되는 박부터만 (늦어도 마디 후반부터) — 한 마디를 통째로 필인으로 채운 연주도 있어서,
                 # 그대로 넣으면 4마디마다 한 마디가 통째로 필인이 됐다. 그 앞은 원래 루프
-                start_step = max(8, min((_step(b) // 4 * 4 for b, lane, vel in groove.fill if _fills(lane, vel, _step(b))), default=12))
+                start_step = max(16 - 4 * span, min((_step(b) // 4 * 4 for b, lane, vel in groove.fill if _fills(lane, vel, _step(b))), default=12))
                 hits = [h for h in hits if _step(h[0]) < start_step] + [h for h in groove.fill if _step(h[0]) >= start_step]
             else:  # 같은 연주에 필인이 없으면 마지막 박을 비우고 탐 넷
                 hits = [h for h in hits if round(h[0] * 4) < 12] + [(3 + i * 0.25, tom, 96) for i, tom in enumerate(toms)]

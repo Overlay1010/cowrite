@@ -31,8 +31,8 @@ def test_house_is_four_on_the_floor_with_claps_and_open_hats():
     assert steps(drums, KICK, 0) == [0, 4, 8, 12] and steps(drums, CLAP, 0) == [4, 12] and steps(drums, 46, 0) == [2, 6, 10, 14]
 
 
-def test_fill_every_four_bars_and_crash_after_it():
-    _, drums = drums_of(eight_bars(), style="pop", real_groove=False)
+def test_fill_every_four_bars_when_asked_and_crash_after_it():
+    _, drums = drums_of(eight_bars(), style="pop", real_groove=False, fills=True)
     for bar in (3, 7):  # 4 · 8마디: 마지막 박에 탐 넷 (높은 탐 → 낮은 탐), 그 자리 스네어 · 햇은 비움
         assert [steps(drums, t, bar) for t in TOMS] == [[12], [13], [14], [15]]
         assert all(s < 12 for s in steps(drums, HAT, bar) + steps(drums, SNARE, bar))
@@ -127,12 +127,12 @@ def new_drums(r, before):
 
 def test_default_splits_into_one_track_per_part():
     p = eight_bars()
-    r = run_tool(p, "generate_drums", {"style": "trap", "version": 3})
+    r = run_tool(p, "generate_drums", {"style": "trap", "version": 3, "fills": True})
     made = new_drums(r, p)
     assert [t.name for t in made] == ["Kick", "Snare", "Hats", "Drum FX"] and all(t.is_drum for t in made) and r.checks == []
     for t, part in zip(made, ("kick", "snare", "hats", "fx")):
         assert {n.pitch for n in t.notes} <= PARTS[part] and set(t.drum_sounds) <= PARTS[part]  # 그 부분의 음 · 소리만
-    whole = drums_of(p, style="trap", version=3)[1]
+    whole = drums_of(p, style="trap", version=3, fills=True)[1]
     assert sorted((n.pitch, n.start) for t in made for n in t.notes) == sorted((n.pitch, n.start) for n in whole.notes)
 
 
@@ -229,13 +229,13 @@ def test_groove_library_is_attributed_and_uses_gm_lanes():
 
 
 def test_funk_plays_a_real_loop_with_human_timing_and_its_own_fills():
-    r, drums = drums_of(eight_bars(), style="funk")
+    r, drums = drums_of(eight_bars(), style="funk", fills=True)
     assert r.checks == [] and "실제 드러머 연주" in r.summary and "Groove MIDI" in r.summary
     off = [n for n in drums.notes if abs(n.start * 4 - round(n.start * 4)) > 0.02]
     assert len(off) > len(drums.notes) / 3  # 격자에 맞추지 않은 연주 그대로
     assert any(n.pitch == CRASH and abs(n.start - 16) < 1e-6 for n in drums.notes)  # 필인 뒤 첫 박 크래시
     assert all(n.start >= 0 and n.start < 32 for n in drums.notes)
-    again = drums_of(eight_bars(), style="funk")[1]
+    again = drums_of(eight_bars(), style="funk", fills=True)[1]
     assert again.notes == drums.notes  # 같은 곡 · 같은 버전이면 늘 같다
 
 
@@ -282,7 +282,7 @@ def test_kick_and_snare_accents_meet_after_lane_scaling():
         snares = [v for _, lane, v in g.hits if lane in (37, 38, 40)]
         if len(kicks) < 2 or len(snares) < 2:
             continue
-        made, _ = groove_notes(g, 0, g.bars * 4, fills=False, density="mid", crash=CRASH, toms=TOMS)
+        made, _ = groove_notes(g, 0, g.bars * 4, fills={}, density="mid", crash=CRASH, toms=TOMS)
         raw.append(abs(top(kicks) - top(snares)))
         scaled.append(abs(top([n.velocity for n in made if n.pitch in (35, 36)])
                           - top([n.velocity for n in made if n.pitch in (37, 38, 40)])))
@@ -300,3 +300,49 @@ def test_hand_patterns_stay_for_house_trap_three_four_rolls_and_machine_feel():
         assert "실제 드러머 연주" not in r.summary and "패턴" in r.summary and r.checks == [], args
     r, _ = drums_of(song(C, AM, F, G, beats=3, ts=(3, 4)), style="funk")
     assert "3/4 기본 패턴" in r.summary
+
+
+def sung(rest_at: tuple[float, float] | None = None, new_section_at: int | None = None) -> Project:
+    """8마디: 건반(코드) + 위에서 4분음표로 쉬지 않고 부르는 멜로디. rest_at: 멜로디가 쉬는 박 [시작, 끝).
+    new_section_at: 그 마디(1부터)부터 베이스가 새로 들어온다 (새 구간)."""
+    p = eight_bars()
+    lead = [Note(pitch=76 + (i % 3), start=i, duration=1, velocity=90) for i in range(32)
+            if not (rest_at and rest_at[0] <= i < rest_at[1])]
+    tracks = [p.tracks[0], Track(id="t9", name="Lead", program=73, notes=lead)]
+    if new_section_at:
+        tracks.append(Track(id="t2", name="Bass", program=33, notes=[n for n in p.tracks[1].notes if n.start >= (new_section_at - 1) * 4]))
+    return p.model_copy(update={"tracks": tracks})
+
+
+def test_fills_follow_the_melody_not_every_four_bars():
+    """멜로디가 쉬지 않으면 필인 없음, 쉬는 곳이 마디 끝에 걸리면 그 마디에만 (4마디마다 넣었더니 허밍 노래 필인 자리 72%에서 멜로디가 노래했다)."""
+    r, busy = drums_of(sung(), style="pop", real_groove=False)
+    assert not {n.pitch for n in busy.notes} & {*TOMS, CRASH} and "필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" in r.summary
+    r, drums = drums_of(sung(rest_at=(21, 24)), style="pop", real_groove=False)  # 6마디 2~4박 쉼 → 6마디 끝 필인, 7마디 크래시
+    assert [steps(drums, t, 5) for t in TOMS] == [[12], [13], [14], [15]] and steps(drums, CRASH, 6) == [0]
+    assert all(steps(drums, t, b) == [] for t in TOMS for b in (3, 7)) and "필인 1번 (6마디 끝 — 멜로디가 쉬는 곳)" in r.summary
+    _, mid = drums_of(sung(rest_at=(24, 27)), style="pop", real_groove=False)  # 마디 줄 뒤에서 쉬면(앞이 안 비면) 안 넣음
+    assert not {n.pitch for n in mid.notes} & set(TOMS)
+
+
+def test_fills_lead_into_a_new_section_and_keep_four_bars_apart():
+    from app.generate.drums import fill_bars
+    where, why = fill_bars(sung(new_section_at=5), 0, 32, None)  # 5마디부터 베이스 → 4마디 끝에 (노래 중이라 1박)
+    assert where == {3: 1} and why == {3: "새 구간 앞"}
+    where, _ = fill_bars(sung(rest_at=(13, 16), new_section_at=5), 0, 32, None)  # 쉼과 같은 자리면 비는 만큼 2박
+    assert where == {3: 2}
+    assert fill_bars(sung(rest_at=(5, 8)), 0, 32, None)[0] == {1: 2}  # 2마디 끝
+    assert fill_bars(sung(rest_at=(5, 8)), 0, 32, False)[0] == {}
+    assert fill_bars(sung(), 0, 32, True)[0] == {3: 2, 7: 2}  # "필인 넣어줘" = 4마디마다
+    drums_only = Project(id="d", tracks=[Track(id="t1", name="Drums", is_drum=True, notes=[Note(pitch=36, start=i, duration=0.25) for i in range(32)])])
+    assert fill_bars(drums_only, 0, 32, None) == ({3: 2, 7: 2}, None)  # 따를 멜로디가 없으면 4마디마다
+
+
+def test_a_performance_without_its_own_fill_borrows_one_from_the_same_style():
+    from app.generate.drums import drum_notes
+    p = sung(rest_at=(21, 24))
+    plans = [drum_notes(p, 0, 32, "boombap", version=v)[1] for v in range(1, 23)]
+    bare = [x for x in plans if x.groove.fill is None]
+    assert bare and all(x.fill_from is not None and x.fill_from.fill and "boombap" in x.fill_from.styles and x.fills == 1 for x in bare)
+    r = run_tool(p, "generate_drums", {"style": "boombap", "version": plans.index(bare[0]) + 1})
+    assert "같은 장르 다른 연주" in r.summary and r.checks == []

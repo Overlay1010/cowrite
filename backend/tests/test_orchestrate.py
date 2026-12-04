@@ -397,7 +397,7 @@ def test_range_overlap_is_checked_per_phrase():
 
 def test_fix_loop_redoes_or_trims_chords_that_fail_the_check():
     """점검 → 고치기 → 다시 점검: 걸리면 반주를 다른 높이로 다시 깔고, 그래도 멜로디와 반음이면 그 화음 음만 뺀다 (같은 자리에 두 음은 남김).
-    shortcut: 다시 깔기 경로는 지금 샘플로는 걸리지 않아 빼기 경로만 본다 — 다시 깔기가 걸리는 곡이 생기면 그 곡으로 더할 것."""
+    shortcut: 반주를 3음으로 덜어 낸 뒤(2026-12-04) 패드 곡은 다시 깔기만으로 통과해 빼기 경로는 저장소 샘플로 못 본다 (Agony에서 돎) — 빼기가 걸리는 샘플이 생기면 더할 것."""
     parts = {"style": "pop", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "keys"}]}
     p = midi_bytes_to_project(make_samples.SAMPLES["lofi_melody.mid"](), name="m")
     r = run_tool(p, "arrange", parts)
@@ -405,7 +405,8 @@ def test_fix_loop_redoes_or_trims_chords_that_fail_the_check():
 
     p = midi_bytes_to_project(make_samples.SAMPLES["lofi_melody_pad.mid"](), name="mp")
     r = run_tool(p, "arrange", parts)
-    assert any("Chords의 그 음" in f and "뺐어요" in f for f in r.view["arrange"]["fixes"])
+    assert any("다시 깔았어요" in f or ("Chords의 그 음" in f and "뺐어요" in f) for f in r.view["arrange"]["fixes"])
+    assert r.view["arrange"]["problems"] == []
     assert r.data["review"]["clash_beats"] < 2  # 남은 문제는 원래 있던 패드와 음역 겹침뿐 (사용자 트랙은 안 건드림)
     chords = by_name(r.project, "Chords")
     per_hit: dict[float, int] = {}

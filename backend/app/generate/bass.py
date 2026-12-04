@@ -174,16 +174,15 @@ def _walk(chord: ChordSpan, n: int, root: int, target: int | None, scale: set[in
 LINE_SOFTER = 15  # 라인 음(반주가 같이 치지 않는 음)은 이만큼 약하게
 LINE_LEN = 0.5  # 박. 라인 음 길이 — 다음 음 바로 앞에서 짧게
 LINE_GAP = 1.5  # 박. 다음 음까지 이만큼 비어야 라인 음을 넣는다
-LINE_HIGH = 50  # D3. 옥타브 튕기기는 이 위로 올라가지 않는다
 
 
 def _line(notes: list[Note], chords: list[ChordSpan], scale: set[int], others: list[Note], end: float) -> list[Note]:
-    """같이 치는 음 사이가 LINE_GAP박 넘게 비면 다음 음 바로 앞에 짧고 약한 음 하나: 다음 음이 코드가 바뀌는 자리면 그리로
-    이어 주는 음(음계 · 부딪힘 피하기, _approach), 아니면 두 마디에 한 번 옥타브 튕기기. 반주는 이 음을 치지 않는다 —
-    "같이 치면서도 라인도 추가할 수 있는 거 아니야?" (2026-11-29). 근음만 되풀이해 라인이 없었다."""
+    """같이 치는 음 사이가 LINE_GAP박 넘게 비면 다음 음 바로 앞에 짧고 약한 음 하나 — 다음 음이 마디 첫 박에서 코드가 바뀌는
+    자리일 때만 그리로 이어 주는 음(음계 · 부딪힘 피하기, _approach). 반주는 이 음을 치지 않는다 — "같이 치면서도 라인도 추가할
+    수 있는 거 아니야?" (2026-11-29). 옥타브 튕기기 · 반 마디마다 이어 주는 음까지 넣었더니 "베이스가 너무 화려하다" (2026-12-04,
+    작은 별 한 마디에 옥타브를 세 번 오르내림)."""
     out: list[Note] = []
-    filled: set[int] = set()  # 옥타브 튕기기를 넣은 두 마디 묶음
-    changes = {round(c.start, 4) for c in chords}
+    changes = {round(c.start, 4) for c in chords if abs(c.start % 4) < 1e-6}  # 마디 첫 박에서 바뀌는 코드 (장르 베이스는 4/4)
     for n, nxt in zip(notes, [*notes[1:], None]):
         upto = nxt.start if nxt is not None else end
         spot = round(upto - LINE_LEN, 4)
@@ -199,9 +198,6 @@ def _line(notes: list[Note], chords: list[ChordSpan], scale: set[int], others: l
             pitch = _approach(nxt.pitch, scale, above=n.pitch > nxt.pitch, avoid=n.pitch, rubs=rubs)
             if pitch % 12 in rubs:  # 이어 줄 음이 모두 부딪히면 넣지 않는다 (Agony: G 위 멜로디 C에 B · Bb 둘 다 반음)
                 pitch = None
-        elif int(spot // 8) not in filled and n.pitch + 12 <= LINE_HIGH:
-            pitch = n.pitch + 12
-            filled.add(int(spot // 8))
         else:
             pitch = None
         if pitch is None:
@@ -313,13 +309,15 @@ def bass_notes(
             pitches = _walk(c, len(mine), root, target, scale, rubs)
         else:
             pitches = _pitches(c, len(mine), style)
-            if comp and style == "root":  # 같이 치는 자리도 근음만 되풀이하지 않게: 근음 → 5음 → 근음 → 옥타브 (부딪히면 근음)
+            if comp and style == "root" and version > 1:  # "다른 버전"은 같이 치는 자리에 5음 · 옥타브를 섞는다 (부딪히면 근음).
+                # 버전 1은 근음만 — 근음 → 5음 → 근음 → 옥타브를 돌렸더니 "베이스가 너무 화려하다" (2026-12-04)
                 root, ivs = pitches[0] if _bass_pc(c) == c.root else _root_pitch(c.root), INTERVALS.get(c.quality, (0, 4, 7))
-                moves = [root + next((i for i in ivs if i in (6, 7, 8)), 7), root, root + 12, root]
+                fifth = root + next((i for i in ivs if i in (6, 7, 8)), 7)
+                moves = [[fifth, root], [root + 12, root]][version % 2]
                 for j, (h, d) in enumerate(mine[1:], 1):
-                    want = moves[(j - 1 + version - 1) % len(moves)]
+                    want = moves[(j - 1) % len(moves)]
                     pitches[j] = root if want % 12 in _rubs(c, others, h, min(h + d, e)) else want
-            if nxt is not None and len(mine) > 1 and min(last_len, e - last_start) <= APPROACH:
+            if nxt is not None and len(mine) > 1 and min(last_len, e - last_start) <= APPROACH and not comp:  # 장르 베이스는 _line이
                 pitches[-1] = _approach(_root_pitch(_bass_pc(nxt)), scale, rubs=rubs)
         prev = pitches[-1]
         for (h, d), p in zip(mine, pitches):
@@ -332,7 +330,7 @@ def bass_notes(
     if style == "walking":
         feel = "4분음표"
     elif rhythm is None:
-        feel = (f"반주와 같은 리듬({GENRE_COMP_NAMES[genre]}) + 1 · 3박 킥, 빈 곳에 짧은 이어 주는 음" if comp  # "킥에 맞춰 3-3-2"로 답했다
+        feel = (f"반주와 같은 리듬({GENRE_COMP_NAMES[genre]}) + 1 · 3박 킥, 근음 위주 · 마디가 바뀔 때 이어 주는 음" if comp  # "킥에 맞춰 3-3-2"로 답했다
                 else "드럼 킥에 맞춤")
     else:
         feel = RHYTHM_NAMES[BASS_RHYTHMS.index(tuple(rhythm))] + (" (킥 없음)" if not kicks else "")

@@ -532,6 +532,17 @@ def _windows(project: Project, chords: list[ChordSpan], start: float, end: float
     return out_chords, out
 
 
+def _lighter(voicing: list[int], chord: ChordSpan) -> list[int]:
+    """베이스가 근음을 치는 반주는 3음으로: 같은 음이름은 위의 것만 남기고, 그래도 넷이면 가장 낮은 근음 · 5음을 뺀다 (3음 · 7음 ·
+    텐션은 그대로). 4음을 D3부터 쌓아 다음 칠 때까지 끌었더니 \"코드도 너무 무겁다\" (2026-12-04, 곡의 95~100% 동안 4음)."""
+    fifth = (chord.root + next((i for i in INTERVALS.get(chord.quality, (0, 4, 7)) if i in (6, 7, 8)), 7)) % 12
+    out = sorted({p % 12: p for p in sorted(voicing)}.values())
+    if len(out) > 3:
+        drop = next((p for p in out if p % 12 in (chord.root % 12, fifth)), None)
+        out = [p for p in out if p != drop] if drop is not None else out
+    return out if len(out) >= 2 else voicing
+
+
 def chord_notes(
     project: Project, start: float = 0.0, end: float | None = None, height: str | None = None,
     program: int | None = None, version: int = 1, pattern: str = "pad", progression: list[str] | None = None,
@@ -561,6 +572,8 @@ def chord_notes(
     # 베이스가 있으면 첫 버전은 베이스 리듬을 따라 친다 — 장르 리듬(팝 3-3-2)을 따로 쳤더니 킥에 맞춘 베이스와 치는 자리가
     # 24~33%만 겹쳐 "베이스랑 코드랑 리듬이 안 맞는다"는 말을 들었다 (2026-11-29). "다른 버전"은 장르 리듬
     bass = _bass_hits(project, start, end) if pattern == "stab" else None
+    if bass:
+        voiced = [_lighter(v, c) for c, v in zip(chords, voiced)]
     covered = False
     comp = GENRE_COMP.get(style or "") if abs(bpb - 4) < 1e-6 else None
     if bass and comp:  # 베이스가 장르 반주 자리를 이미 같이 치면(bass_notes genre) 장르 리듬 그대로 — 따라 치면 킥 자리까지 빽빽해진다

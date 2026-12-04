@@ -108,3 +108,20 @@ def test_legato_riff_keeps_minor_key():
     for legato in (False, True):
         key = analyze(riff_song(legato=legato)).key
         assert (key.tonic, key.mode) == (7, "minor")
+
+
+def test_tune_ending_on_its_tonic_picks_that_key():
+    """징글벨 후렴은 B가 가장 많아 음 분포로는 B minor — 노래는 대개 으뜸음으로 끝나서 마지막 음(G)이 으뜸음인 후보 G major로
+    (2026-12-04). 나란한조(G minor ↔ Bb major)로는 바꾸지 않는다 — 단조 리프는 3음으로도 끝난다 (test_minor_riff_stays_in_key)."""
+    B, D, G, A, C = 71, 74, 67, 69, 72
+    bar = lambda *ns: ns  # noqa: E731
+    tune = [bar((B, 1), (B, 1), (B, 2)), bar((B, 1), (B, 1), (B, 2)), bar((B, 1), (D, 1), (G, 1.5), (A, 0.5)), bar((B, 4)),
+            bar((C, 1), (C, 1), (C, 1.5), (C, 0.5)), bar((C, 1), (B, 1), (B, 1), (B, 0.5), (B, 0.5)), bar((D, 1), (D, 1), (C, 1), (A, 1)),
+            bar((G, 4))]
+    notes, t = [], 0.0
+    for b in tune:
+        for pitch, d in b:
+            notes.append((pitch, t, d))
+            t += d
+    h = harmonize(song(line(*notes)))
+    assert h.key.name == "G major" and h.chords[0].name == "G" and h.chords[-1].name == "G"

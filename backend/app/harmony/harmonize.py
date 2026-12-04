@@ -117,6 +117,24 @@ def _unit_notes(notes: list[Note], s: float, e: float) -> list[tuple[Note, float
             if min(e, n.start + n.duration) - max(s, n.start) > 1e-6]
 
 
+LETTERS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def _ending(read: KeyInfo, tune: list[Note]) -> KeyInfo:
+    """멜로디의 마지막 음이 으뜸음인 후보(읽은 조 → 다음 후보 둘 순서). 음 분포만 보면 많이 나온 음이 으뜸음이 돼
+    징글벨(B가 가장 많고 G로 끝남)을 B minor로 읽었다 (2026-12-04). 노래는 대개 으뜸음으로 끝난다 — 노팅엄 1021곡 조성 83.4 → 85.6% (나란한조는 빼서 단조 리프가 장조로 넘어가지 않게).
+    후보에 없으면 읽은 조 그대로."""
+    last = max(tune, key=lambda n: (n.start, n.pitch)).pitch % 12
+    if read.tonic == last:
+        return read
+    for name in read.alternatives:
+        letter, mode = name.split()
+        relative = mode != read.mode and (last - read.tonic) % 12 == (3 if read.mode == "minor" else 9)
+        if (LETTERS[letter[0]] + letter.count("#") - letter.count("b")) % 12 == last and not relative:
+            return KeyInfo(last, mode, name, read.confidence, [read.name] + [a for a in read.alternatives if a != name])
+    return read
+
+
 def harmonize(project: Project, key: KeyInfo | None = None) -> HarmonyAnalysis:
     """화음 트랙이 없는 곡에 반 마디 단위로 코드를 붙인다. 아무 음도 없는 반 마디는 N.C.
     key가 없으면 멜로디로 읽은 조성. 나란한조(G minor ↔ Bb major)로도 붙여 보고 점수가 높은 쪽을 고르게 해 봤는데,
@@ -129,7 +147,7 @@ def harmonize(project: Project, key: KeyInfo | None = None) -> HarmonyAnalysis:
     read = analyze(project.model_copy(update={"tracks": [t for t in lines if t not in basses] or lines})).key
     if not tune and not low:
         return HarmonyAnalysis(key=key or read, chords=[], beats_per_bar=bpb)
-    chosen = key or read
+    chosen = key or (_ending(read, tune) if tune else read)
     _, spans = _harmonize_in(chosen, tune, low, bpb)
     label(spans, chosen)
     return HarmonyAnalysis(key=chosen, chords=spans, beats_per_bar=bpb)

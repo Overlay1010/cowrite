@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from statistics import median
 
 from app.generate.check import SCALES
-from app.generate.chords import ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, follow, heard_velocity
+from app.generate.chords import ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, comp_grid, follow, heard_velocity
 from app.harmony import ChordSpan
 from app.harmony.harmonize import song_chords
 from app.harmony.analyze import KeyInfo, decide_key
@@ -224,9 +224,8 @@ def _comp_genre(project: Project, start: float, end: float, bpb: float) -> str |
             continue
         lo, hi = min(hits), max(hits) + 1e-6
         score = {}
-        for g, comp in GENRE_COMP.items():
-            want = {round(k * 2 * bpb + o, 4) for k in range(int(lo // (2 * bpb)), math.ceil(hi / (2 * bpb)))
-                    for o, _ in comp[0] if lo - 1e-6 <= k * 2 * bpb + o < hi}
+        for g in GENRE_COMP:
+            want = {h for h, _ in comp_grid(project, g, lo, hi)}
             score[g] = len(want & hits.keys()) / max(len(want), len(hits))
         best = max(score, key=score.get)  # 가장 잘 맞는 것 — 팝 · 소울은 여섯 자리 중 다섯이 같다
         if score[best] >= 0.8:
@@ -274,8 +273,7 @@ def bass_notes(
         # 겹쳤다 (2026-11-29 "베이스도 반주 당겨 치는 자리 같이 치게"). 반주가 다음 코드를 당겨 치는 자리는 베이스도 다음 근음을 당긴다
         if comp:  # 킥은 1 · 3박에 오는 것만 — 킥이 바쁜 드럼 연주(8분 킥)에선 베이스가 마디당 7~8음이 됐다. 빈 곳은 _line이 채운다
             kicks, fill = [h for h in kicks if h % 2 < 1e-6], []  # 장르 자리가 마디마다 있어 빈 마디 채우기는 필요 없다
-        cycles = range(int(start // (2 * bpb)), math.ceil(end / (2 * bpb)))
-        genre_hits = [(k * 2 * bpb + o, d) for k in cycles for o, d in (comp[0] if comp else ())]
+        genre_hits = comp_grid(project, genre, start, end) if comp else []  # 반주와 같은 자리 (마디마다 바뀐다)
         starts = sorted({round(h, 4) for h in [*kicks, *fill, *(h for h, _ in genre_hits)] if start - 1e-6 <= h < end - 1e-6})
         chords = list(chords)
         for h, d in genre_hits:  # chords._stab의 당겨 치기와 같은 조건

@@ -180,3 +180,22 @@ def test_pad_after_a_new_bass_stays_above_the_old_bass():
     alone = run_tool(p, "generate_chords", {}).project.tracks[-1]
     after = run_tool(bass_of(p)[0].project, "generate_chords", {}).project.tracks[-1]
     assert min(n.pitch for n in after.notes) == min(n.pitch for n in alone.notes)
+
+
+def test_comp_changes_through_the_phrase_and_answers_the_melody_with_the_bass_along():
+    """두 마디 리듬을 곡 내내 되풀이했더니 "코드만 뚝딱뚝딱 같은 리듬으로 친다" (2026-12-04): 4마디 묶음 3마디에 당겨 치기를 더하고,
+    묶음 끝 마디에 멜로디가 길게 끌면 그 빈 곳을 채운다. 멜로디만 있는 곡에서도 반주 · 베이스가 같은 자리."""
+    from app.generate.chords import comp_grid
+
+    tune = [Note(pitch=72 + i % 3, start=b * 4 + i, duration=1, velocity=90) for b in range(8) if b % 4 != 3 for i in range(4)]
+    tune += [Note(pitch=72, start=b * 4, duration=4, velocity=90) for b in (3, 7)]  # 4 · 8마디는 온음표로 끈다
+    p = Project(id="tune", tracks=[Track(id="t1", name="Melody", program=73, notes=tune)])
+    bars = lambda grid: [tuple(round(h - b * 4, 2) for h, _ in grid if b * 4 <= h < b * 4 + 4) for b in range(8)]  # noqa: E731
+    rhythm = bars(comp_grid(p, "pop", 0, 32))
+    assert rhythm[0] == rhythm[1] == (0, 1.5, 2.5) and 3.5 in rhythm[2] and len(rhythm[3]) > 3 and 1.0 in rhythm[3]
+    assert len(set(rhythm[:4])) >= 3
+    p = run_tool(p, "generate_bassline", {"genre": "pop"}).project
+    assert bars(comp_grid(p, "pop", 0, 32)) == rhythm  # 베이스를 깐 뒤에도 같은 자리
+    keys = run_tool(p, "generate_chords", {"pattern": "stab", "style": "pop"}).project.tracks[-1]
+    bass = next(t for t in p.tracks if t.name == "Bass")
+    assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}

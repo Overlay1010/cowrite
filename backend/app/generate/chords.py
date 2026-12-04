@@ -260,6 +260,53 @@ LIGHTER = {"maj9": ["maj9", "maj7", "add9", "6"], "m9": ["m9", "m7", "madd9"], "
            "m7b5": ["m7b5"]}
 HUMAN = 4  # 끊어 치기 세기를 치는 자리마다 ±이만큼 흔든다 (기계처럼 같은 세기로 들리지 않게)
 PUSH_ACCENT = 4  # 당겨 친 음은 조금 세게
+BUSY = 1.3  # 멜로디가 곡 가운데값의 이만큼 넘게 새 음을 내는 마디 = 바쁜 마디 (반주를 덜 친다)
+FREE = 1.5  # 박. 마디 뒤쪽에서 멜로디가 이만큼 넘게 새 음을 안 내면 반주가 그 자리를 채운다
+
+
+def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tuple[float, float]]:
+    """장르 반주(GENRE_COMP 첫 리듬)의 치는 자리 [(박, 길이)] — 4마디 묶음 안에서 마디마다 바꾸고 멜로디와 주고받는다 (4/4).
+    두 마디 리듬을 곡 내내 되풀이했더니 "코드만 뚝딱뚝딱 같은 리듬으로 친다" (2026-12-04, 팝은 16마디 내내 마디 리듬 1가지).
+    - 묶음 1 · 2마디: 장르 리듬 그대로 (장르가 들리게). 3마디: 멜로디가 바쁘면 가운데 자리를 빼고, 아니면 4박 뒤 반 박에 당겨 치기를 더한다.
+    - 묶음 끝 마디: 멜로디가 뒤쪽에서 FREE박 넘게 쉬거나 끌면 그 빈 곳을 8분음표로 채우고(최대 셋), 아니면 첫 박에 길게.
+    - 멜로디가 바쁜 마디(BUSY)는 첫 박 · 당겨 치는 자리 말고 멜로디가 새 음을 내는 자리를 비킨다.
+    베이스(bass_notes genre)도 이 자리를 같이 친다 — 반주와 베이스가 같은 자리를 치는 건 그대로."""
+    bpb = project.beats_per_bar
+    rhythm = GENRE_COMP[genre][0]
+    halves = [[(o, d) for o, d in rhythm if o < bpb - 1e-6], [(o - bpb, d) for o, d in rhythm if o >= bpb - 1e-6]]
+    # 멜로디 트랙 — 멜로디만 있는 곡은 그 트랙이 가장 낮은 트랙이라 melody_ids가 비어, 베이스를 깔기 전 · 뒤 자리가 달라졌다.
+    # 비면 베이스 · 드럼이 아닌 한 줄 트랙 중 가장 높은 것 (화음 트랙은 빼야 반주를 다시 깔 때 그 반주를 멜로디로 읽지 않는다)
+    def single(t: Track) -> bool:
+        starts = [round(n.start, 1) for n in t.notes]
+        return len(set(starts)) >= 0.8 * len(starts)
+
+    melody = melody_ids(project) or {max((t for t in project.tracks if not t.is_drum and t.notes and not _is_bass(t) and single(t)),
+                                         key=lambda t: mean(n.pitch for n in t.notes), default=Track(id="", name="")).id}
+    onsets = sorted(n.start for t in project.tracks if t.id in melody for n in t.notes)
+    first, last = int(start // bpb), math.ceil(end / bpb - 1e-9) - 1
+    per_bar = {b: [x - b * bpb for x in onsets if b * bpb - 1e-6 <= x < (b + 1) * bpb - 1e-6] for b in range(first, last + 1)}
+    mid = median([len(v) for v in per_bar.values() if v] or [0])
+    out: list[tuple[float, float]] = []
+    for b in range(first, last + 1):
+        base, sung, q = list(halves[b % 2]), per_bar[b], (b - first) % PHRASE
+        busy = bool(sung) and len(sung) > max(3, mid * BUSY)
+        tail = max([o for o in sung], default=-1.0)  # 마디 안 멜로디 마지막 새 음
+        free_from = max(tail + 0.5, 0.0) if bpb - max(tail, 0.0) >= FREE else None
+        if q == 2:
+            if busy and len(base) > 2:
+                base = [base[0], *base[2:]]
+            elif all(abs(o - (bpb - 0.5)) > 1e-6 for o, _ in base):
+                base.append((bpb - 0.5, 1.0))
+        elif q == PHRASE - 1:
+            if free_from is not None and sung:
+                spots = [x / 2 for x in range(math.ceil(free_from * 2), int(bpb * 2)) if all(abs(x / 2 - o) > 1e-6 for o, _ in base)]
+                base += [(x, 0.5) for x in spots[:3]]
+            elif sung:
+                base = [(0.0, bpb)] + [(o, d) for o, d in base if o >= bpb - 0.5 - 1e-6]
+        if busy and q != 0:
+            base = [(o, d) for o, d in base if o < 1e-6 or o >= bpb - 0.5 - 1e-6 or all(abs(o - x) > 0.13 for x in sung)]
+        out += [(round(b * bpb + o, 4), d) for o, d in sorted(set(base)) if start - 1e-6 <= b * bpb + o < end - 1e-6]
+    return out
 ACCENT = 8  # 끊어 치기에서 마디 첫 박을 이만큼 세게
 STAB_SOFTER = 0.85  # 끊어 치기는 패드보다 덜 줄인다 (짧게 치는 소리라 묻힌다)
 
@@ -415,8 +462,10 @@ def song_end(project: Project) -> float:
 # ---------- 무늬 ----------
 
 def _stab(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: float, bpb: float, version: int,
-          velocity: int, style: str | None = None, along: list[float] | None = None) -> tuple[list[Note], list[ChordSpan]]:
-    """리듬으로 화음을 끊어 친다. 장르가 있으면(4/4) 그 장르의 두 마디 리듬, 없으면 마디마다 같은 리듬(STAB_RHYTHMS).
+          velocity: int, style: str | None = None, along: list[float] | None = None,
+          varied: list[tuple[float, float]] | None = None) -> tuple[list[Note], list[ChordSpan]]:
+    """리듬으로 화음을 끊어 친다. 장르가 있으면(4/4) 그 장르의 두 마디 리듬(첫 리듬이면 마디마다 바꾼 grid — comp_grid),
+    없으면 마디마다 같은 리듬(STAB_RHYTHMS).
     코드가 바뀌기 바로 앞에서 시작해 넘어가는 음은 다음 코드를 당겨 치고, 그 코드의 첫 박은 이어 끄니 다시 치지 않는다.
     리듬 자리가 없는 짧은 코드(반 마디 · 뒷박 리듬)도 첫 박에 한 번은 친다. 같은 높이가 겹치지 않게 다음 칠 때까지만 끈다.
     (음, 검사용 코드 — 당겨 친 자리부터 다음 코드로 본다)."""
@@ -427,7 +476,9 @@ def _stab(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: f
         rhythm, cycle = patterns[(version - 1) % len(patterns)], 2 * bpb
     else:
         rhythm, cycle = tuple((o, d) for o, d in STAB_RHYTHMS[(version - 1) % len(STAB_RHYTHMS)] if o < bpb - 1e-6), bpb
-    if not along:
+    if varied and patterns and (version - 1) % len(patterns) == 0:
+        grid, lengths = [h for h, _ in varied], {round(h, 4): d for h, d in varied}
+    elif not along:
         grid = sorted(k * cycle + o for k in range(int(start // cycle), math.ceil(end / cycle)) for o, _ in rhythm)
         lengths = {round(k * cycle + o, 4): d for k in range(int(start // cycle), math.ceil(end / cycle)) for o, d in rhythm}
     hits: list[tuple[float, int, bool]] = []  # (시작, 코드 번호, 당겨 침)
@@ -577,8 +628,7 @@ def chord_notes(
     covered = False
     comp = GENRE_COMP.get(style or "") if abs(bpb - 4) < 1e-6 else None
     if bass and comp:  # 베이스가 장르 반주 자리를 이미 같이 치면(bass_notes genre) 장르 리듬 그대로 — 따라 치면 킥 자리까지 빽빽해진다
-        want = [round(k * 2 * bpb + o, 4) for k in range(int(start // (2 * bpb)), math.ceil(end / (2 * bpb))) for o, _ in comp[0]
-                if start - 1e-6 <= k * 2 * bpb + o < end - 1e-6]
+        want = [h for h, _ in comp_grid(project, style, start, end)]
         if want and sum(h in set(bass) for h in want) >= COVERED * len(want):
             bass = None
             covered = True  # "다른 버전"도 베이스가 치는 그 장르 리듬(첫 리듬) — 버전은 보이싱만 바꾼다 (소울 2번 리듬으로 바꿨더니 62%)
@@ -586,7 +636,8 @@ def chord_notes(
     if bass and version > 1:  # 버전 2부터 장르 리듬 1번부터 (베이스를 따르는 게 버전 1을 차지)
         version -= 1
     if pattern == "stab":
-        notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along)
+        varied = comp_grid(project, style, start, end) if comp and not along else None
+        notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along, varied)
     elif pattern == "arpeggio":
         notes = _arpeggio(chords, voiced, start, end, version, velocity)
     else:

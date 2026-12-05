@@ -23,10 +23,11 @@ ROLES = {
     41: "tom", 43: "tom", 45: "tom", 47: "tom", 48: "tom", 50: "tom",
     49: "crash", 52: "crash", 55: "crash", 57: "crash",
     51: "ride", 53: "ride", 59: "ride",
+    63: "perc",  # 퍼커션 한 겹 (app/generate/drums.py PERC) — 내 퍼커션 샘플만, 내장 소리는 없음
 }
 ROLE_NAMES = {
     "kick": "킥", "snare": "스네어", "clap": "클랩", "hat": "닫힌 하이햇", "openhat": "열린 하이햇",
-    "tom": "탐", "crash": "크래시", "ride": "라이드",
+    "tom": "탐", "crash": "크래시", "ride": "라이드", "perc": "퍼커션",
 }
 
 # 소리 id → (화면 이름, 역할)

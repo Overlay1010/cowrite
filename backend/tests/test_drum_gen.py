@@ -36,9 +36,10 @@ def test_fill_every_four_bars_when_asked_and_crash_after_it():
     for bar in (3, 7):  # 4 · 8마디: 마지막 박에 탐 넷 (높은 탐 → 낮은 탐), 그 자리 스네어 · 햇은 비움
         assert [steps(drums, t, bar) for t in TOMS] == [[12], [13], [14], [15]]
         assert all(s < 12 for s in steps(drums, HAT, bar) + steps(drums, SNARE, bar))
-    assert steps(drums, CRASH, 4) == [0] and steps(drums, CRASH, 0) == []  # 필인 뒤 첫 박에만
+    assert steps(drums, CRASH, 4) == [0] and steps(drums, CRASH, 0) == [0]  # 필인 뒤 첫 박 + 묶음 시작(1마디)
+    assert steps(drums, CRASH, 2) == []
     _, plain = drums_of(eight_bars(), style="pop", fills=False, real_groove=False)
-    assert not {n.pitch for n in plain.notes} & {*TOMS, CRASH}
+    assert not {n.pitch for n in plain.notes} & set(TOMS) and {n.start for n in plain.notes if n.pitch == CRASH} == {0}  # 묶음 시작 크래시만
 
 
 def test_density_changes_the_hats():
@@ -83,9 +84,9 @@ def test_three_four_gets_a_three_beat_pattern():
     made, first = drums_of(song(C, AM, F, G, beats=3, ts=(3, 4)))
     r, again = drums_of(made.project, track_id=first.id, version=2)
     assert "버전 2" in r.summary and "패턴 2" in r.summary  # 3박에도 패턴이 둘이라 버전 2를 건너뛰지 않는다
-    # 3/4는 필인이 없어서 크래시도 없다 — fills 값이 결과를 바꾸지 않는다 (평가 N05: 다시 만들 때 fills false를 넣었다)
+    # 3/4는 필인이 없어 크래시는 묶음 시작(1마디)에만 — fills 값이 결과를 바꾸지 않는다 (평가 N05: 다시 만들 때 fills false를 넣었다)
     plain = drums_of(song(C, AM, F, G, beats=3, ts=(3, 4)), fills=False)[1]
-    assert CRASH not in {n.pitch for n in first.notes} and plain.notes == first.notes
+    assert {n.start for n in first.notes if n.pitch == CRASH} == {0} and plain.notes == first.notes
 
 
 def test_auto_style_follows_kit_then_tempo_and_band():
@@ -158,10 +159,10 @@ def test_redo_all_parts_uses_one_version_and_kit():
     p = song(C, AM, F, G, beats=3, ts=(3, 4))
     r = run_tool(p, "generate_drums", {})
     made = new_drums(r, p)
-    assert [t.name for t in made] == ["Kick", "Snare", "Hats"]  # 3/4는 필인 · 크래시가 없어 Drum FX를 만들지 않는다
+    assert [t.name for t in made] == ["Kick", "Snare", "Hats", "Drum FX"]  # 3/4는 필인이 없어 Drum FX는 묶음 시작 크래시만
     again = run_tool(r.project, "generate_drums", {"track_ids": [t.id for t in made], "version": 2})
     redone = [t for t in again.project.tracks if t.id in {m.id for m in made}]
-    assert len({t.program for t in redone}) == 1 and again.summary.count("버전 2") == 3
+    assert len({t.program for t in redone}) == 1 and again.summary.count("버전 2") == 4
 
 
 def test_each_part_track_can_take_its_own_kit():
@@ -317,7 +318,9 @@ def sung(rest_at: tuple[float, float] | None = None, new_section_at: int | None 
 def test_fills_follow_the_melody_not_every_four_bars():
     """멜로디가 쉬지 않으면 필인 없음, 쉬는 곳이 마디 끝에 걸리면 그 마디에만 (4마디마다 넣었더니 허밍 노래 필인 자리 72%에서 멜로디가 노래했다)."""
     r, busy = drums_of(sung(), style="pop", real_groove=False)
-    assert not {n.pitch for n in busy.notes} & {*TOMS, CRASH} and "필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" in r.summary
+    assert not {n.pitch for n in busy.notes} & set(TOMS) and "필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" in r.summary
+    # 필인이 없어도 8마디 묶음 첫 박엔 크래시 ("드럼은 네 개로 고정이야?", 2026-12-06)
+    assert {n.start for n in busy.notes if n.pitch == CRASH} == {0} and "크래시 1마디 첫 박" in r.summary  # 8마디 곡
     r, drums = drums_of(sung(rest_at=(21, 24)), style="pop", real_groove=False)  # 6마디 2~4박 쉼 → 6마디 끝 필인, 7마디 크래시
     assert [steps(drums, t, 5) for t in TOMS] == [[12], [13], [14], [15]] and steps(drums, CRASH, 6) == [0]
     assert all(steps(drums, t, b) == [] for t in TOMS for b in (3, 7)) and "필인 1번 (6마디 끝 — 멜로디가 쉬는 곳)" in r.summary

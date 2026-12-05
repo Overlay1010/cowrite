@@ -482,11 +482,15 @@ const OPEN_HAT = 46
 const MY_DRUM_PEAK = 0.9
 const MY_DRUM_GAIN = [0.02, 8] as const // 맞출 때 곱하는 값의 한계 (거의 무음인 파일을 끝없이 키우지 않게)
 
+// 역할표에 없는 퍼커션 레인 — 백엔드가 내 퍼커션 샘플로 까는 한 겹(app/generate/drums.py PERC). 하이햇만큼 작게
+const PERC_DB: Record<number, number> = { 63: -9 }
+
 function myDrumGain(pitch: number, buffer: AudioBuffer, peak: number): number {
   const role = DRUM_ROLES[pitch]
-  const heard = role ? bufferLoudness(buffer) : -Infinity
-  if (!role || !Number.isFinite(heard)) return MY_DRUM_PEAK / Math.max(peak, 0.05)
-  const gain = Math.pow(10, (SNARE_LUFS + ROLE_DB[role] - heard) / 20)
+  const target = role ? ROLE_DB[role] : PERC_DB[pitch]
+  const heard = target !== undefined ? bufferLoudness(buffer) : -Infinity
+  if (target === undefined || !Number.isFinite(heard)) return MY_DRUM_PEAK / Math.max(peak, 0.05)
+  const gain = Math.pow(10, (SNARE_LUFS + target - heard) / 20)
   return Math.min(MY_DRUM_GAIN[1], Math.max(MY_DRUM_GAIN[0], gain))
 }
 // 탐 샘플 하나로 탐 레인 여섯을 낮은 탐 → 높은 탐으로 (내장 탐처럼 재생 속도로)

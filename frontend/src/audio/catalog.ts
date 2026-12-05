@@ -53,7 +53,7 @@ export const DRUM_NAMES: Record<number, string> = {
   41: 'Floor Tom 2', 42: 'Closed Hat', 43: 'Floor Tom', 44: 'Pedal Hat', 45: 'Low Tom',
   46: 'Open Hat', 47: 'Low-Mid Tom', 48: 'Hi-Mid Tom', 49: 'Crash', 50: 'High Tom',
   51: 'Ride', 52: 'China', 53: 'Ride Bell', 54: 'Tambourine', 55: 'Splash', 56: 'Cowbell',
-  57: 'Crash 2', 59: 'Ride 2',
+  57: 'Crash 2', 59: 'Ride 2', 63: 'Conga',
 }
 
 // [샘플 파일, 재생 속도, 크기(기본 1)]

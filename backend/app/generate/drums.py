@@ -29,6 +29,11 @@ LEVELS = {"X": 112, "x": 92, "o": 66, "g": 42}  # 패턴 글자 → 세기 (강�
 JITTER = 6  # 세기를 이만큼 흔든다 (사람이 친 느낌)
 HIT = 0.2  # 박. 한 방 치는 소리의 길이 (16분음표보다 짧게 — 스윙으로 늦춘 햇이 다음 햇과 겹치지 않게)
 PHRASE = 4  # 마디. 필인 · 크래시 단위
+# 필인이 없어도 이만큼마다 묶음 첫 박에 크래시 — 필인 자리가 없는 짧은 곡은 킥 · 스네어 · 햇 셋뿐이었다 ("드럼은 네 개로 고정이야?", 2026-12-06)
+CRASH_EVERY = 8
+PERC = 63  # 퍼커션 한 겹을 까는 레인 (GM 하이 콩가). 샘플팩에 퍼커션 원샷이 있을 때만 깔고 그 샘플로 들린다 (app/tools/generate.py)
+# 퍼커션 한 겹 (16칸 · LEVELS 글자): 묶음 1 · 3마디는 2 · 4박 뒤 8분, 2마디는 1박 뒤 16분을 더하고, 묶음 끝 마디는 뒤쪽을 이어 다음 묶음으로
+PERC_ROWS = ["......x.......x.", "...o..x.......x.", "......x...o.o.x."]
 
 # 한 마디 16칸 (16분음표). 레인 → 글자 (. = 안 침)
 PATTERNS: dict[str, list[dict[int, str]]] = {
@@ -127,8 +132,10 @@ PARTS: dict[str, set[int]] = {
     "snare": {37, 38, 39, 40},  # 스네어 · 림 · 클랩
     "hats": {42, 44, 46, 51, 53, 59},  # 닫힌 · 페달 · 열린 햇, 라이드
     "fx": {41, 43, 45, 47, 48, 50, 49, 52, 55, 57},  # 탐 (필인) · 크래시
+    "perc": {PERC},  # 퍼커션 한 겹 (내 퍼커션 샘플)
 }
-PART_NAMES = {"kick": "Kick", "snare": "Snare", "hats": "Hats", "fx": "Drum FX"}
+PART_NAMES = {"kick": "Kick", "snare": "Snare", "hats": "Hats", "fx": "Drum FX", "perc": "Perc"}
+CRASHES = {49, 52, 55, 57}
 
 
 def part_of(pitch: int) -> str | None:
@@ -183,6 +190,7 @@ class DrumPlan:
     groove: Groove | None = None  # 실제 연주를 썼으면 그 루프 (위치가 연주 그대로라 박 검사를 하지 않는다)
     fill_from: Groove | None = None  # 그 연주에 필인이 없어 필인을 빌려 온 같은 장르 연주
     fill_why: dict[int, str] | None = None  # 멜로디에 맞췄으면 필인 마디(0부터) → 까닭 ("새 구간 앞" · "멜로디가 쉬는 곳")
+    crashes: tuple[int, ...] = ()  # 필인 없이 묶음 첫 박에 넣은 크래시 마디 (0부터)
 
 
 def fill_bars(project: Project, start: float, end: float, fills: bool | None) -> tuple[dict[int, int], dict[int, str] | None]:
@@ -308,7 +316,45 @@ def drum_notes(
     real: bool = True,
 ) -> tuple[list[Note], DrumPlan]:
     """[start, end) 박에 드럼. 마디 단위로 깐다 (범위가 마디 중간에서 시작하면 그 마디의 남은 칸부터).
-    real: 실제 연주가 있는 스타일이면 실제 연주로 (False = 손으로 쓴 격자 패턴)."""
+    real: 실제 연주가 있는 스타일이면 실제 연주로 (False = 손으로 쓴 격자 패턴).
+    CRASH_EVERY 마디마다 묶음 첫 박에 크래시 (그 자리에 크래시가 없으면 · "마디마다 똑같이"면 빼고)."""
+    notes, plan = _drum_notes(project, start, end, style, density, fills, swing, version, rolls, variation, real)
+    if not variation:
+        return notes, plan
+    bpb = project.beats_per_bar
+    have = [n.start for n in notes if n.pitch in CRASHES]
+    bars = [b for b in range(int(start // bpb), math.ceil(end / bpb - 1e-9))
+            if b % CRASH_EVERY == 0 and start - 1e-6 <= b * bpb and all(abs(h - b * bpb) > 0.26 for h in have)]
+    added = [Note(pitch=CRASH, start=b * bpb, duration=round(min(1.0, end - b * bpb), 4), velocity=100) for b in bars]
+    return _untangle([*notes, *added]), replace(plan, crashes=tuple(bars))
+
+
+def perc_notes(notes: list[Note], plan: DrumPlan, start: float, end: float, bpb: float, seed: str) -> list[Note]:
+    """퍼커션 한 겹 (4/4만, PERC_ROWS). 필인 마디(탐이 있는 마디)는 마지막 박을 비우고, 스윙은 드럼과 같게 뒷 8분만 늦춘다."""
+    if abs(bpb - 4) > 1e-6:
+        return []
+    rng = Random(seed)
+    toms = {int(n.start // bpb) for n in notes if n.pitch in PARTS["fx"] - CRASHES}
+    pct = plan.groove.features["swing"] if plan.groove is not None else plan.swing
+    late = (pct / 100 * 2 - 1) * SWING_GRID if pct > 50 else 0.0
+    out: list[Note] = []
+    for bar in range(int(start // bpb), math.ceil(end / bpb - 1e-9)):
+        q = bar % PHRASE
+        row = PERC_ROWS[2] if q == PHRASE - 1 else PERC_ROWS[q % 2]
+        for i, c in enumerate(row):
+            pos = i * 0.25
+            t = bar * bpb + pos + (late if abs(pos % 1 - 0.5) < 1e-6 else 0.0)
+            if c == "." or (bar in toms and pos >= 3 - 1e-6) or not start - 1e-6 <= t < end - 1e-6:
+                continue
+            vel = max(1, min(127, LEVELS[c] - 12 + rng.randint(-JITTER, JITTER)))
+            out.append(Note(pitch=PERC, start=round(t, 4), duration=round(min(HIT, end - t), 4), velocity=vel))
+    return out
+
+
+def _drum_notes(
+    project: Project, start: float, end: float, style: str | None, density: str | None,
+    fills: bool | None, swing: float | None, version: int, rolls: bool | None, variation: bool, real: bool,
+) -> tuple[list[Note], DrumPlan]:
     style = style or auto_style(project)
     density = density or "mid"
     if (real and style in GROOVE_STYLES and has_style(style) and abs(project.beats_per_bar - 4) < 1e-6

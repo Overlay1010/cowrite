@@ -362,3 +362,17 @@ def test_arrange_swaps_the_genre_default_instrument_for_my_sample_but_keeps_a_na
     made = [t for t in auto.project.tracks if t.id not in {x.id for x in song.tracks}]
     assert made and all(t.sample is not None for t in made)
     assert all(t.sample is None for t in named.project.tracks if t.id not in {x.id for x in song.tracks})
+
+
+def test_a_percussion_layer_comes_only_from_my_percussion_samples(lofi):
+    # "샘플팩 퍼커션으로 한 겹 더" (2026-12-06): 퍼커션 원샷이 있으면 Perc 트랙(레인 63)을 그 샘플로, 없으면 깔지 않는다
+    conga = info("Perc Conga", "drum", None, length=0.3, brightness=0.5, drum="perc")
+    with library([*PACK, conga]):
+        r = run_tool(lofi, "generate_drums", {"style": "pop"})
+    perc = next(t for t in r.project.tracks if t.name == "Perc")
+    assert {n.pitch for n in perc.notes} == {63} and perc.drum_samples[63].name == "Perc Conga"
+    assert all(n.start % 4 >= 0.5 for n in perc.notes)  # 마디 첫 박은 킥 자리라 비운다
+    assert "퍼커션 'Perc Conga'" in r.summary
+    with library(PACK):
+        plain = run_tool(lofi, "generate_drums", {"style": "pop"})
+    assert not any(n.pitch == 63 for t in plain.project.tracks for n in t.notes)

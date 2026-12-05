@@ -15,13 +15,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.generate.bass import AUTO_SOUNDS, bass_notes
 from app.generate.chords import chord_notes, song_end
-from app.generate.drums import KIT_STYLES, PART_NAMES, PARTS, SWING_GRID, DrumPlan, drum_notes, track_part
+from app.generate.drums import KIT_STYLES, PART_NAMES, PARTS, SWING_GRID, DrumPlan, drum_notes, perc_notes, track_part
 from app.generate.check import check
 from app.models.project import Note, Project, Track
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.drums import DRUM_SOUNDS
 from app.tools.instrument import display_name, kit_name
-from app.tools.samples import auto_samples
+from app.tools.samples import auto_samples, current_library
 from app.tools.tracks import free_name, new_track_id
 
 NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -265,9 +265,19 @@ class GenerateDrumsArgs(BaseModel):
 
 def _fills_ko(plan: DrumPlan, whose: str = "") -> str:
     where = ", ".join(f"{k + 1}마디 끝 — {why}" for k, why in sorted((plan.fill_why or {}).items()))
+    crash = f" · 크래시 {' · '.join(str(b + 1) for b in plan.crashes)}마디 첫 박 (묶음 시작)" if plan.crashes else ""
     if plan.fills:
-        return f"{whose}필인 {plan.fills}번" + (f" ({where})" if where else "")
-    return "필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" if plan.fill_why is not None else "필인 없음"
+        return f"{whose}필인 {plan.fills}번" + (f" ({where})" if where else "") + crash
+    return ("필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" if plan.fill_why is not None else "필인 없음") + crash
+
+
+def _with_perc(every: list[Note], plan: DrumPlan, project: Project, start: float, end: float, version: int) -> list[Note]:
+    """샘플팩에 퍼커션 원샷이 있으면 퍼커션 한 겹 — 그 샘플로 들린다 (auto_samples). "샘플팩 퍼커션으로 한 겹 더" (2026-12-06).
+    shortcut: 내장 퍼커션 소리가 없어 샘플팩이 없으면 깔지 않는다 — 내장 콩가 · 셰이커를 넣으면 늘 깔기"""
+    if not any(s.kind == "drum" and s.drum == "perc" for s in current_library()):
+        return every
+    layer = perc_notes(every, plan, start, end, project.beats_per_bar, f"{project.id}:{version}")
+    return sorted([*every, *layer], key=lambda n: (n.start, n.pitch))
 
 
 def _drum_detail(plan: DrumPlan, version: int, sounds: dict[int, str] | None = None) -> str:
@@ -348,6 +358,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
         for version in range(args.version, args.version + TRIES):
             every, plan = drum_notes(song, start, end, style, args.density, args.fills, args.swing, version, args.rolls, args.variation,
                                      args.real_groove)
+            every = _with_perc(every, plan, song, start, end, version)
             if not all(same(t, every, plan) for t in targets):
                 break
         for target in targets:
@@ -373,6 +384,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
         project, start, end, args.style, args.density, args.fills, args.swing, args.version, args.rolls, args.variation,
         args.real_groove,
     )
+    every = _with_perc(every, plan, project, start, end, args.version)
     wanted = set(args.parts or PARTS)
     groups = [(p, PARTS[p]) for p in PARTS if p in wanted] if args.split else [(None, set().union(*(PARTS[p] for p in wanted)))]
     out = project

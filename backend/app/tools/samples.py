@@ -253,7 +253,7 @@ DRUM_KO = {**ROLE_NAMES, "perc": "퍼커션"}
 DRUM_FIT: dict[str, dict[str, float]] = {
     "kick": {"kick": 1.0}, "snare": {"snare": 1.0, "clap": 0.5}, "clap": {"clap": 1.0, "snare": 0.5},
     "hat": {"hat": 1.0}, "openhat": {"openhat": 1.0}, "tom": {"tom": 1.0},
-    "crash": {"crash": 1.0, "ride": 0.4}, "ride": {"ride": 1.0, "crash": 0.4},
+    "crash": {"crash": 1.0, "ride": 0.4}, "ride": {"ride": 1.0, "crash": 0.4}, "perc": {"perc": 1.0},
 }
 
 

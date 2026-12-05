@@ -262,6 +262,12 @@ HUMAN = 4  # 끊어 치기 세기를 치는 자리마다 ±이만큼 흔든다 (
 PUSH_ACCENT = 4  # 당겨 친 음은 조금 세게
 BUSY = 1.3  # 멜로디가 곡 가운데값의 이만큼 넘게 새 음을 내는 마디 = 바쁜 마디 (반주를 덜 친다)
 FREE = 1.5  # 박. 마디 뒤쪽에서 멜로디가 이만큼 넘게 새 음을 안 내면 반주가 그 자리를 채운다
+# 정박 멜로디: 새 음 중 이만큼이 박 위면 반주가 멜로디가 노래하는 반 마디의 센박을 같이 친다 — 장르 리듬(팝 1 · 2.5 · 3.5박)만
+# 쳤더니 징글벨 · 작은 별처럼 박에 딱딱 들어가는 멜로디와 엇갈려 "반주가 멜로디랑 따로 논다" (반주 61자리 중 박 사이 40 · 멜로디와 같이 16, 2026-12-06)
+STRAIGHT = 0.8
+ON_BEAT = 0.13  # 박. 이만큼 안쪽이면 박 위 (사람이 친 MIDI의 밀고 당김)
+# 당겨 치기가 장르 맛인 리듬. 록 8분 · 하우스 뒷박 · 펑크 16분은 박 자체가 장르라 그대로
+SUPPORT = {"soul", "jazz", "lofi", "boombap", "pop", "trap", "latin"}
 
 
 def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tuple[float, float]]:
@@ -286,10 +292,14 @@ def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tu
     first, last = int(start // bpb), math.ceil(end / bpb - 1e-9) - 1
     per_bar = {b: [x - b * bpb for x in onsets if b * bpb - 1e-6 <= x < (b + 1) * bpb - 1e-6] for b in range(first, last + 1)}
     mid = median([len(v) for v in per_bar.values() if v] or [0])
+    straight = genre in SUPPORT and bool(onsets) and sum(abs(x - round(x)) < ON_BEAT for x in onsets) >= STRAIGHT * len(onsets)
+    strong = [0.0, bpb / 2] if abs(bpb - 4) < 1e-6 else [0.0]
     out: list[tuple[float, float]] = []
     for b in range(first, last + 1):
         base, sung, q = list(halves[b % 2]), per_bar[b], (b - first) % PHRASE
-        busy = bool(sung) and len(sung) > max(3, mid * BUSY)
+        if straight and q != PHRASE - 1:
+            base = _support(base, sung, strong, bpb)
+        busy = bool(sung) and len(sung) > max(3, mid * BUSY) and not straight  # 정박이면 멜로디와 같이 치는 게 목적
         tail = max([o for o in sung], default=-1.0)  # 마디 안 멜로디 마지막 새 음
         free_from = max(tail + 0.5, 0.0) if bpb - max(tail, 0.0) >= FREE else None
         if q == 2:
@@ -306,6 +316,19 @@ def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tu
         if busy and q != 0:
             base = [(o, d) for o, d in base if o < 1e-6 or o >= bpb - 0.5 - 1e-6 or all(abs(o - x) > 0.13 for x in sung)]
         out += [(round(b * bpb + o, 4), d) for o, d in sorted(set(base)) if start - 1e-6 <= b * bpb + o < end - 1e-6]
+    return out
+
+
+def _support(base: list[tuple[float, float]], sung: list[float], strong: list[float], bpb: float) -> list[tuple[float, float]]:
+    """정박 멜로디의 한 마디: 멜로디가 새 음을 내는 반 마디는 그 센박을 같이 치고(받쳐 주기),
+    쉬거나 끄는 반 마디는 장르 리듬 그대로(주고받기)."""
+    out: list[tuple[float, float]] = []
+    for i, s in enumerate(strong):
+        e = strong[i + 1] if i + 1 < len(strong) else bpb
+        if any(s - ON_BEAT <= o < e - ON_BEAT for o in sung):
+            out.append((s, e - s))
+        else:
+            out += [(o, d) for o, d in base if s - 1e-6 <= o < e - 1e-6]
     return out
 ACCENT = 8  # 끊어 치기에서 마디 첫 박을 이만큼 세게
 STAB_SOFTER = 0.85  # 끊어 치기는 패드보다 덜 줄인다 (짧게 치는 소리라 묻힌다)

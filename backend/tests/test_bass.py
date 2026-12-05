@@ -192,8 +192,16 @@ def test_comp_changes_through_the_phrase_and_answers_the_melody_with_the_bass_al
     p = Project(id="tune", tracks=[Track(id="t1", name="Melody", program=73, notes=tune)])
     bars = lambda grid: [tuple(round(h - b * 4, 2) for h, _ in grid if b * 4 <= h < b * 4 + 4) for b in range(8)]  # noqa: E731
     rhythm = bars(comp_grid(p, "pop", 0, 32))
-    assert rhythm[0] == rhythm[1] == (0, 1.5, 2.5) and 3.5 in rhythm[2] and len(rhythm[3]) > 3 and 1.0 in rhythm[3]
+    # 정박 멜로디라 반주는 센박(1 · 3박)을 같이 친다 — 장르 리듬(1 · 2.5 · 3.5박)만 쳤더니 "멜로디랑 따로 논다" (2026-12-06)
+    assert rhythm[0] == rhythm[1] == (0, 2) and 3.5 in rhythm[2] and len(rhythm[3]) > 3 and 1.0 in rhythm[3]
     assert len(set(rhythm[:4])) >= 3
+    # 앞 반 마디만 노래하면 뒤 반 마디는 장르 리듬으로 주고받고, 엇박 멜로디면 장르 리듬 그대로
+    half = Project(id="half", tracks=[Track(id="t1", name="Melody", program=73,
+                                            notes=[Note(pitch=72, start=b * 4 + i, duration=1) for b in range(4) for i in (0, 1)])])
+    assert bars(comp_grid(half, "pop", 0, 16))[0] == (0, 2.5)
+    swung = Project(id="swung", tracks=[Track(id="t1", name="Melody", program=73,
+                                              notes=[Note(pitch=72, start=b * 4 + i + 0.5, duration=0.5) for b in range(4) for i in range(4)])])
+    assert bars(comp_grid(swung, "pop", 0, 16))[0] == (0, 1.5, 2.5)
     p = run_tool(p, "generate_bassline", {"genre": "pop"}).project
     assert bars(comp_grid(p, "pop", 0, 32)) == rhythm  # 베이스를 깐 뒤에도 같은 자리
     keys = run_tool(p, "generate_chords", {"pattern": "stab", "style": "pop"}).project.tracks[-1]

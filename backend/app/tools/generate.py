@@ -21,6 +21,7 @@ from app.models.project import Note, Project, Track
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.drums import DRUM_SOUNDS
 from app.tools.instrument import display_name, kit_name
+from app.tools.samples import auto_samples
 from app.tools.tracks import free_name, new_track_id
 
 NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -178,11 +179,12 @@ def _make(
     new_id = new_track_id(project)
     name = args.name or free_name(project, default_name)
     track = Track(id=new_id, name=name, program=plan.program, program_set=True, notes=notes)
-    out = project.model_copy(update={"tracks": [*project.tracks, track]})
+    # 악기를 말했으면(program) 그 악기로 — 내 샘플로 덮지 않는다
+    out, mine = auto_samples(project.model_copy(update={"tracks": [*project.tracks, track]}), [new_id] if args.program is None else [])
     return ToolResult(
         project=out,
         changed_notes=len(notes),
-        summary=f"새 트랙 {name}({new_id})에 {source}(코드 {len(plan.chords)}개)를 {what} 깔았어요 · {sound}" + _cross_check(out, new_id),
+        summary=f"새 트랙 {name}({new_id})에 {source}(코드 {len(plan.chords)}개)를 {what} 깔았어요 · {sound}{mine}" + _cross_check(out, new_id),
         checks=checks,
     )
 
@@ -360,9 +362,11 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
             })
             changed += len(notes)
             lines.append(f"{target.name}({target.id}) 트랙을 {style_ko(plan)} 드럼 {bars_n}마디로 다시 깔았어요 · {_drum_detail(plan, version, sounds)}")
+        # 내 샘플을 쓰던 드럼이면 새 버전에 새로 생긴 레인도 내 샘플로 (킷 소리가 섞이지 않게)
+        out, mine = auto_samples(project.model_copy(update={"tracks": [tracks[t.id] for t in project.tracks]}),
+                                 [t.id for t in targets if t.drum_samples])
         return ToolResult(
-            project=project.model_copy(update={"tracks": [tracks[t.id] for t in project.tracks]}),
-            changed_notes=changed, changed_settings=True, summary=" / ".join(lines), checks=checks,
+            project=out, changed_notes=changed, changed_settings=True, summary=" / ".join(lines) + mine, checks=checks,
         )
 
     every, plan = drum_notes(
@@ -388,11 +392,12 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
         made.append(track)
     if not made:
         raise ToolError("그 범위에 드럼을 깔 자리가 없어요.", code="empty_range")
+    out, mine = auto_samples(out, [t.id for t in made])
     names = " · ".join(f"{t.name}({t.id})" for t in made)
     what = f"새 드럼 트랙 {len(made)}개 {names}" if len(made) > 1 else f"새 드럼 트랙 {names}"
     return ToolResult(
         project=out, changed_notes=sum(len(t.notes) for t in made),
         summary=f"{what}에 {style_ko(plan)} 드럼 {bars_n}마디를 깔았어요 · {_drum_detail(plan, args.version)}"
-        + (" · 트랙마다 드럼 킷을 따로 고를 수 있어요" if len(made) > 1 else ""),
+        + (" · 트랙마다 드럼 킷을 따로 고를 수 있어요" if len(made) > 1 and not mine else "") + mine,
         checks=checks,
     )

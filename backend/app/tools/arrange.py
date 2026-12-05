@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.generate.chords import GENRE_COMP
 from app.models.project import Project
 from app.tools.base import Bar, ToolError, ToolResult
+from app.tools.samples import auto_samples
 from app.tools.generate import (
     DRUM_STYLES, GenerateBasslineArgs, GenerateChordsArgs, GenerateDrumsArgs, generate_bassline, generate_chords,
     generate_drums,
@@ -144,6 +145,15 @@ def _run_part(project: Project, part: PartPlan, args: ArrangeArgs, song_bars: in
               version: int = 1) -> ToolResult:
     if part.role == "drums":
         return _drums(project, part, args, song_bars)
+    res = _melodic(project, part, args, height, version)
+    if part.program is not None:  # 사용자가 악기를 말했으면 그 악기 (장르 기본 악기는 내 샘플로 바꾼다)
+        return res
+    assert res.project is not None
+    out, mine = auto_samples(res.project, _new_ids(project, res.project))
+    return res.model_copy(update={"project": out, "summary": res.summary + mine})
+
+
+def _melodic(project: Project, part: PartPlan, args: ArrangeArgs, height: str | None, version: int) -> ToolResult:
     if part.role == "bass":
         return generate_bassline(project, GenerateBasslineArgs(
             style=part.bass_style or GENRE_BASS_STYLE.get(args.style or "", "root"),

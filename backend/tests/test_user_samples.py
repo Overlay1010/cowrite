@@ -319,3 +319,46 @@ def test_add_loop_needs_a_loop_with_tempo(lofi):
     with library(PACK), pytest.raises(ToolError) as e:
         run_tool(lofi, "add_loop", {})
     assert e.value.code == "no_loops"
+
+
+def test_new_tracks_are_laid_with_my_samples_and_a_redo_fills_new_lanes(lofi):
+    # "내가 가진 샘플로 확실하게, 드럼 소리라던지" (2026-12-06): 말하지 않아도 새로 까는 트랙은 샘플팩 소리로
+    with library(PACK):
+        drums = run_tool(lofi, "generate_drums", {"style": "pop"})
+        bass = run_tool(lofi, "generate_bassline", {})
+    made = [t for t in drums.project.tracks if t.id not in {x.id for x in lofi.tracks}]
+    lanes = {p: s.name for t in made for p, s in t.drum_samples.items()}
+    assert {lanes[p] for p in (35, 36) if p in lanes} <= {"Kick 01", "Kick Punchy"} and any(p in lanes for p in (35, 36))
+    assert any(lanes.get(p) == "Closed Hat" for p in (42, 44))
+    assert "소리는 내 샘플로" in drums.summary
+    new_bass = next(t for t in bass.project.tracks if t.id not in {x.id for x in lofi.tracks})
+    assert new_bass.sample is not None and new_bass.sample.name in {"Dark 808 C1", "Sub Bass F2"}
+    assert f"'{new_bass.sample.name}'" in bass.summary
+
+    # 다시 깔면 고른 샘플은 그대로, 새로 생긴 레인만 채운다
+    kick = next(t for t in made if t.drum_samples)
+    with library(PACK):
+        redo = run_tool(drums.project, "generate_drums", {"track_id": kick.id, "version": 2})
+    again = next(t for t in redo.project.tracks if t.id == kick.id)
+    assert all(again.drum_samples[p] == s for p, s in kick.drum_samples.items())
+
+    # 샘플팩이 없거나 맞는 종류가 없으면 예전처럼 킷 · GM 악기
+    plain = run_tool(lofi, "generate_drums", {"style": "pop"})
+    assert not any(t.drum_samples for t in plain.project.tracks) and "내 샘플" not in plain.summary
+    with library([s for s in PACK if s.kind != "bass"]):
+        no_bass = run_tool(lofi, "generate_bassline", {})
+    assert all(t.sample is None for t in no_bass.project.tracks)
+    with library(PACK):  # 악기를 말했으면 그 악기 그대로
+        organ = run_tool(lofi, "generate_chords", {"program": 16})
+    assert all(t.sample is None for t in organ.project.tracks if t.id not in {x.id for x in lofi.tracks})
+
+
+def test_arrange_swaps_the_genre_default_instrument_for_my_sample_but_keeps_a_named_one(lofi):
+    # 로파이 반주의 기본 악기(피아노)는 장르가 고른 것 — 사용자가 말한 악기가 아니라 내 샘플로 (브라우저 [듣기15], 2026-12-06)
+    song = lofi.model_copy(update={"tracks": [t for t in lofi.tracks if t.name in ("Rhodes", "Lead")]})
+    with library(PACK):
+        auto = run_tool(song, "arrange", {"style": "lofi", "parts": [{"role": "bass"}, {"role": "keys"}]})
+        named = run_tool(song, "arrange", {"style": "lofi", "parts": [{"role": "keys", "program": 16}]})
+    made = [t for t in auto.project.tracks if t.id not in {x.id for x in song.tracks}]
+    assert made and all(t.sample is not None for t in made)
+    assert all(t.sample is None for t in named.project.tracks if t.id not in {x.id for x in song.tracks})

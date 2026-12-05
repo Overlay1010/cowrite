@@ -428,6 +428,37 @@ def use_sample(project: Project, args: UseSampleArgs) -> ToolResult:
     )
 
 
+def auto_samples(project: Project, ids: list[str]) -> tuple[Project, str]:
+    """새로 깐 트랙에 샘플팩에서 어울리는 소리를 바로 넣는다 — "내가 가진 샘플로 확실하게, 드럼 소리라던지" (2026-12-06).
+    드럼은 샘플이 없는 레인만 채우고(다시 깔 때 이미 고른 샘플은 그대로), 멜로디 트랙은 샘플이 없을 때만.
+    샘플팩이 없거나 맞는 종류가 없으면 그대로 (결과 한 줄은 빈 문자열)."""
+    pool = current_library()
+    if not pool:
+        return project, ""
+    tracks = {t.id: t for t in project.tracks}
+    said: list[str] = []
+    for tid in ids:
+        t = tracks[tid]
+        if t.is_drum:
+            chosen: dict[int, SampleRef] = {}
+            for p in _lanes(t, None):
+                # 같은 점수끼리는 곡 · 트랙마다 순서를 바꾼다 (모든 곡이 이름이 앞선 킥 하나로 같아지지 않게, 같은 곡이면 늘 같음)
+                picks = [] if p in t.drum_samples else recommend_drum(p, pool, seed=f"{project.id}:{t.id}")
+                if picks:
+                    chosen[p] = SampleRef(id=picks[0].sample.id, name=picks[0].sample.name)
+            if chosen:
+                tracks[tid] = t.model_copy(update={"drum_samples": {**t.drum_samples, **chosen}})
+                names = dict.fromkeys(f"{ROLE_NAMES[ROLES[p]]} '{s.name}'" for p, s in sorted(chosen.items()))
+                said.append(f"{t.name} " + ", ".join(names))
+        elif t.sample is None and (picks := recommend(t, project.tempo, pool, None, project)):
+            tracks[tid] = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name)})
+            said.append(f"{t.name} '{picks[0].sample.name}'")
+    if not said:
+        return project, ""
+    out = project.model_copy(update={"tracks": [tracks[t.id] for t in project.tracks]})
+    return out, " · 소리는 내 샘플로: " + " / ".join(said) + " (\"원래 악기로\"면 되돌림)"
+
+
 def drum_text(samples: tuple[SampleInfo, ...] | list[SampleInfo]) -> str:
     counts: dict[str, int] = {}
     for s in samples:

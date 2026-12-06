@@ -64,7 +64,9 @@ function resultText(r: ImportResult): string {
   const parts = [`${r.added}개를 넣었어요`]
   if (r.same) parts.push(`이미 있던 ${r.same}개는 건너뛰었어요`)
   if (r.full) parts.push(`샘플팩이 꽉 차서 (최대 ${MAX_SAMPLES.toLocaleString()}개) ${r.full}개는 못 넣었어요`)
-  if (r.skipped.length) parts.push(`${r.skipped.length}개는 못 읽었어요 (WAV · MP3 · OGG · FLAC만, 30MB까지)`)
+  if (r.big) parts.push(`30MB 넘는 ${r.big}개는 못 넣었어요`)
+  if (r.broken) parts.push(`${r.broken}개는 소리를 풀지 못했어요`)
+  if (r.other) parts.push(`소리 파일이 아닌 ${r.other}개 (MIDI · 프리셋 …)는 건너뛰었어요`)
   return parts.join(' · ')
 }
 

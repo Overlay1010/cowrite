@@ -59,7 +59,9 @@ function mono(buffer: AudioBuffer): Float32Array {
 export interface ImportResult {
   added: number
   same: number // 이미 있던 파일
-  skipped: string[] // 형식 · 크기 · 풀기 실패
+  other: number // 소리 파일이 아님 (.mid · 프리셋 …)
+  big: number // 30MB 넘음
+  broken: number // 소리 파일인데 풀지 못함
   full: number // 샘플팩이 꽉 차서 못 넣은 새 파일
 }
 
@@ -102,12 +104,15 @@ export const useSamples = create<LibraryState>((set, get) => ({
   },
 
   add: async (files) => {
-    const result: ImportResult = { added: 0, same: 0, skipped: [], full: 0 }
+    const result: ImportResult = { added: 0, same: 0, other: 0, big: 0, broken: 0, full: 0 }
     const known = new Set(get().samples.map((s) => s.id))
     const usable = files.filter((f) => {
-      const ok = FORMATS.test(f.name) && f.size <= MAX_BYTES
-      if (!ok && !f.name.startsWith('.')) result.skipped.push(f.name)
-      return ok
+      if (!FORMATS.test(f.name)) {
+        if (!f.name.startsWith('.')) result.other++
+        return false
+      }
+      if (f.size > MAX_BYTES) result.big++
+      return f.size <= MAX_BYTES
     })
     set({ importing: { done: 0, total: usable.length } })
     const fresh: SampleMeta[] = []
@@ -129,7 +134,7 @@ export const useSamples = create<LibraryState>((set, get) => ({
           result.added++
         }
       } catch {
-        result.skipped.push(file.name)
+        result.broken++
       }
       set({ importing: { done: i + 1, total: usable.length } })
       // 몇 개마다 화면을 다시 그릴 틈을 준다 (큰 팩에서 멈춘 것처럼 보이지 않게)

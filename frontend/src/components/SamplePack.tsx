@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { DRUM_ROLE_NAMES, KIND_NAMES, PLAYABLE, noteName, type DrumRole, type SampleKind, type SampleMeta } from '../samples/analyze'
-import { sampleBuffer, useSamples, type ImportResult } from '../samples/library'
+import { MAX_SAMPLES, sampleBuffer, useSamples, type ImportResult } from '../samples/library'
 import { useSamplePack } from '../store/samplePack'
 import { useChat } from '../store/chat'
 import { useProject } from '../store/project'
@@ -63,6 +63,7 @@ async function listen(meta: SampleMeta) {
 function resultText(r: ImportResult): string {
   const parts = [`${r.added}개를 넣었어요`]
   if (r.same) parts.push(`이미 있던 ${r.same}개는 건너뛰었어요`)
+  if (r.full) parts.push(`샘플팩이 꽉 차서 (최대 ${MAX_SAMPLES.toLocaleString()}개) ${r.full}개는 못 넣었어요`)
   if (r.skipped.length) parts.push(`${r.skipped.length}개는 못 읽었어요 (WAV · MP3 · OGG · FLAC만, 30MB까지)`)
   return parts.join(' · ')
 }

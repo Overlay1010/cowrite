@@ -33,7 +33,7 @@ class SelectionIn(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     selection: SelectionIn | None = None
-    samples: list[SampleInfo] = Field(default_factory=list, max_length=3000, description="브라우저에 있는 내 샘플팩 이름표")
+    samples: list[SampleInfo] = Field(default_factory=list, max_length=6000, description="브라우저에 있는 내 샘플팩 이름표")
 
 
 class ChatResponse(BaseModel):

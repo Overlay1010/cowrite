@@ -306,7 +306,7 @@ def set_track_drum_sample(project_id: str, track_id: str, body: DrumSampleIn) ->
 
 
 class RecommendIn(BaseModel):
-    samples: list[SampleInfo] = Field(max_length=3000)
+    samples: list[SampleInfo] = Field(max_length=6000)
 
 
 class PickOut(BaseModel):

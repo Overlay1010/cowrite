@@ -9,7 +9,7 @@ const DB = 'compose-agent-samples'
 const STORE = 'samples'
 const FORMATS = /\.(wav|mp3|ogg|flac|m4a)$/i // 브라우저가 풀 수 있는 형식 (AIFF는 Chrome이 못 푼다)
 const MAX_BYTES = 30 * 1024 * 1024
-export const MAX_SAMPLES = 3000
+export const MAX_SAMPLES = 6000
 
 interface Stored {
   meta: SampleMeta
@@ -60,6 +60,7 @@ export interface ImportResult {
   added: number
   same: number // 이미 있던 파일
   skipped: string[] // 형식 · 크기 · 풀기 실패
+  full: number // 샘플팩이 꽉 차서 못 넣은 새 파일
 }
 
 interface LibraryState {
@@ -101,15 +102,13 @@ export const useSamples = create<LibraryState>((set, get) => ({
   },
 
   add: async (files) => {
-    const result: ImportResult = { added: 0, same: 0, skipped: [] }
+    const result: ImportResult = { added: 0, same: 0, skipped: [], full: 0 }
     const known = new Set(get().samples.map((s) => s.id))
-    const room = MAX_SAMPLES - known.size
     const usable = files.filter((f) => {
       const ok = FORMATS.test(f.name) && f.size <= MAX_BYTES
       if (!ok && !f.name.startsWith('.')) result.skipped.push(f.name)
       return ok
     })
-    if (usable.length > room) result.skipped.push(...usable.splice(room).map((f) => f.name))
     set({ importing: { done: 0, total: usable.length } })
     const fresh: SampleMeta[] = []
     for (const [i, file] of usable.entries()) {
@@ -118,6 +117,8 @@ export const useSamples = create<LibraryState>((set, get) => ({
         const id = await idOf(bytes)
         if (known.has(id)) {
           result.same++
+        } else if (known.size >= MAX_SAMPLES) {
+          result.full++ // 중복을 먼저 거른 뒤에 센다 (이미 있는 파일이 자리를 차지하지 않게)
         } else {
           const buffer = await decode(bytes.slice(0)) // 풀기는 원본 버퍼를 넘겨받아 비워서 사본으로
           const folder = (file.webkitRelativePath || '').split('/').slice(0, -1).join('/')

@@ -41,6 +41,10 @@ class Groove(BaseModel):
     bpm: float = Field(gt=0, le=400)
     beats: float = Field(gt=0, le=256)
     hits: list[tuple[float, int, int]] = Field(max_length=128)
+    role: Literal["kick", "snare", "clap", "hat", "openhat", "tom", "crash", "ride", "perc"] | None = Field(
+        default=None, description="소리 하나만 든 루프면 그 역할 (이름 끝 \"… 125 BPM Kick\"), 섞인 루프면 None")
+    set: str | None = Field(default=None, max_length=120, description="같은 드럼 루프에서 나뉜 파일끼리 같은 이름")
+    genre: str | None = Field(default=None, max_length=20, description="폴더 · 이름에 적힌 장르 (trap · boombap · lofi · house · pop)")
 
 
 class SampleInfo(BaseModel):

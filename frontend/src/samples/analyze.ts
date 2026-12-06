@@ -51,7 +51,7 @@ export const DRUM_ROLE_NAMES: Record<DrumRole, string> = {
 export const PLAYABLE: SampleKind[] = ['bass', 'keys', 'pluck', 'pad', 'lead', 'bell']
 
 /** 분석 규칙을 바꾸면 올린다 → 이미 넣은 샘플도 다음에 열 때 다시 분석 (2: 드럼 역할 · 최대 크기, 3: 루프를 드럼보다 먼저) */
-export const ANALYSIS_VERSION = 7 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도
+export const ANALYSIS_VERSION = 8 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set)
 
 /** 루프에 녹음된 리듬 — 격자에 맞추지 않은 그대로.
  * hits: 하이햇 타격 [루프 안 박, 세기 1~127, 열림(오래 울림) 1 · 아님 0]. cuts: 모든 타격의 박 (오디오로 깔 때 자르는 자리) */
@@ -60,6 +60,12 @@ export interface Groove {
   beats: number
   hits: [beat: number, velocity: number, open: 0 | 1][]
   cuts?: number[]
+  /** 소리 하나만 든 루프면 그 역할 (이름 끝 "… 125 BPM Kick" · "Hihat Loop"). 섞인 루프면 null */
+  role?: DrumRole | null
+  /** 같은 드럼 루프에서 나뉜 파일끼리 같은 값 (이름에서 소리 이름 · ★를 뺀 것) */
+  set?: string | null
+  /** 폴더 · 이름에 적힌 장르 (backend 드럼 장르 이름: trap · boombap · lofi · house · pop). 모르면 null */
+  genre?: string | null
 }
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
@@ -346,6 +352,33 @@ const WITH_SNARE = 0.65 // 킥 · 스네어와 같은 순간이어도 높은 대
  * 세기는 그 하이햇의 높은 대역 크기, 열림은 높은 대역이 150ms 넘게 울림. 템포는 이름에서, 없으면 파일 길이가 1 · 2 · 4 · 8 · 16마디라고
  * 보고 85~170 BPM에 드는 것으로 (한 옥타브라 하나로 정해진다).
  */
+// 소리별로 나뉜 드럼 루프의 이름 끝 → 역할. Cymatics 팩 726개 중 487개가 "… - 125 BPM Kick"처럼 나뉘어 있다 (2026-12-06)
+const STEM_WORDS: [DrumRole, RegExp][] = [
+  ['openhat', /open ?hi?-?hat|open ?hh/i], ['hat', /hi-?hats?|\bhh\b|\bhats?\b/i], ['kick', /\bkicks?\b|\b808\b/i],
+  ['clap', /\bclaps?\b|\bsnaps?\b/i], ['snare', /\bsnares?\b|\brim(shot)?s?\b/i], ['ride', /\bride\b/i], ['crash', /\bcrash\b/i],
+  ['tom', /\btoms?\b/i],
+  ['perc', /\bperc(ussion)?\b|shaker|tambourine|triangle|cowbell|conga|bongo|stomp|wood ?block/i],
+]
+
+/** (역할, 세트 이름). "Alternate Drum Loop - 125 BPM Kick" → kick · "Alternate Drum Loop - 125 BPM",
+ * "Garnet Hihat Loop - 68 BPM" → hat · 자기 이름. 섞인 루프("… ★" · 소리 이름 없음)는 [null, 세트] */
+export function stemOf(name: string): [DrumRole | null, string] {
+  const at = name.search(/\d{2,3} ?bpm/i)
+  const tail = at >= 0 ? name.slice(at).replace(/^\d{2,3} ?bpm/i, '') : ''
+  const set = (at >= 0 ? name.slice(0, at) + name.slice(at).match(/^\d{2,3} ?bpm/i)![0] : name).replace(/★/g, '').trim()
+  for (const [role, re] of STEM_WORDS) if (re.test(tail)) return [role, set]
+  // "Hihat Loop"처럼 루프 이름 자체가 소리 하나 (드럼 루프 · 탑 루프는 섞인 것)
+  const head = at >= 0 ? name.slice(0, at) : name
+  if (!/drum|top|full|break|groove/i.test(head)) for (const [role, re] of STEM_WORDS) if (re.test(head)) return [role, name.trim()]
+  return [null, set]
+}
+
+// 폴더 · 이름의 장르 (Cymatics 팩은 "Drum Loops/Trap · Lofi · Boom Bap"처럼 장르별 폴더)
+const GENRE_WORDS: [string, RegExp][] = [
+  ['trap', /\btrap\b|\bdrill\b/i], ['boombap', /boom ?bap/i], ['lofi', /lo-?fi/i], ['house', /\bhouse\b/i], ['pop', /\bpop\b/i],
+]
+export const genreOf = (text: string): string | null => GENRE_WORDS.find(([, re]) => re.test(text))?.[0] ?? null
+
 export function grooveOf(data: Float32Array, rate: number, name: string): Groove | null {
   const hop = Math.max(1, Math.round(rate * GROOVE_HOP_S))
   const full = envelope(data, hop)
@@ -364,6 +397,17 @@ export function grooveOf(data: Float32Array, rate: number, name: string): Groove
   const cuts = hitsIn(full, peak * 0.06).map(beatOf).filter((b) => b < beats - 1e-3).slice(0, MAX_HITS)
   if (cuts.length < 2) return null
 
+  const [role, set] = stemOf(name)
+  if (role) {
+    // 소리 하나만 든 루프: 모든 대역 타격이 그 소리의 자리. Garnet 하이햇 루프 15개를 짝 MIDI와 맞대니 7kHz 위 대역만 보면 F1 0.57
+    // (어두운 햇을 통째로 놓침), 모든 대역 타격은 0.93
+    const frames = hitsIn(full, peak * 0.06).filter((f) => beatOf(f) < beats - 1e-3).slice(0, MAX_HITS)
+    let top = 0
+    for (const f of frames) top = Math.max(top, energy(full, f))
+    const hits: Groove['hits'] = frames.map((f) => [beatOf(f), Math.max(1, Math.min(127, Math.round(30 + 97 * (energy(full, f) / top)))),
+      role === 'openhat' ? 1 : 0])
+    return { bpm, beats: round(beats, 3), hits, cuts, role, set }
+  }
   const high = envelope(biquad(biquad(data, rate, 'highpass', HAT_HIGH), rate, 'highpass', HAT_HIGH), hop)
   const mid = envelope(biquad(data, rate, 'bandpass', UPPER_MID, 0.9), hop)
   let highPeak = 0
@@ -383,7 +427,7 @@ export function grooveOf(data: Float32Array, rate: number, name: string): Groove
     const open: 0 | 1 = (ring - f) * GROOVE_HOP_S > 0.15 ? 1 : 0
     return [beatOf(f), Math.max(1, Math.min(127, Math.round(30 + 97 * (top / hatPeak)))), open]
   })
-  return { bpm, beats: round(beats, 3), hits: hits.filter(([b]) => b < beats - 1e-3), cuts }
+  return { bpm, beats: round(beats, 3), hits: hits.filter(([b]) => b < beats - 1e-3), cuts, role: null, set }
 }
 
 function onsets(env: Float32Array, peak: number): number {
@@ -473,6 +517,7 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
     else kind = 'keys'
   }
   const drum = kind === 'drum' ? (drumFromName(name) ?? drumFromName(folder) ?? drumFromSound(brightness, length)) : null
-  const groove = kind === 'loop' ? grooveOf(data, rate, name) : null
+  const read = kind === 'loop' ? grooveOf(data, rate, name) : null
+  const groove = read ? { ...read, genre: genreOf(`${folder}/${name}`) } : null
   return { ...base, kind, kindFrom, root, rootFrom, length: round(length), sustained, brightness, gain, drum, groove }
 }

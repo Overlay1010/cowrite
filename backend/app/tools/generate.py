@@ -15,7 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.generate.bass import AUTO_SOUNDS, bass_notes
 from app.generate.chords import chord_notes, song_end
-from app.generate.drums import KIT_STYLES, PART_NAMES, PARTS, SWING_GRID, DrumPlan, drum_notes, perc_notes, track_part
+from app.generate.drums import (
+    KIT_STYLES, LOOP_STYLES, PART_NAMES, PARTS, SWING_GRID, DrumPlan, auto_style, drum_notes, loop_drums, perc_notes, track_part,
+)
 from app.generate.check import check
 from app.models.project import Note, Project, Track
 from app.tools.base import Bar, ToolError, ToolResult
@@ -271,11 +273,24 @@ def _fills_ko(plan: DrumPlan, whose: str = "") -> str:
     return ("필인 없음 (새 구간도, 멜로디가 쉬는 곳도 없어서)" if plan.fill_why is not None else "필인 없음") + crash
 
 
+def _drums(project: Project, start: float, end: float, style: str | None, args: "GenerateDrumsArgs", version: int,
+           ) -> tuple[list[Note], DrumPlan]:
+    """샘플팩에 소리별로 나뉜 드럼 루프가 있고 프로듀서 비트 장르(LOOP_STYLES)면 그 루프의 리듬, 아니면 드러머 연주 · 손으로 쓴 패턴.
+    "기계처럼 · 찍은 비트로"(real_groove false) · 롤 · "마디마다 똑같이"는 예전 그대로."""
+    chosen = style or auto_style(project)
+    if chosen in LOOP_STYLES and args.real_groove and args.rolls is not True and args.variation:
+        made = loop_drums(project, start, end, chosen, version, current_library())
+        if made is not None:
+            return made
+    return drum_notes(project, start, end, style, args.density, args.fills, args.swing, version, args.rolls, args.variation,
+                      args.real_groove)
+
+
 def _with_perc(every: list[Note], plan: DrumPlan, project: Project, start: float, end: float, version: int) -> list[Note]:
     """샘플팩에 퍼커션 원샷이 있으면 퍼커션 한 겹 — 그 샘플로 들린다 (auto_samples). "샘플팩 퍼커션으로 한 겹 더" (2026-12-06).
     shortcut: 내장 퍼커션 소리가 없어 샘플팩이 없으면 깔지 않는다 — 내장 콩가 · 셰이커를 넣으면 늘 깔기"""
-    if not any(s.kind == "drum" and s.drum == "perc" for s in current_library()):
-        return every
+    if not any(s.kind == "drum" and s.drum == "perc" for s in current_library()) or any(n.pitch == 63 for n in every):
+        return every  # 루프에 퍼커션이 이미 있으면 그대로
     layer = perc_notes(every, plan, start, end, project.beats_per_bar, f"{project.id}:{version}")
     return sorted([*every, *layer], key=lambda n: (n.start, n.pitch))
 
@@ -284,6 +299,9 @@ def _drum_detail(plan: DrumPlan, version: int, sounds: dict[int, str] | None = N
     """결과에 적을 소리 · 리듬. sounds: 그 트랙에 들어간 소리만 (Hats 트랙이면 햇 소리만)."""
     mixed = " · ".join(DRUM_SOUNDS[s][0] for s in (plan.palette.sounds if sounds is None else sounds).values())
     sound = f"{kit_name(plan.palette.kit)} 킷" + (f" + {mixed}" if mixed else "")
+    if plan.loop is not None:
+        feel = f"내 드럼 루프 '{plan.loop}'의 리듬 그대로 (원래 {plan.loop_bpm:g} BPM, 소리별로 나뉜 파일에서 킥 · 스네어 · 햇 자리를 읽음)"
+        return f"{sound} · {feel} · {_fills_ko(plan)}" + (f" · 버전 {version}" if version > 1 else "")
     if plan.groove is not None:
         g = plan.groove
         feel = [f"실제 드러머 연주 {g.bars}마디 루프 (Groove MIDI의 {g.drummer} · {g.label} · 원래 {g.bpm}bpm)", DENSITY_KO[plan.density]]
@@ -356,8 +374,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
         # 모든 트랙이 같은 버전 — 한 트랙이라도 지금과 다르면 그 버전 (패턴이 같아도 킷 · 소리 조합이 다르면 다른 버전).
         # 트랙마다 따로 정했더니 3/4에서 햇만 다음 소리 조합으로 넘어가 킷이 섞였다
         for version in range(args.version, args.version + TRIES):
-            every, plan = drum_notes(song, start, end, style, args.density, args.fills, args.swing, version, args.rolls, args.variation,
-                                     args.real_groove)
+            every, plan = _drums(song, start, end, style, args, version)
             every = _with_perc(every, plan, song, start, end, version)
             if not all(same(t, every, plan) for t in targets):
                 break
@@ -365,7 +382,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
             lanes = lanes_of[target.id]
             notes, sounds = _keep(every, lanes), _sounds(plan, lanes)
             checks += check(notes, plan.palette.kit, drums=True, swing=swing_of(plan), starts=(start,), rolls=plan.rolls,
-                            human=plan.groove is not None)
+                            human=plan.groove is not None or plan.loop is not None)
             kept =[n for n in target.notes if not lo <= n.start < hi]
             tracks[target.id] = target.model_copy(update={
                 "notes": sorted([*kept, *notes], key=lambda n: (n.start, n.pitch)), "program": plan.palette.kit,
@@ -380,10 +397,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
             project=out, changed_notes=changed, changed_settings=True, summary=" / ".join(lines) + mine, checks=checks,
         )
 
-    every, plan = drum_notes(
-        project, start, end, args.style, args.density, args.fills, args.swing, args.version, args.rolls, args.variation,
-        args.real_groove,
-    )
+    every, plan = _drums(project, start, end, args.style, args, args.version)
     every = _with_perc(every, plan, project, start, end, args.version)
     wanted = set(args.parts or PARTS)
     groups = [(p, PARTS[p]) for p in PARTS if p in wanted] if args.split else [(None, set().union(*(PARTS[p] for p in wanted)))]
@@ -400,7 +414,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
                       drum_sounds=_sounds(plan, lanes), notes=notes)
         out = out.model_copy(update={"tracks": [*out.tracks, track]})
         checks += check(notes, plan.palette.kit, drums=True, swing=swing_of(plan), starts=(start,), rolls=plan.rolls,
-                        human=plan.groove is not None)
+                        human=plan.groove is not None or plan.loop is not None)
         made.append(track)
     if not made:
         raise ToolError("그 범위에 드럼을 깔 자리가 없어요.", code="empty_range")

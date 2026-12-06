@@ -376,3 +376,46 @@ def test_a_percussion_layer_comes_only_from_my_percussion_samples(lofi):
     with library(PACK):
         plain = run_tool(lofi, "generate_drums", {"style": "pop"})
     assert not any(n.pitch == 63 for t in plain.project.tracks for n in t.notes)
+
+
+def stem(set_name, role, bpm, hits, beats=8.0):
+    """소리별로 나뉜 드럼 루프 하나 (브라우저 analyze.ts grooveOf가 보내는 이름표)."""
+    return info(f"{set_name} {role}", "loop", None, length=beats * 60 / bpm).model_copy(update={"groove": Groove(
+        bpm=bpm, beats=beats, hits=[(b, 100, 1 if role == "openhat" else 0) for b in hits], role=role, set=set_name)})
+
+
+def test_my_split_drum_loop_lays_its_rhythm_with_my_one_shots(lofi):
+    # "요즘 실제 연주자 말고 DJ로 전자드럼, 힙합 장르" (2026-12-06): 샘플팩의 나뉜 드럼 루프에서 소리마다 치는 자리를 읽어 그대로
+    beat = [stem("Bounce Drum Loop - 84 BPM", "kick", 84, [0, 0.75, 2.5, 4, 6.5]),
+            stem("Bounce Drum Loop - 84 BPM", "snare", 84, [1, 3, 5, 7]),
+            stem("Bounce Drum Loop - 84 BPM", "hat", 84, [i * 0.5 for i in range(16)])]
+    with library([*PACK, *beat]):
+        r = run_tool(lofi, "generate_drums", {"style": "boombap"})
+    made = {t.name: t for t in r.project.tracks if t.id not in {x.id for x in lofi.tracks}}
+    assert sorted(n.start for n in made["Kick"].notes if n.start < 8) == [0, 0.75, 2.5, 4, 6.5]
+    assert sorted(n.start for n in made["Snare"].notes if n.start < 8) == [1, 3, 5, 7]
+    assert made["Kick"].drum_samples[36].name in {"Kick 01", "Kick Punchy"}  # 소리는 내 원샷
+    assert "내 드럼 루프 'Bounce Drum Loop - 84 BPM'의 리듬" in r.summary and r.checks == []
+
+    # 두 배 템포 세트(트랩 168)는 박을 반으로 — 84 곡에서 같은 시간에 같은 자리
+    fast = [s.model_copy(update={"groove": s.groove.model_copy(update={"bpm": 168.0, "set": "Fast 168",
+                                                                       "hits": [(b * 2, v, o) for b, v, o in s.groove.hits], "beats": 16.0})})
+            for s in beat]
+    with library([*PACK, *fast]):
+        half = run_tool(lofi, "generate_drums", {"style": "trap"})
+    kick = next(t for t in half.project.tracks if t.name == "Kick")
+    assert sorted(n.start for n in kick.notes if n.start < 8) == [0, 0.75, 2.5, 4, 6.5]
+
+    # 드러머 장르(록) · 템포가 먼 세트 · 킥이 없는 세트는 예전처럼
+    with library([*PACK, *beat]):
+        rock = run_tool(lofi, "generate_drums", {"style": "rock"})
+        far = run_tool(lofi.model_copy(update={"tempo": 120.0}), "generate_drums", {"style": "boombap"})
+    assert "내 드럼 루프" not in rock.summary and "내 드럼 루프" not in far.summary
+    with library([*PACK, *beat[1:]]):
+        assert "내 드럼 루프" not in run_tool(lofi, "generate_drums", {"style": "boombap"}).summary
+
+    # 장르 폴더가 맞는 세트를 먼저 (템포가 조금 더 멀어도)
+    trap = [s.model_copy(update={"groove": s.groove.model_copy(update={"set": "Trap Set", "genre": "trap"})}) for s in beat]
+    lofi_set = [s.model_copy(update={"groove": s.groove.model_copy(update={"set": "Lofi Set", "genre": "lofi", "bpm": 90.0})}) for s in beat]
+    with library([*PACK, *trap, *lofi_set]):
+        assert "'Lofi Set'" in run_tool(lofi, "generate_drums", {"style": "lofi"}).summary

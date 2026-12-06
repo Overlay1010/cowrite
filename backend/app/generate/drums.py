@@ -191,6 +191,8 @@ class DrumPlan:
     fill_from: Groove | None = None  # 그 연주에 필인이 없어 필인을 빌려 온 같은 장르 연주
     fill_why: dict[int, str] | None = None  # 멜로디에 맞췄으면 필인 마디(0부터) → 까닭 ("새 구간 앞" · "멜로디가 쉬는 곳")
     crashes: tuple[int, ...] = ()  # 필인 없이 묶음 첫 박에 넣은 크래시 마디 (0부터)
+    loop: str | None = None  # 내 드럼 루프(소리별로 나뉜 세트)의 리듬을 썼으면 그 세트 이름
+    loop_bpm: float | None = None
 
 
 def fill_bars(project: Project, start: float, end: float, fills: bool | None) -> tuple[dict[int, int], dict[int, str] | None]:
@@ -319,14 +321,77 @@ def drum_notes(
     real: 실제 연주가 있는 스타일이면 실제 연주로 (False = 손으로 쓴 격자 패턴).
     CRASH_EVERY 마디마다 묶음 첫 박에 크래시 (그 자리에 크래시가 없으면 · "마디마다 똑같이"면 빼고)."""
     notes, plan = _drum_notes(project, start, end, style, density, fills, swing, version, rolls, variation, real)
-    if not variation:
-        return notes, plan
-    bpb = project.beats_per_bar
+    return with_crashes(notes, plan, start, end, project.beats_per_bar) if variation else (notes, plan)
+
+
+def with_crashes(notes: list[Note], plan: DrumPlan, start: float, end: float, bpb: float) -> tuple[list[Note], DrumPlan]:
+    """CRASH_EVERY 마디마다 묶음 첫 박에 크래시 (그 자리에 크래시가 이미 있으면 빼고)."""
     have = [n.start for n in notes if n.pitch in CRASHES]
     bars = [b for b in range(int(start // bpb), math.ceil(end / bpb - 1e-9))
             if b % CRASH_EVERY == 0 and start - 1e-6 <= b * bpb and all(abs(h - b * bpb) > 0.26 for h in have)]
     added = [Note(pitch=CRASH, start=b * bpb, duration=round(min(1.0, end - b * bpb), 4), velocity=100) for b in bars]
     return _untangle([*notes, *added]), replace(plan, crashes=tuple(bars))
+
+
+# ---------- 내 드럼 루프 (소리별로 나뉜 세트) ----------
+# 요즘 힙합 · 전자 곡은 드러머가 아니라 프로듀서가 찍은 비트다 ("요즘 실제 연주자 말고 DJ로 전자드럼이 들어간 노래가 많은데", 2026-12-06).
+# 손으로 쓴 무늬 둘 대신, 샘플팩의 드럼 루프 중 소리별로 나뉜 것(Cymatics 149세트 중 104세트에 킥 + 스네어/클랩)에서
+# 소리마다 치는 자리를 읽어(브라우저 analyze.ts grooveOf) 그대로 깐다. 소리는 레인마다 내 원샷 (app/tools/samples.py auto_samples)
+LOOP_STYLES = {"trap", "boombap", "lofi", "house", "pop"}  # 프로듀서 비트가 기본인 장르 (록 · 재즈 · 펑크 · 소울 · 라틴은 드러머 연주)
+LOOP_LANES = {"kick": KICK, "snare": SNARE, "clap": CLAP, "hat": HAT, "openhat": OPEN, "ride": RIDE, "crash": CRASH, "tom": 45, "perc": PERC}
+LOOP_TEMPO = 0.2  # 곡 템포와 이만큼(비율) 안쪽인 세트만. 두 배 · 절반 템포 세트는 박을 반 · 두 배로 (트랩 140 루프를 70 곡에)
+
+
+def loop_sets(library: tuple | list) -> dict[str, list]:
+    """세트 이름 → 그 세트의 나뉜 루프들 (킥과 스네어 · 클랩이 다 있는 세트만)."""
+    sets: dict[str, list] = {}
+    for s in library:
+        g = getattr(s, "groove", None)
+        if s.kind == "loop" and g is not None and g.role and g.set and g.hits:
+            sets.setdefault(g.set, []).append(s)
+    return {k: v for k, v in sets.items()
+            if {"kick"} <= {x.groove.role for x in v} and {"snare", "clap"} & {x.groove.role for x in v}}
+
+
+def loop_drums(project: Project, start: float, end: float, style: str, version: int, library: tuple | list,
+               ) -> tuple[list[Note], DrumPlan] | None:
+    """내 드럼 루프 세트로 [start, end) 드럼 (4/4만). 템포가 맞는 세트가 없으면 None."""
+    bpb = project.beats_per_bar
+    if abs(bpb - 4) > 1e-6:
+        return None
+    fits = []
+    for name, stems in loop_sets(library).items():
+        bpm = stems[0].groove.bpm
+        scale, off = min(((f, abs(bpm / f - project.tempo) / project.tempo) for f in (1.0, 2.0, 0.5)), key=lambda x: x[1])
+        genre = next((x.groove.genre for x in stems if x.groove.genre), None)
+        rank = 0 if genre == style else 1 if genre is None else 2  # 같은 장르 폴더 → 장르 모름 → 다른 장르 (로파이 곡에 트랩 루프가 뽑히지 않게)
+        if off <= LOOP_TEMPO:
+            fits.append((rank, round(off, 2), name, scale, stems))
+    if not fits:
+        return None
+    fits.sort(key=lambda x: (x[0], x[1], x[2]))
+    close = [x for x in fits if x[0] == fits[0][0] and x[1] - fits[0][1] <= 0.05]
+    Random(project.id).shuffle(close)  # 템포가 비슷한 세트끼리는 곡마다 다르게 (같은 곡이면 늘 같다)
+    _, _, name, scale, stems = (close + fits[len(close):])[(version - 1) % len(fits)]
+    origin = int(start // bpb) * bpb
+    notes: list[Note] = []
+    for stem in stems:
+        g = stem.groove
+        lane, length = LOOP_LANES[g.role], g.beats / scale
+        rep = 0
+        while origin + rep * length < end - 1e-6:
+            for beat, vel, _ in g.hits:
+                t = origin + rep * length + beat / scale
+                if start - 1e-6 <= t < end - 1e-6:
+                    notes.append(Note(pitch=lane, start=round(t, 4), duration=round(min(1.0 if lane in (OPEN, CRASH) else HIT, end - t), 4),
+                                      velocity=max(1, min(127, vel))))
+            rep += 1
+    # 같은 레인에 나뉜 파일이 둘이면(Snare 1 · 2, Perc 1~4) 같은 순간은 하나로
+    notes.sort(key=lambda n: (n.pitch, n.start, -n.velocity))
+    notes = [n for i, n in enumerate(notes) if not (i and notes[i - 1].pitch == n.pitch and n.start - notes[i - 1].start < 0.05)]
+    palette = PALETTES[style][0]
+    plan = DrumPlan(style, palette, 50.0, 0, "mid", (version - 1) % len(fits) + 1, loop=name, loop_bpm=stems[0].groove.bpm)
+    return with_crashes(_untangle(notes), plan, start, end, bpb)
 
 
 def perc_notes(notes: list[Note], plan: DrumPlan, start: float, end: float, bpb: float, seed: str) -> list[Note]:

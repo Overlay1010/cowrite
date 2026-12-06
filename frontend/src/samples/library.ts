@@ -174,7 +174,7 @@ export const sampleInfos = () =>
   useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, drum, groove }) => ({
     id, name, kind, root, length, sustained, brightness, drum: drum ?? null,
     // 자르는 자리(cuts)는 브라우저 재생에만 쓰여 서버에는 보내지 않는다
-    groove: kind === 'loop' && groove ? { bpm: groove.bpm, beats: groove.beats, hits: groove.hits } : null,
+    groove: kind === 'loop' && groove ? { bpm: groove.bpm, beats: groove.beats, hits: groove.hits, role: groove.role ?? null, set: groove.set ?? null, genre: groove.genre ?? null } : null,
   }))
 
 /** 채팅에 보낼 이름표. 루프를 다시 읽는 중이면 끝날 때까지 기다린다 — 기다리지 않았더니 새로고침 직후 옛 분석의 리듬

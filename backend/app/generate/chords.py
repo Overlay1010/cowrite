@@ -5,7 +5,8 @@
 - 음역: 베이스 위쪽과 멜로디 아래쪽 사이 빈 곳 — 다른 악기와 같은 높이에서 겹치지 않게. 4마디 묶음마다 따로 정하고,
   멜로디가 낮아 아래가 탁한 높이뿐이면 멜로디 위로
 - 보이싱: 4음. 첫 코드는 음역 가운데, 다음 코드부터는 앞 코드에서 가장 덜 움직이게 (패드가 코드마다 뛰지 않게).
-  그동안 같이 울리는 멜로디 · 다른 트랙 음과 반음(단2 · 단9)으로 부딪히는 음은 피하고, 3음이라도 많이 부딪히면 뺀다
+  그동안 같이 울리는 멜로디 · 다른 트랙 음과 반음(단2 · 단9)으로 부딪히는 음은 피하고, 3음이라도 많이 부딪히면 뺀다.
+  끊어 치기는 칠 때마다 같은 음이름을 옥타브 자리만 다시 골라 맨 윗음이 움직이게 (top_line — 같은 모양 되풀이 피하기)
 - 소리: 곡 편성에 맞춰 — 스트링 · 관악기가 있으면 스트링 앙상블, 신스 리드 · 신스 베이스 · 일렉트로닉 킷이 있으면
   폴리신스 패드, 그 밖(건반 · 로파이 · 피아노)은 따뜻한 패드. 이미 같은 소리가 있으면 다른 패드.
   템포로는 고르지 않는다 (150 BPM 피아노 왈츠에 신스 패드가 깔렸다)
@@ -146,6 +147,16 @@ def heard_with(project: Project, chords: list[ChordSpan], start: float, end: flo
     return out
 
 
+def _sounding(notes: list[Note], start: float, end: float) -> dict[int, float]:
+    """[start, end) 동안 울리는 음: {음 높이: 겹친 박} (짧은 음도 빼지 않는다)."""
+    heard: dict[int, float] = {}
+    for n in notes:
+        ov = min(end, n.start + n.duration) - max(start, n.start)
+        if ov > 0:
+            heard[n.pitch] = heard.get(n.pitch, 0.0) + ov
+    return heard
+
+
 def rub(pitch: int, heard: dict[int, float]) -> float:
     """pitch가 heard의 음들과 반음(단2 · 단9 — 위 음이 아래 음보다 반음 + 옥타브들)으로 같이 울리는 박."""
     return sum(beats for m, beats in heard.items() if abs(m - pitch) % 12 == 1)
@@ -214,6 +225,61 @@ def voicings(chords: list[ChordSpan], windows: list[tuple[int, int]], version: i
             v = lead(seed, c, low, high, h)
         out.append(v)
         prev = v
+    return out
+
+
+# 끊어 치기에서 칠 때마다 화음 모양 다시 고르기 (top_line — 패드는 길게 끄는 바탕이라 코드마다 덜 움직이는 voicings 그대로). 같은 모양을 되풀이하면 "코드 치는 것도 너무 재미없게 친다" (2026-12-07):
+# 징글벨 1~4마디 내내 G3/B3/D4, 환희의 송가 C4/D4/E4(폭 4반음). 샘플팩 프로듀서 화음 MIDI 148개는 칠 때마다 맨 윗음이
+# 90% 바뀌고 폭이 중간 21반음 (지금 반주 4~15)
+SPREAD = 15  # 반음. 화음 폭(맨 아래 ~ 맨 위)을 음역이 허락하는 만큼 이만큼까지 벌린다
+NARROWER = 0.5  # SPREAD보다 좁은 반음마다 벌점 — 윗음 움직임보다 약하게 (3음 · 좁은 음역은 넓히면 윗음이 한 음에 묶였다: 트랩 G4 37%)
+LINE_STEP = 2  # 반음. 칠 때마다 맨 윗음이 움직일 목표 (한두 음)
+SAME_TOP = 8  # 반음 움직임 몇 개만큼의 벌점: 맨 윗음이 앞에서 친 것과 같을 때
+MUD = 7  # 반음. CLEAR 아래 두 음이 이보다 가까우면 탁하다
+STAY = 0.25  # 앞 모양에서 움직인 반음마다 벌점 (윗음만 움직이고 나머지는 덜 뛰게)
+ROOM = 9  # 반음. voicings가 고른 모양의 위아래 이만큼 안에서만 다시 고른다 — 음역 끝까지 벌렸더니 곡에 원래 있던 화음 악기
+# 높이를 덮어 점검에 걸렸다 (demo: Chords B2~E5가 Piano G3~E4와 9반음 겹침. 음역은 베이스 · 멜로디만 피한다)
+
+
+def top_line(hits: list[tuple[list[int], tuple[int, int], dict[int, float]]], version: int = 1) -> list[list[int]]:
+    """칠 때마다(hits: 고른 음, 음역, 같이 울리는 음) 같은 음이름을 옥타브 자리만 다시 골라, 맨 윗음이 한두 음씩 움직이는 선율이
+    되고 폭은 SPREAD까지 벌어지게. 음이름 · 부딪힘 벌점은 voicings와 같고 음역은 그 안쪽이라 코드 검사 · 멜로디 비키기는 그대로.
+    윗음은 한 방향으로 가다가 음역 끝에 닿거나 그쪽으로 못 가면(제자리 포함) 돌아선다 (버전마다 처음 방향이 다르다)."""
+    up = Random(version).random() < 0.5
+    out: list[list[int]] = []
+    for voicing, (low, high), heard in hits:
+        base = out[-1] if out and len(out[-1]) == len(voicing) else sorted(voicing)
+        # 음역 밖에 받친 근음(_with_root)처럼 다른 자리가 없는 음은 그대로.
+        # 음역 안쪽만 — voicings의 ± GAP 여유까지 쓰면 넓게 벌리느라 베이스 · 멜로디와 같은 높이에 닿는다
+        lo, hi = max(low, min(voicing) - ROOM), min(high, max(voicing) + ROOM)
+        options = [[q for q in range(lo, hi + 1) if q % 12 == p % 12] or [p] for p in voicing]
+
+        def pick(rising: bool) -> list[int]:
+            want = out[-1][-1] + (LINE_STEP if rising else -LINE_STEP) if out else None
+            best = None
+            for combo in product(*options):
+                v = sorted(combo)
+                if len(set(v)) < len(v):
+                    continue
+                pairs = list(zip(v, v[1:]))
+                cost = (RUB * sum(rub(q, heard) for q in v) + CLUSTER * sum(1 for x, y in pairs if y - x == 1)
+                        + CLUSTER * sum(1 for x, y in pairs if x < CLEAR and y - x < MUD)
+                        + NARROWER * max(0, SPREAD - (v[-1] - v[0])) + STAY * sum(abs(a - b) for a, b in zip(v, base)))
+                if want is not None:
+                    cost += abs(v[-1] - want) + (SAME_TOP if v[-1] == out[-1][-1] else 0)
+                if best is None or cost < best[0]:
+                    best = (cost, v)
+            return best[1] if best else sorted(voicing)
+
+        v = pick(up)
+        if out and (v[-1] - out[-1][-1]) * (1 if up else -1) <= 0:  # 그쪽으로 못 가면 바로 돌아서 본다
+            other = pick(not up)
+            if other[-1] != out[-1][-1]:
+                v = other
+            up = not up
+        elif out and (v[-1] >= hi - 1 or v[-1] <= lo):
+            up = not up
+        out.append(v)
     return out
 
 
@@ -486,7 +552,8 @@ def song_end(project: Project) -> float:
 
 def _stab(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: float, bpb: float, version: int,
           velocity: int, style: str | None = None, along: list[float] | None = None,
-          varied: list[tuple[float, float]] | None = None) -> tuple[list[Note], list[ChordSpan]]:
+          varied: list[tuple[float, float]] | None = None, windows: list[tuple[int, int]] | None = None,
+          others: list[Note] | None = None) -> tuple[list[Note], list[ChordSpan]]:
     """리듬으로 화음을 끊어 친다. 장르가 있으면(4/4) 그 장르의 두 마디 리듬(첫 리듬이면 마디마다 바꾼 grid — comp_grid),
     없으면 마디마다 같은 리듬(STAB_RHYTHMS).
     코드가 바뀌기 바로 앞에서 시작해 넘어가는 음은 다음 코드를 당겨 치고, 그 코드의 첫 박은 이어 끄니 다시 치지 않는다.
@@ -523,17 +590,23 @@ def _stab(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: f
         if k not in pushed and not any(i == k for _, i, _ in hits) and c.start < end - 1e-6 and c.end > start + 1e-6:
             hits.append((max(c.start, start), k, False))
     hits.sort()
+    played = []  # 치는 자리마다 (시작, 코드 번호, 당겨 침, 길이)
+    for n, (h, i, push) in enumerate(hits):
+        stop = min(chords[i].end, end, hits[n + 1][0] if n + 1 < len(hits) else end)
+        played.append((h, i, push, stop - h if patterns and style in HELD else min(lengths.get(round(h, 4), 1.0), stop - h)))
+    # 칠 때마다 그동안 실제로 같이 울리는 음으로 모양을 고른다 — 코드 전체로 모은 heard_with는 0.5박 안 되는 멜로디 음을 빼서
+    # 넓게 벌린 윗음이 짧게 스치는 곳이 늘었다 (B4 · C5, E4 · F5)
+    shaped = (top_line([(voiced[i], windows[i], _sounding(others, h, h + length)) for h, i, _, length in played], version)
+              if windows is not None and others is not None else [voiced[i] for _, i, _, _ in played])
     rng = Random(version)
     notes: list[Note] = []
     spans = [replace(c) for c in chords]
-    for n, (h, i, push) in enumerate(hits):
-        stop = min(chords[i].end, end, hits[n + 1][0] if n + 1 < len(hits) else end)
-        length = stop - h if patterns and style in HELD else min(lengths.get(round(h, 4), 1.0), stop - h)
+    for n, (h, i, push, length) in enumerate(played):
         if push:
             spans[i - 1].end, spans[i].start = h, h
         vel = velocity + (ACCENT if abs(h % bpb) < 1e-6 else 0) + (PUSH_ACCENT if push else 0) + rng.randint(-HUMAN, HUMAN)
         vel = max(1, min(127, vel))
-        notes += [Note(pitch=p, start=round(h, 4), duration=round(length, 4), velocity=vel) for p in voiced[i]]
+        notes += [Note(pitch=p, start=round(h, 4), duration=round(length, 4), velocity=vel) for p in shaped[n]]
     return notes, spans
 
 
@@ -640,7 +713,8 @@ def chord_notes(
     softer = STAB_SOFTER if pattern == "stab" and style not in GENRE_COMP else SOFTER
     velocity = max(35, min(90, round(played * softer))) if played else 64
     voiced = voicings(chords, windows, version, heard_with(project, chords, start, end))
-    if not any(n.start < end and n.start + n.duration > start for t in project.tracks if not t.is_drum for n in t.notes):
+    rooted = not any(n.start < end and n.start + n.duration > start for t in project.tracks if not t.is_drum for n in t.notes)
+    if rooted:
         voiced = [_with_root(v, c, floor) for c, v in zip(chords, voiced)]
     chords, eased = _eased(chords, voiced)
     # 베이스가 있으면 첫 버전은 베이스 리듬을 따라 친다 — 장르 리듬(팝 3-3-2)을 따로 쳤더니 킥에 맞춘 베이스와 치는 자리가
@@ -660,7 +734,8 @@ def chord_notes(
         version -= 1
     if pattern == "stab":
         varied = comp_grid(project, style, start, end) if comp and not along else None
-        notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along, varied)
+        notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along, varied,
+                              None if rooted else windows, [n for t in project.tracks if not t.is_drum for n in t.notes])  # 받친 근음은 맨 아래 그대로
     elif pattern == "arpeggio":
         notes = _arpeggio(chords, voiced, start, end, version, velocity)
     else:

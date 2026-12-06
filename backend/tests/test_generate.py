@@ -1,7 +1,7 @@
 import pytest
 
 from app.generate.check import check, playable
-from app.generate.chords import comp_program, fill_rests, pad_notes, pad_program, parse_chord
+from app.generate.chords import comp_program, fill_rests, pad_notes, pad_program, parse_chord, top_line
 from app.harmony.harmonize import song_chords
 from app.harmony import analyze
 from app.harmony.reharm import INTERVALS
@@ -312,3 +312,14 @@ def test_stab_follows_the_bass_rhythm_first():
     r, stab = pad_of(p, pattern="stab", style="pop")
     assert {round(n.start * 4) / 4 for n in stab.notes} == {round(n.start * 4) / 4 for n in bass.notes}
     assert "베이스와 같은 리듬" in r.summary and r.checks == []
+
+
+def test_comp_top_voice_moves_each_hit():
+    # 같은 코드를 여덟 번 쳐도 같은 모양을 되풀이하지 않는다 ("코드 치는 것도 너무 재미없게 친다", 징글벨 1~4마디 내내 G3/B3/D4):
+    # 음이름은 그대로 옥타브 자리만 바꿔 맨 윗음이 움직이고, 음역 안에 머문다
+    shaped = top_line([([50, 59, 67], (50, 67), {})] * 8)
+    tops = [v[-1] for v in shaped]
+    assert sum(a != b for a, b in zip(tops, tops[1:])) >= 6
+    assert all(sorted(p % 12 for p in v) == [2, 7, 11] and 50 <= min(v) and max(v) <= 67 for v in shaped)
+    # 그 순간 같이 울리는 음과 반음(단2 · 단9)이면 다른 옥타브로 피한다 (멜로디 F#4가 울리면 G4 말고 G3)
+    assert all(67 not in v and 55 in v for v in top_line([([50, 59, 67], (50, 67), {66: 1.0})] * 4))

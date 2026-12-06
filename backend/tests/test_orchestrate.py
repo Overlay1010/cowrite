@@ -406,7 +406,9 @@ def test_fix_loop_redoes_or_trims_chords_that_fail_the_check():
     p = midi_bytes_to_project(make_samples.SAMPLES["lofi_melody_pad.mid"](), name="mp")
     r = run_tool(p, "arrange", parts)
     assert any("다시 깔았어요" in f or ("Chords의 그 음" in f and "뺐어요" in f) for f in r.view["arrange"]["fixes"])
-    assert r.data["review"]["clash_beats"] < 2  # 남은 문제는 원래 있던 패드와 음역 겹침뿐 (사용자 트랙은 안 건드림)
+    # 남은 문제는 없고 짧게 스치는 곳(0.5박, 문제 아님)뿐. 칠 때마다 모양을 다시 고른 뒤(2026-12-07)로는 다시 깔기만으로 통과해
+    # 화음 음을 빼지 않는다 (전엔 7개를 빼서 부딪힘 0.5박, 지금은 스침 4곳 2.0박 — 베이스 둘은 그대로, 반주 둘은 3음이라 어느 옥타브든 단9)
+    assert r.view["arrange"]["problems"] == [] and r.data["review"]["clash_beats"] <= 2.0
     chords = by_name(r.project, "Chords")
     per_hit: dict[float, int] = {}
     for n in chords.notes:

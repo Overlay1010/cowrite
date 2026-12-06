@@ -268,7 +268,7 @@ def test_project_info(lofi):
 
 def test_registry_has_all_tools_with_schemas():
     assert set(TOOLS) == {
-        "transpose", "shift_octave", "quantize", "adjust_velocity", "swing", "get_project_info", "set_tempo", "set_instrument",
+        "transpose", "shift_octave", "quantize", "adjust_velocity", "swing", "restyle_melody", "get_project_info", "set_tempo", "set_instrument",
         "delete_notes", "set_length", "copy_bars", "humanize", "velocity_ramp", "set_mix", "duplicate_track", "set_drum_sound", "vary_hats", "use_sample", "groove_from_loop", "add_loop",
         "analyze_harmony", "suggest_reharmonization", "apply_chords", "generate_chords", "generate_bassline", "generate_drums", "add_track", "delete_track", "suggest_instruments", "arrange",
     }
@@ -843,3 +843,21 @@ def test_direct_edit_with_preview_on_other_track(client):
     bass = client.get(f"/api/v1/projects/{pid}").json()["tracks"][1]["notes"]
     locked = client.post(f"/api/v1/projects/{pid}/tracks/t2/notes", json={"base_version": v, "notes": bass[1:]})
     assert locked.status_code == 409 and locked.json()["error"]["code"] == "preview_pending"
+
+
+def test_restyle_melody_pushes_onto_the_genre_comp_spots():
+    # "멜로디도 장르대로 바꿔서 해봐" (2026-12-07): 반주가 박 바로 앞 반 박을 치고 그 박은 안 치는 자리로 멜로디 음을 반 박 당긴다.
+    # 팝(3-3-2, 1 · 2.5 · 3.5박)이면 4분음표 마디 0 1 2 3 → 0 1 1.5 2.5, 트랩(1 · 3.5박 / 한 마디 끌기)이면 첫 마디 4박만 → 0 1 2 2.5
+    quarters = song(track("t1", *[(60 + i, b * 4 + i, 1, 90) for b in range(2) for i in range(4)], name="Melody"))
+    pop = run_tool(quarters, "restyle_melody", {"genre": "pop"})
+    assert [n.start for n in pop.project.tracks[0].notes] == [0, 1, 1.5, 2.5, 4, 5, 5.5, 6.5]
+    assert [n.pitch for n in pop.project.tracks[0].notes] == [n.pitch for n in quarters.tracks[0].notes]  # 음 높이 · 순서 그대로
+    assert pop.changed_notes == 4 and "2.5 · 3.5박" in pop.summary
+    notes = pop.project.tracks[0].notes  # 당긴 음은 끝이 그대로라 길어지고, 앞 음은 당긴 자리에서 끊긴다
+    assert [(n.start, n.duration) for n in notes[1:4]] == [(1, 0.5), (1.5, 1.0), (2.5, 1.5)]
+    trap = run_tool(quarters, "restyle_melody", {"genre": "trap"})
+    assert [n.start for n in trap.project.tracks[0].notes] == [0, 1, 2, 2.5, 4, 5, 6, 7]
+    # 이미 당긴 멜로디는 그대로 (두 번 해도 같다), 3/4는 안 됨
+    assert run_tool(pop.project, "restyle_melody", {"genre": "pop"}).changed_notes == 0
+    with pytest.raises(ToolError):
+        run_tool(song(track("t1", (60, 0, 1, 90)), ts=(3, 4)), "restyle_melody", {"genre": "pop"})

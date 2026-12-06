@@ -182,3 +182,39 @@ def swing(project: Project, args: SwingArgs) -> ToolResult:
         else f"{name} 뒷박에 있는 음이 없어 바뀐 게 없어요. 타이밍이 흔들린 곡이면 먼저 퀀타이즈해 보세요."
     )
     return result(new, counts, f"에 {name} 스윙 {args.percent:g}%를 넣었어요.", nothing)
+
+
+# ---------- restyle_melody ----------
+
+STYLE_NAMES = {"pop": "팝", "lofi": "로파이", "trap": "트랩", "boombap": "붐뱁", "soul": "소울", "funk": "펑크", "jazz": "재즈", "latin": "라틴"}
+
+
+class RestyleMelodyArgs(Selection):
+    genre: Literal["pop", "lofi", "trap", "boombap", "soul", "funk", "jazz", "latin"] = Field(
+        description="이 장르 반주가 당겨 치는 자리로 멜로디를 반 박 당긴다. track_ids가 없으면 멜로디 트랙"
+    )
+
+
+def restyle_melody(project: Project, args: RestyleMelodyArgs) -> ToolResult:
+    # 음 높이 · 순서는 그대로, 리듬만 장르로 (app/generate/melody_style.py)
+    from app.generate.chords import lead_ids
+    from app.generate.melody_style import pushed_spots, restyle
+
+    bpb = project.beats_per_bar
+    if abs(bpb - 4) > 1e-6:
+        raise ToolError("멜로디를 장르 리듬으로 바꾸는 건 4/4 곡만 돼요.", code="unsupported_meter")
+    ids = set(args.track_ids or lead_ids(project))
+    new = project.model_copy(deep=True)
+    counts: list[tuple[str, int]] = []
+    for track in new.tracks:
+        if track.id not in ids or track.is_drum:
+            continue
+        picked = [n for n in track.notes if args.has(n, bpb)]
+        styled, moved = restyle(picked, args.genre, bpb)
+        if moved:
+            track.notes = sorted([n for n in track.notes if not args.has(n, bpb)] + styled, key=lambda n: (n.start, n.pitch))
+            counts.append((track.name, moved))
+    spots = " · ".join(f"{x:g}" for x in sorted({b % bpb + 0.5 for b in pushed_spots(args.genre, bpb)}))  # 당긴 자리 (1부터 센 박)
+    name = STYLE_NAMES[args.genre]
+    return result(new, counts, f"을 {name} 리듬으로 반 박씩 당겼어요 ({name} 반주가 당겨 치는 {spots}박 자리 — 음 높이 · 순서는 그대로).",
+                  f"{name} 반주가 당겨 치는 {spots}박 바로 뒤 박에 멜로디 음이 없거나 이미 당겨져 있어 바뀐 게 없어요.")

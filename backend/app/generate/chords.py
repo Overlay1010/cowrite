@@ -336,6 +336,17 @@ ON_BEAT = 0.13  # 박. 이만큼 안쪽이면 박 위 (사람이 친 MIDI의 밀
 SUPPORT = {"soul", "jazz", "lofi", "boombap", "pop", "trap", "latin"}
 
 
+def lead_ids(project: Project) -> set[str]:
+    """멜로디 트랙. 멜로디만 있는 곡은 그 트랙이 가장 낮은 트랙이라 melody_ids가 비어, 베이스를 깔기 전 · 뒤 자리가 달라졌다.
+    비면 베이스 · 드럼이 아닌 한 줄 트랙 중 가장 높은 것 (화음 트랙은 빼야 반주를 다시 깔 때 그 반주를 멜로디로 읽지 않는다)."""
+    def single(t: Track) -> bool:
+        starts = [round(n.start, 1) for n in t.notes]
+        return len(set(starts)) >= 0.8 * len(starts)
+
+    return melody_ids(project) or {max((t for t in project.tracks if not t.is_drum and t.notes and not _is_bass(t) and single(t)),
+                                       key=lambda t: mean(n.pitch for n in t.notes), default=Track(id="", name="")).id}
+
+
 def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tuple[float, float]]:
     """장르 반주(GENRE_COMP 첫 리듬)의 치는 자리 [(박, 길이)] — 4마디 묶음 안에서 마디마다 바꾸고 멜로디와 주고받는다 (4/4).
     두 마디 리듬을 곡 내내 되풀이했더니 "코드만 뚝딱뚝딱 같은 리듬으로 친다" (2026-12-04, 팝은 16마디 내내 마디 리듬 1가지).
@@ -346,14 +357,7 @@ def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tu
     bpb = project.beats_per_bar
     rhythm = GENRE_COMP[genre][0]
     halves = [[(o, d) for o, d in rhythm if o < bpb - 1e-6], [(o - bpb, d) for o, d in rhythm if o >= bpb - 1e-6]]
-    # 멜로디 트랙 — 멜로디만 있는 곡은 그 트랙이 가장 낮은 트랙이라 melody_ids가 비어, 베이스를 깔기 전 · 뒤 자리가 달라졌다.
-    # 비면 베이스 · 드럼이 아닌 한 줄 트랙 중 가장 높은 것 (화음 트랙은 빼야 반주를 다시 깔 때 그 반주를 멜로디로 읽지 않는다)
-    def single(t: Track) -> bool:
-        starts = [round(n.start, 1) for n in t.notes]
-        return len(set(starts)) >= 0.8 * len(starts)
-
-    melody = melody_ids(project) or {max((t for t in project.tracks if not t.is_drum and t.notes and not _is_bass(t) and single(t)),
-                                         key=lambda t: mean(n.pitch for n in t.notes), default=Track(id="", name="")).id}
+    melody = lead_ids(project)
     onsets = sorted(n.start for t in project.tracks if t.id in melody for n in t.notes)
     first, last = int(start // bpb), math.ceil(end / bpb - 1e-9) - 1
     per_bar = {b: [x - b * bpb for x in onsets if b * bpb - 1e-6 <= x < (b + 1) * bpb - 1e-6] for b in range(first, last + 1)}
@@ -386,16 +390,16 @@ def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tu
 
 
 def _support(base: list[tuple[float, float]], sung: list[float], strong: list[float], bpb: float) -> list[tuple[float, float]]:
-    """정박 멜로디의 한 마디: 멜로디가 새 음을 내는 반 마디는 그 센박을 같이 치고(받쳐 주기),
-    쉬거나 끄는 반 마디는 장르 리듬 그대로(주고받기)."""
-    out: list[tuple[float, float]] = []
+    """정박 멜로디의 한 마디: 장르 리듬은 그대로 두고, 멜로디가 새 음을 내는 반 마디에 센박 근처(반 박 안) 장르 자리가 없을 때만
+    센박을 더한다(받쳐 주기). 처음엔 노래하는 반 마디를 센박 하나로 바꿨더니 팝 · 로파이 · 트랩 반주가 다 1 · 3박이 됐다
+    ("장르대로 달라야 할 거 아니야", 2026-12-07)."""
+    out = list(base)
     for i, s in enumerate(strong):
         e = strong[i + 1] if i + 1 < len(strong) else bpb
-        if any(s - ON_BEAT <= o < e - ON_BEAT for o in sung):
-            out.append((s, e - s))
-        else:
-            out += [(o, d) for o, d in base if s - 1e-6 <= o < e - 1e-6]
-    return out
+        mine = [(o, d) for o, d in base if s - 1e-6 <= o < e - 1e-6]
+        if any(s - ON_BEAT <= o < e - ON_BEAT for o in sung) and not any(abs(o - s) <= 0.5 + 1e-6 for o, _ in mine):
+            out.append((s, min([o for o, _ in mine], default=e) - s))
+    return sorted(out)
 ACCENT = 8  # 끊어 치기에서 마디 첫 박을 이만큼 세게
 STAB_SOFTER = 0.85  # 끊어 치기는 패드보다 덜 줄인다 (짧게 치는 소리라 묻힌다)
 

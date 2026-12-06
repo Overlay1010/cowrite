@@ -11,11 +11,13 @@ from app.tools.base import Tool, ToolError, ToolResult
 from app.tools.edits import (
     AdjustVelocityArgs,
     QuantizeArgs,
+    RestyleMelodyArgs,
     ShiftOctaveArgs,
     SwingArgs,
     TransposeArgs,
     adjust_velocity,
     quantize,
+    restyle_melody,
     shift_octave,
     swing,
     transpose,
@@ -105,6 +107,12 @@ TOOLS: dict[str, Tool] = {
             "격자의 뒷박(두 칸 중 두 번째)에 있는 음을 늦춰 스윙감을 준다. 앞박과 길이는 그대로.",
             SwingArgs,
             swing,
+        ),
+        Tool(
+            "restyle_melody",
+            "멜로디 리듬을 장르로: 그 장르 반주가 당겨 치는 자리로 멜로디 음을 반 박 당긴다 (음 높이 · 순서 그대로).",
+            RestyleMelodyArgs,
+            restyle_melody,
         ),
         Tool(
             "set_tempo",

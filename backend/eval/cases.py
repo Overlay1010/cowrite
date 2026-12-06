@@ -113,6 +113,8 @@ CASES: list[Case] = [
     case("S02", "스윙", "lofi_groove", "드럼에 스윙 넣어줘", [Call("swing", {"track_ids": ["t1"], "percent": Range(55, 66)})]),
     case("S03", "스윙", "lofi_groove", "16분음표 스윙 60%로 넣어줘", [Call("swing", {"grid": 0.25, "percent": 60.0})],
          note="트랙은 정하지 않음 (전체든 드럼이든 정답)"),
+    case("S90", "스윙", "lofi_melody", "멜로디를 팝 느낌으로 리듬 바꿔줘", [Call("restyle_melody", {"genre": "pop"})]),
+    case("S91", "스윙", "lofi_melody", "멜로디도 트랩 리듬으로 바꿔 봐", [Call("restyle_melody", {"genre": "trap"})]),
     case("S04", "스윙", "lofi_groove", "베이스에 셔플 느낌 강하게", [Call("swing", {"track_ids": ["t2"], "percent": Range(62, 72)})]),
     # ---------- 여러 도구 ----------
     case("M01", "여러 도구", "lofi_groove", "하이햇 좀 약하게 하고 살짝 스윙 넣어줘",
@@ -377,4 +379,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 141 and len({c.id for c in CASES}) == 141
+assert len(CASES) == 143 and len({c.id for c in CASES}) == 143

@@ -26,6 +26,8 @@ export function TrackList() {
   const isNew = (id: string) => added.some((t) => t.id === id)
   // 미리보기에서 지워지는 트랙 (delete_track). 적용하기 전에는 흐리게 남겨 둔다
   const isGone = (id: string) => !!preview && !preview.tracks.some((t) => t.id === id)
+  // 악기 메뉴는 지금 들리는 쪽(미리보기 · 원래)의 소리를 보인다. 메뉴로 바꾸면 서버가 미리보기도 같이 고친다
+  const sound = (t: Track) => heard.tracks.find((h) => h.id === t.id) ?? t
 
   const remove = async (trackId: string) => {
     const changed = await deleteTrack(trackId)
@@ -136,13 +138,13 @@ export function TrackList() {
             ) : t.is_drum ? (
               <select
                 className="instrument"
-                value={usedDrumSamples(t).length ? 'mine' : DRUM_KITS.some((k) => k.program === t.program) ? t.program : 0}
+                value={usedDrumSamples(sound(t)).length ? 'mine' : DRUM_KITS.some((k) => k.program === sound(t).program) ? sound(t).program : 0}
                 disabled={busy || sending}
                 onChange={(e) => void changeDrumSound(t.id, e.target.value)}
                 aria-label={`${t.name} 드럼 킷`}
                 title="드럼 킷 · 내 샘플 바꾸기 (바로 저장돼요 · 히스토리에서 되돌리기 가능). 지금 킷을 다시 고르면 내 샘플을 빼요"
               >
-                <DrumSampleOptions track={t} picks={picks[t.id] ?? []} />
+                <DrumSampleOptions track={sound(t)} picks={picks[t.id] ?? []} />
                 <optgroup label="드럼 킷">
                   {DRUM_KITS.map((k) => (
                     <option key={k.program} value={k.program}>
@@ -153,18 +155,18 @@ export function TrackList() {
               </select>
             ) : (
               <select
-                className={t.sample && !sampleMeta(t.sample.id) ? 'instrument missing' : 'instrument'}
-                value={t.sample ? `sample:${t.sample.id}` : gmProgramOf(t)}
+                className={sound(t).sample && !sampleMeta(sound(t).sample!.id) ? 'instrument missing' : 'instrument'}
+                value={sound(t).sample ? `sample:${sound(t).sample!.id}` : gmProgramOf(sound(t))}
                 disabled={busy || sending}
                 onChange={(e) => void changeSound(t.id, e.target.value)}
                 aria-label={`${t.name} 악기`}
                 title={
-                  t.sample && !sampleMeta(t.sample.id)
-                    ? `내 샘플 '${t.sample.name}'이 이 브라우저에 없어서 ${programName(gmProgramOf(t))} 소리로 들려요`
+                  sound(t).sample && !sampleMeta(sound(t).sample!.id)
+                    ? `내 샘플 '${sound(t).sample!.name}'이 이 브라우저에 없어서 ${programName(gmProgramOf(sound(t)))} 소리로 들려요`
                     : '악기 바꾸기 (바로 저장돼요 · 히스토리에서 되돌리기 가능)'
                 }
               >
-                <SampleOptions track={t} picks={picks[t.id] ?? []} />
+                <SampleOptions track={sound(t)} picks={picks[t.id] ?? []} />
                 {GM_GROUPS.map((g) => (
                   <optgroup key={g.family} label={g.family}>
                     {g.programs.map((p) => (

@@ -106,7 +106,7 @@ main.no-project { grid-template-columns: 1fr; }
 .mix input[type=range] { flex: 1; min-width: 0; height: 18px; accent-color: var(--text-2); cursor: pointer; }
 .mix input[type=range]:disabled { opacity: 0.5; cursor: default; }
 .mix output { width: 26px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
-.instrument { flex-basis: calc(100% - 22px); margin: -4px 0 2px 22px; min-height: 28px; padding: 2px 8px; border-radius: 8px; border: 1px solid var(--border); background: #17191d; color: var(--text-2); font: inherit; font-size: 12px; }
+.instrument { flex-basis: calc(100% - 22px); min-width: 0; max-width: calc(100% - 22px); text-overflow: ellipsis; margin: -4px 0 2px 22px; min-height: 28px; padding: 2px 8px; border-radius: 8px; border: 1px solid var(--border); background: #17191d; color: var(--text-2); font: inherit; font-size: 12px; }
 select.instrument { cursor: pointer; }
 select.instrument:hover:not(:disabled) { border-color: #3a4566; color: var(--text); }
 select.instrument:disabled { opacity: 0.5; cursor: default; }

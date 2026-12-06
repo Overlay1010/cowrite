@@ -53,6 +53,13 @@ export function programName(program: number): string {
 export function soundName(track: Track): string {
   if (track.audio) return `오디오 루프 · ${track.audio.sample.name}`
   if (track.sample && !track.is_drum) return `내 샘플 · ${track.sample.name}`
+  if (track.is_drum) {
+    // 실제로 치는 레인에 넣은 내 샘플 (트랙 메뉴의 '내 샘플 · …'과 같은 이름)
+    const lanes = new Set(track.notes.map((n) => n.pitch))
+    const mine = Object.entries(track.drum_samples ?? {}).filter(([pitch]) => lanes.has(Number(pitch))).map(([, ref]) => ref)
+    if (mine.length === 1) return `내 샘플 · ${mine[0].name}`
+    if (mine.length) return `내 샘플 ${mine.length}개 · ${kitName(track.program)}`
+  }
   return track.is_drum ? `드럼 킷 ${kitName(track.program)}` : programName(gmProgramOf(track))
 }
 

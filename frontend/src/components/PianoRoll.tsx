@@ -1056,6 +1056,8 @@ const MY_DRUM_FIT: Record<string, DrumRole[]> = {
   kick: ['kick'], snare: ['snare', 'clap'], clap: ['clap', 'snare'], hat: ['hat'], openhat: ['openhat'], tom: ['tom'],
   crash: ['crash', 'ride'], ride: ['ride', 'crash'],
 }
+// 림샷도 스네어로 분류 — 뒷박 스네어 레인엔 진짜 스네어 먼저, 사이드 스틱(37)엔 림샷 먼저 (backend RIM_NAME과 같음)
+const RIM_NAME = /\brim(shot)?s?\b|side ?stick/i
 
 /** 레인 하나의 소리 고르기: 킷 기본 소리 + 같은 역할의 다른 소리 + 내 드럼 샘플 */
 function SoundPicker({ track, pitch }: { track: Track; pitch: number }) {
@@ -1068,9 +1070,11 @@ function SoundPicker({ track, pitch }: { track: Track; pitch: number }) {
   const mine = track.drum_samples?.[pitch]
   const kitSound = drumSoundOf(track.program, pitch)!
   const fits = MY_DRUM_FIT[role] ?? []
+  const rank = (s: { drum?: DrumRole | null; name: string }) =>
+    fits.indexOf(s.drum!) + (role === 'snare' && s.drum === 'snare' && RIM_NAME.test(s.name) !== (pitch === 37) ? 0.5 : 0)
   const options = samples
     .filter((s) => s.kind === 'drum' && s.drum && fits.includes(s.drum) && s.id !== mine?.id)
-    .sort((a, b) => fits.indexOf(a.drum!) - fits.indexOf(b.drum!) || a.name.localeCompare(b.name))
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
   // 고른 샘플을 못 쓰는 경우 (재생은 킷 소리): 이 브라우저에 없음 · 드럼 원샷이 아님(다시 분석해 루프로 바뀜)
   const meta = mine ? sampleMeta(mine.id) : undefined
   const unusable = !mine ? '' : !meta ? '이 브라우저에 없음' : meta.kind !== 'drum' ? `${KIND_NAMES[meta.kind]}라 원샷으로 못 씀` : ''

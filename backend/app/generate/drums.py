@@ -353,6 +353,23 @@ def loop_sets(library: tuple | list) -> dict[str, list]:
             if {"kick"} <= {x.groove.role for x in v} and {"snare", "clap"} & {x.groove.role for x in v}}
 
 
+BACKBEAT = "backbeat"  # 느리고 스네어가 2 · 4박 — 붐뱁 · 로파이 어느 쪽인지는 리듬만으로 못 가른다
+
+
+def loop_genre(stems: list) -> str | None:
+    """세트의 장르: 폴더 · 이름에 적힌 것, 없으면 템포 · 스네어 자리로 짐작. 힙합 팩은 장르 폴더가 없어 70세트 중 58세트가
+    장르 모름이라 늘 장르 폴더가 있는 12세트만 뽑혔다 (2026-12-10). 폴더가 있는 12세트에서 트랩 4/4는 125 BPM 넘고
+    스네어가 3박(하프타임), 붐뱁 · 로파이 6/8은 100 BPM 아래 · 스네어 절반 넘게 2 · 4박 — 서로 반대 규칙에 걸린 세트는 없음."""
+    if genre := next((x.groove.genre for x in stems if x.groove.genre), None):
+        return genre
+    beats = [b % 4 for x in stems if x.groove.role in ("snare", "clap") for b, _, _ in x.groove.hits]
+    if not beats:
+        return None
+    on = lambda *spots: sum(any(abs(b - s) < 0.05 for s in spots) for b in beats) / len(beats)
+    bpm, back, half = stems[0].groove.bpm, on(1.0, 3.0), on(2.0)
+    return "trap" if bpm >= 125 and half > back else BACKBEAT if bpm <= 100 and back >= 0.5 else None
+
+
 def loop_drums(project: Project, start: float, end: float, style: str, version: int, library: tuple | list,
                ) -> tuple[list[Note], DrumPlan] | None:
     """내 드럼 루프 세트로 [start, end) 드럼 (4/4만). 템포가 맞는 세트가 없으면 None."""
@@ -363,8 +380,9 @@ def loop_drums(project: Project, start: float, end: float, style: str, version: 
     for name, stems in loop_sets(library).items():
         bpm = stems[0].groove.bpm
         scale, off = min(((f, abs(bpm / f - project.tempo) / project.tempo) for f in (1.0, 2.0, 0.5)), key=lambda x: x[1])
-        genre = next((x.groove.genre for x in stems if x.groove.genre), None)
-        rank = 0 if genre == style else 1 if genre is None else 2  # 같은 장르 폴더 → 장르 모름 → 다른 장르 (로파이 곡에 트랩 루프가 뽑히지 않게)
+        genre = loop_genre(stems)
+        same = genre == style or (genre == BACKBEAT and style in ("boombap", "lofi"))
+        rank = 0 if same else 1 if genre is None else 2  # 같은 장르 → 장르 모름 → 다른 장르 (로파이 곡에 트랩 루프가 뽑히지 않게)
         if off <= LOOP_TEMPO:
             fits.append((rank, round(off, 2), name, scale, stems))
     if not fits:

@@ -259,6 +259,10 @@ DRUM_FIT: dict[str, dict[str, float]] = {
     "hat": {"hat": 1.0}, "openhat": {"openhat": 1.0}, "tom": {"tom": 1.0},
     "crash": {"crash": 1.0, "ride": 0.4}, "ride": {"ride": 1.0, "crash": 0.4}, "perc": {"perc": 1.0},
 }
+# 림샷도 스네어로 분류되지만(analyze.ts), 뒷박 스네어(38 · 40)엔 진짜 스네어를, 사이드 스틱(37)엔 림샷을 먼저 —
+# 같은 1등이라 무작위로 림샷이 뽑혀 "스네어 자리에 네 번 연속 림샷"이었다 (2026-12-10). 클랩(0.5)보다는 위
+RIM_NAME = re.compile(r"\brim(shot)?s?\b|side ?stick", re.I)
+SIDE_STICK, OTHER_SNARE = 37, 0.8
 
 
 def recommend_drum(pitch: int, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
@@ -269,6 +273,8 @@ def recommend_drum(pitch: int, samples: tuple[SampleInfo, ...] | list[SampleInfo
     picks = []
     for s in samples:
         fit = DRUM_FIT.get(role or "", {}).get(s.drum or "", 0.0) if s.kind == "drum" else 0.0
+        if role == s.drum == "snare" and bool(RIM_NAME.search(s.name)) != (pitch == SIDE_STICK):
+            fit = OTHER_SNARE
         if fit:
             bonus, why = _prefer(s, prefer)
             picks.append(Pick(sample=s, score=round(100 * fit + bonus, 1), reason=" · ".join([f"{DRUM_KO[s.drum]} 샘플", *why])))

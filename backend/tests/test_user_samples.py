@@ -166,6 +166,14 @@ def test_drum_recommend_seed_changes_only_the_order_of_ties():
     assert snare_lane == ["Zed Snare", "Clap"]  # 딱 맞는 역할이 먼저
 
 
+def test_snare_lane_takes_a_real_snare_before_a_rimshot():
+    pack = [info("Rimshot - Delivery", "drum", None, drum="snare"), info("Clap", "drum", None, drum="clap"),
+            info("Snare - Love", "drum", None, drum="snare")]
+    for seed in "abcdefgh":  # 같은 1등이라 무작위로 림샷이 뽑히던 것 (2026-12-10)
+        assert [p.sample.name for p in recommend_drum(38, pack, seed=seed)] == ["Snare - Love", "Rimshot - Delivery", "Clap"]
+    assert recommend_drum(37, pack, seed="a")[0].sample.name == "Rimshot - Delivery"  # 사이드 스틱 레인엔 림샷
+
+
 def test_chat_passes_the_pack_to_the_tools(client):
     llm = FakeLLM(calls(("use_sample", {"track_ids": ["t2"]})), say("베이스를 내 샘플로 바꿨어요."))
     app.dependency_overrides[get_llm] = lambda: llm
@@ -419,3 +427,14 @@ def test_my_split_drum_loop_lays_its_rhythm_with_my_one_shots(lofi):
     lofi_set = [s.model_copy(update={"groove": s.groove.model_copy(update={"set": "Lofi Set", "genre": "lofi", "bpm": 90.0})}) for s in beat]
     with library([*PACK, *trap, *lofi_set]):
         assert "'Lofi Set'" in run_tool(lofi, "generate_drums", {"style": "lofi"}).summary
+
+
+def test_loop_genre_guesses_from_tempo_and_snare_spots_when_the_folder_says_nothing():
+    from app.generate.drums import BACKBEAT, loop_genre
+    # 힙합 팩은 장르 폴더가 없어 70세트 중 58세트가 장르 모름이었다 (2026-12-10)
+    half = [stem("Fast 145", "kick", 145, [0, 2.75, 4]), stem("Fast 145", "snare", 145, [2, 6])]
+    back = [stem("Slow 88", "kick", 88, [0, 2.5]), stem("Slow 88", "clap", 88, [1, 3, 5, 7])]
+    assert loop_genre(half) == "trap" and loop_genre(back) == BACKBEAT
+    assert loop_genre([stem("Mid 115", "kick", 115, [0]), stem("Mid 115", "snare", 115, [1, 3])]) is None  # 어느 쪽도 아니면 모름
+    said = [s.model_copy(update={"groove": s.groove.model_copy(update={"genre": "pop"})}) for s in half]
+    assert loop_genre(said) == "pop"  # 폴더에 적힌 장르가 먼저

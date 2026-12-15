@@ -21,6 +21,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.arrange.read import read_song
+from app.arrange.review import CLASH_LIMIT, OVERLAP, review as run
 from app.generate.chords import GENRE_COMP
 from app.harmony.analyze import melody_ids
 from app.models.project import Project
@@ -97,8 +99,6 @@ class ArrangeArgs(BaseModel):
 
 def review(project: Project, new_ids: set[str], wanted: list):  # noqa: ANN201
     # app.arrange는 app.tools를 불러서(악기 이름), 여기서 맨 위에 부르면 app.arrange를 먼저 부를 때 순환 import가 된다
-    from app.arrange.review import review as run
-
     return run(project, new_ids, wanted)
 
 
@@ -256,8 +256,6 @@ def _fix(project: Project, args: ArrangeArgs, song_bars: int, done: list[dict], 
 def _drop_rubs(project: Project, done: list[dict], new_ids: list[str], wanted: list, report):  # noqa: ANN001, ANN202
     """그래도 걸리면 새 화음 트랙에서 다른 트랙(멜로디 · 베이스)과 반음으로 오래 부딪히는 음만 뺀다 — 점검과 같은 잣대(겹침 0.5박 · 단2/단9).
     다시 깔아도 안 풀리는 건 화음 음 자체가 멜로디와 반음이라서였다(허밍 노래: 멜로디 D 위에 Eb 화음). 같은 자리에 두 음 넘게 남을 때만 뺀다."""
-    from app.arrange.review import OVERLAP
-
     harm = {i for d in done if d["part"].role in PATTERN for i in d["ids"]}
     others = [(t.name, n) for t in project.tracks if t.id not in harm and not t.is_drum for n in t.notes]
     dropped: dict[tuple[str, str], int] = {}  # (화음 트랙, 부딪힌 트랙) → 뺀 음 수 — 답이 다른 부딪힘과 섞어 말하지 않게 짝을 적는다
@@ -296,8 +294,6 @@ def _drop_rubs(project: Project, done: list[dict], new_ids: list[str], wanted: l
 
 def _review_for_llm(report) -> dict:  # noqa: ANN001
     """문제 기준 아래 반음 부딪힘은 이름을 바꿔 보낸다 — "clashes"로 보내면 걸린 것으로 세어 "두 가지가 걸렸어요"라고 했다."""
-    from app.arrange.review import CLASH_LIMIT
-
     data = report.data()
     if report.clash_beats <= CLASH_LIMIT:
         data["짧게 스치는 곳 (문제 아님)"] = data.pop("clashes")
@@ -310,8 +306,6 @@ def _bars_text(part: PartPlan, song_bars: int) -> str:
 
 
 def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
-    from app.arrange.read import read_song  # 순환 import를 피해 여기서 (review와 같은 이유)
-
     song = read_song(project)
     song_bars = song.bars
     for lf in args.lift or []:

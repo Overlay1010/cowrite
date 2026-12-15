@@ -16,7 +16,8 @@ from app.midi_io.transcribe import AudioParseError, audio_bytes_to_project
 from app.models.project import Note, Project, ProjectSummary, Track
 from app.agent.prompt import DRUM_NAMES, note_name
 from app.agent.session import note
-from app.tools.instrument import display_name, heard_program, kit_name
+from app.models.sound import heard_program
+from app.tools.instrument import display_name, kit_name
 from app.tools.samples import Pick, SampleInfo, library, recommend, recommend_drum
 from app.tools.drums import ROLE_NAMES, ROLES, sound_name
 from app.tools.mix import pan_text

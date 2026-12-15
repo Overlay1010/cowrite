@@ -30,7 +30,7 @@ from app.harmony.analyze import KeyInfo, decide_key
 from app.harmony.reharm import INTERVALS
 from app.midi_io.convert import KICKS
 from app.models.project import Note, Project
-from app.tools.instrument import heard_program
+from app.models.sound import heard_program
 
 ROOT_LOW = 28  # E1. 근음은 E1 ~ D#2
 WALK_HIGH = 47  # B2. 워킹 베이스의 근음은 E1 ~ B2에서 앞 음과 가까운 옥타브

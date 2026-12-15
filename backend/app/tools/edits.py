@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from app.generate.chords import lead_ids
+from app.generate.melody_style import pushed_spots, restyle
 from app.models.project import Note, Project
 from app.tools.base import Selection, ToolError, ToolResult, edit_notes, result, round_beat
 
@@ -197,9 +199,6 @@ class RestyleMelodyArgs(Selection):
 
 def restyle_melody(project: Project, args: RestyleMelodyArgs) -> ToolResult:
     # 음 높이 · 순서는 그대로, 리듬만 장르로 (app/generate/melody_style.py)
-    from app.generate.chords import lead_ids
-    from app.generate.melody_style import pushed_spots, restyle
-
     bpb = project.beats_per_bar
     if abs(bpb - 4) > 1e-6:
         raise ToolError("멜로디를 장르 리듬으로 바꾸는 건 4/4 곡만 돼요.", code="unsupported_meter")

@@ -21,7 +21,7 @@ from random import Random
 
 from app.generate.grooves import GROOVE_STYLES, Groove, candidates, groove_notes, has_style
 from app.models.project import Note, Project
-from app.tools.instrument import heard_program
+from app.models.sound import heard_program
 
 KICK, RIM, SNARE, CLAP, HAT, PEDAL, OPEN, CRASH, RIDE = 36, 37, 38, 39, 42, 44, 46, 49, 51
 TOMS = (50, 48, 45, 43)  # 높은 탐 → 낮은 탐 (필인)
@@ -204,7 +204,7 @@ def fill_bars(project: Project, start: float, end: float, fills: bool | None) ->
     bpb = project.beats_per_bar
     if fills is False or abs(bpb - 4) > 1e-6:
         return {}, None
-    from app.arrange.read import read_song  # 곡 읽기 (늦게 — 도구 목록과 돌고 도는 import)
+    from app.arrange.read import read_song  # 곡 읽기 (늦게 — app.arrange도 app.generate를 부른다)
 
     first_bar, last_bar = int(start // bpb), math.ceil(end / bpb - 1e-9) - 1
     song = read_song(project) if fills is None else None

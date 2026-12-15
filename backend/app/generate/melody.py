@@ -37,7 +37,7 @@ from app.harmony.analyze import KeyInfo, decide_key
 from app.harmony.harmonize import song_chords
 from app.harmony.reharm import INTERVALS
 from app.models.project import Note, Project
-from app.tools.instrument import heard_program
+from app.models.sound import heard_program
 
 DATA = Path(__file__).with_name("melody_stats.json")
 STEP = 0.25  # 박 (16분 한 칸)

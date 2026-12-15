@@ -16,6 +16,7 @@ from random import Random
 from app.arrange.read import (
     CEILING, CHARACTER_KO, FAMILY_BRIGHTNESS, LONG_FAMILIES, ROLE_KO, Character, Role, SongMap, TrackProfile, fits, note_name,
 )
+from app.models.sound import FIT, KIND_KO, STRETCH_MAX, STRETCH_OK
 
 # 역할 · 분위기마다 어울리는 순서 (GM 번호)
 POOLS: dict[Role, dict[str, list[int]]] = {
@@ -150,8 +151,6 @@ def _vary(items: list, seed: str) -> list:
 
 
 def _samples(song: SongMap, role: Role, low: int, high: int, library: list | tuple | None, used: set[str], seed: str) -> list[SamplePick]:
-    from app.tools.samples import FIT, KIND_KO, STRETCH_MAX, STRETCH_OK  # 늦게 (돌고 도는 import)
-
     near = _overlapping(song, low, high)
     around = sum(t.brightness for t in near) / len(near) if near else None
     middle = (low + high) // 2

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 
 from app.harmony.analyze import ChordSpan, HarmonyAnalysis, KeyInfo, analyze, is_line, label, spell
 from app.models.project import Note, Project, Track
+from app.models.sound import heard_program
 
 # 후보 화음: 으뜸음에서의 거리 → 종류 ("" 장 · "m" 단)
 CANDIDATES = {
@@ -151,8 +152,6 @@ def needs_harmony(project: Project) -> bool:
 
 
 def _is_bass(track: Track) -> bool:
-    from app.tools.instrument import heard_program  # app.tools가 app.harmony를 부르므로 여기서
-
     pitches = sorted(n.pitch for n in track.notes)
     return 32 <= heard_program(track) <= 39 or pitches[len(pitches) // 2] < BASS_BELOW
 

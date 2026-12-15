@@ -33,7 +33,7 @@ from app.harmony.analyze import melody_ids
 from app.harmony.reharm import INTERVALS, TENSION
 from app.harmony.voicing import revoice
 from app.models.project import Note, Project, Track
-from app.tools.instrument import heard_program
+from app.models.sound import heard_program
 
 VOICES = 4
 LOW, HIGH = 45, 79  # 패드가 머무를 바깥 한계 (A2 ~ G5)
@@ -77,7 +77,7 @@ def pad_program(project: Project) -> int:
         want = POLYSYNTH_PAD
     else:
         want = WARM_PAD
-    from app.arrange.suggest import choose_program  # 곡 읽기 (늦게 — 도구 목록과 돌고 도는 import)
+    from app.arrange.suggest import choose_program  # 곡 읽기 (늦게 — app.arrange도 app.generate를 부른다)
 
     return choose_program(project, "pad", [want, WARM_PAD, POLYSYNTH_PAD, *OTHER_PADS])
 

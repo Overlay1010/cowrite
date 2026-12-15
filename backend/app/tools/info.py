@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from app.arrange import read_song
+from app.arrange.sections import describe
 from app.models.project import Project, ProjectSummary
 from app.tools.base import ToolResult
 
@@ -25,9 +27,6 @@ def get_project_info(project: Project, args: ProjectInfoArgs | None = None) -> T
         f"{round(project.tempo, 1):g} BPM · {num}/{den}박자 · {project.bar_count}마디 · "
         f"트랙 {len(project.tracks)}개 ({tracks})"
     )
-    from app.arrange import read_song  # 늦게 (돌고 도는 import)
-    from app.arrange.sections import describe
-
     structure = read_song(project).structure
     lines: list[str] = []
     if structure and structure.sections:

@@ -14,9 +14,8 @@ from typing import Literal
 from app.arrange.sections import Structure, describe, read_structure
 from app.generate.check import playable
 from app.models.project import Project, Track
-from app.tools.instrument import heard_program
+from app.models.sound import Role, heard_program, role_of
 
-Role = Literal["bass", "pad", "keys", "pluck", "lead"]
 Character = Literal["long", "short", "mixed"]
 
 ROLE_KO = {"bass": "베이스", "pad": "패드", "keys": "건반", "pluck": "플럭", "lead": "리드"}
@@ -106,8 +105,6 @@ def _character(track: Track, family: int) -> Character:
 
 
 def profile(track: Track, bars: int, bpb: float, samples: dict[str, object] | None = None) -> TrackProfile:
-    from app.tools.samples import role_of  # 늦게 불러온다 (도구 목록이 이 모듈을 불러서 돌고 도는 import가 된다)
-
     program = heard_program(track)
     family = program // 8
     pitches = [n.pitch for n in track.notes]

@@ -130,7 +130,7 @@ npm run dev
 
 ```powershell
 cd backend
-pytest                                            # 694개
+pytest                                            # 696개
 compose_venv\Scripts\python -m eval.run           # 실제 LLM으로 169개 (API 비용 발생, 요금 제한에 걸리면 --workers 1)
 compose_venv\Scripts\python -m eval.run --models claude-haiku-5-5,claude-sonnet-5-5 --repeat 3
 compose_venv\Scripts\python -m eval.harmony       # 화성 분석 엔진 (LLM 없음 · 무료)

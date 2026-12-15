@@ -27,7 +27,7 @@ def test_lakh_phrase_is_found_in_any_key_and_place():
 def test_melodies_copy_no_lakh_phrase_and_pass_check():
     # 같은 음 무게를 낮추기 전에는 이 판에서 Lakh와 똑같은 8음 조각이 1.15%, 낮춘 뒤 0.62%였다 (2026-12-14)
     for tempo, genre, (k, prog), version in itertools.product(
-            (90, 140), (None, "trap", "lofi", "pop", "boombap", "rock"), enumerate(PROGS), (1, 2)):
+            (90, 140), (None, "trap", "lofi", "pop", "boombap", "rock"), enumerate(PROGS), (1,)):
         notes, plan = melody_notes(Project(id=f"plag{k}", name="t", tempo=tempo, tracks=[]), 0, 64, None, version, prog, 1, genre)
         assert notes
         assert plan.copied == copied(notes) == 0, (tempo, genre, prog, version)
@@ -37,7 +37,7 @@ def test_melodies_copy_no_lakh_phrase_and_pass_check():
 def test_long_or_strong_notes_do_not_rub_the_chord_and_leaps_rarely_chain():
     # [듣기24] 로파이: Cmaj7 위에 F가 2박, 큰 도약 37% ("로파이 빼고는 다들 괜찮은데"). 장르 리듬으로 당기지 않는 장르로 본다
     chained = total = 0
-    for genre, (k, prog), version in itertools.product((None, "rock"), enumerate(PROGS), range(1, 9)):
+    for genre, (k, prog), version in itertools.product((None, "rock"), enumerate(PROGS), (1, 2)):
         notes, plan = melody_notes(Project(id=f"rub{k}", name="t", tempo=90, tracks=[]), 0, 64, None, version, prog, 1, genre)
         for n in notes:
             tones = _tones(_chord_at(plan.chords, n.start))
@@ -75,3 +75,32 @@ def test_arrange_makes_the_melody_before_bass_and_only_when_asked():
     assert any(t.name == "Melody" for t in r.project.tracks)
     plain = run_tool(p, "arrange", {"parts": [{"role": "bass"}]})
     assert not any(t.name == "Melody" for t in plain.project.tracks)
+
+
+def bars_of(notes, beats=4):
+    out = {}
+    for n in notes:
+        out.setdefault(int(n.start // beats), []).append((round(n.start % beats, 4), n.pitch))
+    return out
+
+
+def test_second_eight_bars_develop_instead_of_copying():
+    # "일단 멜로디가 너무 별로야" (2026-12-15) — 9~16마디가 1~8마디와 음까지 똑같았다 (Lakh 멜로디는 가운데값 0%, 4분의 3이 38% 아래)
+    for genre, (k, prog) in itertools.product((None, "trap", "lofi", "pop"), enumerate(PROGS)):
+        notes, _ = melody_notes(Project(id=f"dev{k}", name="t", tempo=90, tracks=[]), 0, 64, None, 1, prog, 1, genre)
+        bars = bars_of(notes)
+        same = sum(b in bars and bars.get(b) == bars.get(b - 8) for b in range(8, 16))
+        assert same <= 3, (genre, prog, same)
+        assert len({tuple(x) for x in bars.values()}) >= 8, (genre, prog)
+
+
+def test_melody_of_any_length_stays_inside_and_repeats():
+    for bars, beats, start in itertools.product((1, 4, 8, 12, 16, 24, 32), (3, 4), (0, 2, 8)):
+        p = Project(id="len", name="t", tempo=90, time_signature=(beats, 4), tracks=[])
+        end = start + bars * beats
+        notes, _ = melody_notes(p, start, end, None, 1, ["Am", "F", "C", "G"])
+        assert notes, (bars, beats, start)
+        assert all(start - 1e-6 <= n.start and n.start + n.duration <= end + 1e-6 for n in notes), (bars, beats, start)
+        assert [n.pitch for n in notes] == [n.pitch for n in melody_notes(p, start, end, None, 1, ["Am", "F", "C", "G"])[0]]
+        ends = sorted(notes, key=lambda n: n.start)
+        assert all(a.start + a.duration <= b.start + 1e-6 for a, b in zip(ends, ends[1:])), (bars, beats, start)

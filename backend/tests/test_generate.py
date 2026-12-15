@@ -203,23 +203,35 @@ def chord_tones(chord):
     return {(chord.root + i) % 12 for i in INTERVALS[chord.quality]}
 
 
-def test_stab_strikes_the_chord_in_a_rhythm():
+def test_stab_strikes_the_chord_and_leaves_room():
+    # "코드가 너무 다 치는 거 아니야?" · "건반도 너무 똑같이 계속 치는 거 같아" (2026-12-15)
     p = song(C, AM, F, G)
-    r, stab = pad_of(p, pattern="stab", version=2)  # 베이스가 있는 곡은 버전 1이 베이스 리듬 — 정해 둔 리듬은 버전 2부터
+    r, stab = pad_of(p, pattern="stab")
     # 건반 편성 → 전자 피아노인데 Keys가 이미 Rhodes라, 같은 높이의 같은 건반 계열(피아노)도 피해 비브라폰 (곡 읽기, 2026-11-04)
     assert (stab.name, stab.program) == ("Chords", 11) and r.checks == []
     groups = by_start(stab)
-    assert [g[0].start for g in groups[:4]] == [0, 1, 2, 3] and all(n.duration == 0.5 for n in stab.notes)  # 버전 2: 박마다
-    assert groups[0][0].velocity > groups[1][0].velocity  # 마디 첫 박을 세게
+    assert all(n.duration <= 2.25 for n in stab.notes)
     for chord in analyze(p).chords:
         hits = [g for g in groups if chord.start <= g[0].start < chord.end]
-        assert len(hits) == 4 and all({n.pitch % 12 for n in g} <= chord_tones(chord) for g in hits)
+        assert 1 <= len(hits) <= 4 and all({n.pitch % 12 for n in g} <= chord_tones(chord) for g in hits)
+
+
+@pytest.mark.parametrize("style", [None, "lofi", "pop", "trap"])
+def test_keys_do_not_repeat_the_same_four_bars(style):
+    tune = [Note(pitch=72 + (i * 5 + b) % 8, start=b * 4 + i, duration=1) for b in range(16) for i in (0, 1, 2)]
+    p = Project(id="p", tracks=[Track(id="t1", name="Melody", program=73, notes=tune)])
+    _, keys = pad_of(p, pattern="stab", style=style, progression=["C", "Am", "F", "G"])
+    bars = [tuple((n.start % 4, n.pitch) for n in sorted(keys.notes, key=lambda n: (n.start, n.pitch)) if b * 4 <= n.start < b * 4 + 4) for b in range(16)]
+    assert all(bars) and all(bars[b] != bars[b - 4] for b in range(4, 16))
+    ringing = {round(n.start * 4) + k for n in keys.notes for k in range(round(n.duration * 4))}
+    assert 0.55 <= len(ringing) / 256 <= 0.9  # 예전엔 1.0, 사람 반주 가운데값 0.63
+    sung = {s: max(n.pitch for n in keys.notes if n.start == s) for s in {n.start for n in keys.notes}}
+    assert max(sung.values()) < 72  # 멜로디 아래
 
 
 def test_stab_versions_change_the_rhythm_and_fit_three_four():
     p = song(C, AM, F, G)
-    _, offbeat = pad_of(p, pattern="stab", version=3)
-    assert {n.start % 4 for n in offbeat.notes} == {0.5, 1.5, 2.5, 3.5}  # 뒷박
+    assert {n.start for n in pad_of(p, pattern="stab")[1].notes} != {n.start for n in pad_of(p, pattern="stab", version=2)[1].notes}
     waltz = song(C, AM, F, G, beats=3, ts=(3, 4))
     _, stab = pad_of(waltz, pattern="stab", version=2)
     assert {n.start % 3 for n in stab.notes} == {0, 1, 2}  # 3/4는 마디 안에 드는 박만
@@ -271,8 +283,9 @@ def test_progression_on_a_drum_loop_gets_a_root_underneath():
         assert g[0].pitch % 12 == root
     # 반 마디씩이면 곡 길이 안에서 되풀이
     r, stab = pad_of(DRUMS_ONLY, pattern="stab", progression=["Dm7", "G7"], bars_per_chord=0.5)
-    lowest = {g[0].start: g[0].pitch % 12 for g in by_start(stab)}
-    assert [s for s, pc in sorted(lowest.items()) if pc == 2] == [0, 1, 4, 5, 8, 9, 12, 13]  # 박마다, Dm7은 반 마디씩 되풀이
+    for half in range(8):  # 반 마디마다 첫 음은 근음을 받쳐서 (Dm7 · G7 되풀이)
+        first = next(g for g in by_start(stab) if half * 2 <= g[0].start < half * 2 + 2)
+        assert min(n.pitch for n in first) % 12 == (2, 7)[half % 2]
 
 
 def test_progression_overrides_the_song_chords_in_the_range():
@@ -326,14 +339,14 @@ def test_redo_keeps_the_pattern_and_moves_to_the_next_rhythm():
     r, stab = pad_of(song(C, AM, F, G), pattern="stab")
     again, redone = pad_of(r.project, pattern="stab", track_id=stab.id, version=2)
     assert redone.id == stab.id and len(again.project.tracks) == 3
-    assert {n.start % 1 for n in redone.notes} == {0.0}  # 버전 1(베이스 리듬) → 버전 2(박마다)
+    assert {n.start for n in redone.notes} != {n.start for n in stab.notes}
 
 
 def test_stab_follows_the_bass_rhythm_first():
-    """베이스가 있으면 버전 1은 베이스와 같은 자리에서 치고 다음 칠 때까지 끈다 (장르 리듬을 따로 쳐서 치는 자리가 24~33%만 겹쳤다)."""
+    """리듬을 되풀이하는 장르(소울 …)는 베이스가 있으면 버전 1이 베이스와 같은 자리에서 치고 다음 칠 때까지 끈다 (장르 리듬을 따로 쳐서 치는 자리가 24~33%만 겹쳤다)."""
     p = song(C, AM, F, G)
     bass = next(t for t in p.tracks if 32 <= t.program <= 39 or t.name == "Bass")
-    r, stab = pad_of(p, pattern="stab", style="pop")
+    r, stab = pad_of(p, pattern="stab", style="soul")
     assert {round(n.start * 4) / 4 for n in stab.notes} == {round(n.start * 4) / 4 for n in bass.notes}
     assert "베이스와 같은 리듬" in r.summary and r.checks == []
 

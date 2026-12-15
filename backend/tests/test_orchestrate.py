@@ -414,7 +414,7 @@ def test_fix_loop_redoes_or_trims_chords_that_fail_the_check():
     # 화음 음을 빼지 않는다 (전엔 7개를 빼서 부딪힘 0.5박, 지금은 스침 4곳 2.0박 — 베이스 둘은 그대로, 반주 둘은 3음이라 어느 옥타브든 단9)
     assert r.view["arrange"]["problems"] == [] and r.data["review"]["clash_beats"] <= 2.0
     chords = by_name(r.project, "Chords")
-    per_hit: dict[float, int] = {}
+    per_bar: dict[int, set[int]] = {}  # 건반은 한 음씩 풀어 치는 자리가 있어 마디로 본다
     for n in chords.notes:
-        per_hit[n.start] = per_hit.get(n.start, 0) + 1
-    assert min(per_hit.values()) >= 2
+        per_bar.setdefault(int(n.start // 4), set()).add(n.pitch)
+    assert min(len(v) for v in per_bar.values()) >= 2

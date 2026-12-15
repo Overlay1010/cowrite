@@ -10,6 +10,7 @@
 - 소리: 곡 편성에 맞춰 — 스트링 · 관악기가 있으면 스트링 앙상블, 신스 리드 · 신스 베이스 · 일렉트로닉 킷이 있으면
   폴리신스 패드, 그 밖(건반 · 로파이 · 피아노)은 따뜻한 패드. 이미 같은 소리가 있으면 다른 패드.
   템포로는 고르지 않는다 (150 BPM 피아노 왈츠에 신스 패드가 깔렸다)
+- 끊어 치기에 장르 말이 없거나 로파이 · 팝 · 트랩이면 (4/4): 덜 치고 비워 두는 대답하는 건반 (_answer — 아래 규칙 대신)
 - 장르(style)를 말하면: 끊어 치기는 그 장르의 두 마디 리듬(소울 당겨 치기 · 펑크 16분 …), 소울 · 재즈 · 로파이 · 붐뱁 · 펑크는
   7 · 9음을 더한다 (멜로디와 반음으로 부딪히면 덜어 냄). 사용자가 말한 진행은 말한 그대로
 - 세기: 원래 곡보다 조금 작게 (뒤에 깔리게). 끊어 치기는 자리마다 조금씩 흔든다
@@ -315,6 +316,7 @@ GENRE_COMP_NAMES = {
     "soul": "소울 당겨 치기", "jazz": "재즈 컴핑(찰스턴)", "funk": "펑크 16분 끊어 치기", "lofi": "로파이 길게 늘어지게",
     "boombap": "붐뱁 길게", "pop": "팝 3-3-2", "rock": "록 8분음표", "house": "하우스 뒷박", "trap": "트랩 길게", "latin": "라틴 클라베",
 }
+GENRE_COMP_KO = {"lofi": "로파이", "pop": "팝", "trap": "트랩"}
 COVERED = 0.9  # 장르 반주 자리 중 이만큼을 베이스가 치면 반주는 장르 리듬 그대로 (코드 첫 박 앞 당겨 치기로 몇 자리는 빠진다)
 PUSH = 0.5  # 박. 코드가 바뀌기 이만큼 안쪽에서 시작해 넘어가는 음 = 다음 코드를 당겨 친 것
 # 페달을 밟은 것처럼 다음 칠 때까지 끄는 장르 (리듬의 길이는 치는 자리만 정한다). 소울 리듬을 적힌 길이대로 끊었더니
@@ -400,6 +402,138 @@ def _support(base: list[tuple[float, float]], sung: list[float], strong: list[fl
         if any(s - ON_BEAT <= o < e - ON_BEAT for o in sung) and not any(abs(o - s) <= 0.5 + 1e-6 for o, _ in mine):
             out.append((s, min([o for o, _ in mine], default=e) - s))
     return sorted(out)
+
+
+# 대답하는 건반 (4/4, 장르 말 없음 · 로파이 · 팝 · 트랩): 장르 리듬을 마디마다 되풀이하지 않고 덜 치고 비워 둔다.
+# "코드가 너무 다 치는 거 아니야?" · "건반도 너무 똑같이 계속 치는 거 같아" (2026-12-15) — 반주가 곡의 100% 동안 울렸고(사람 가운데값 63%)
+# 팝 · 트랩은 4마디가 네 번 똑같았다. 이 규칙으로 만든 [듣기33~35]는 "다 괜찮아". 못 들어 본 장르는 예전 리듬 그대로
+SECOND: dict[str | None, float | None] = {None: None, "lofi": 2.5, "pop": 1.5, "trap": 2.5}  # 첫 박 다음에 치는 자리 (None = 베이스가 자주 치는 자리)
+# 4마디 묶음마다 한 줄: A = 첫 박 · B = 둘째 자리(AB면 맨 아래 음 빼고) · r = 아래부터 풀어서 · ? = 멜로디가 쉬면 대답 · hold = 길게
+ANSWER_PLAN = [["AB", "A", "AB", "A?"], ["A", "AB", "r", "A?"], ["r", "B", "AB", "A?"], ["AB", "AB", "A", "hold"]]
+KEYS_LOW, KEYS_HIGH = 48, 67  # 건반이 머무를 높이 (C3 ~ G4). 멜로디보다 높아지면 벌점
+KEYS_LIFT = 3  # 세기. 예전 반주는 첫 박 강조(ACCENT)로 평균이 이만큼 셌다 — 같은 크기로 들리게
+RING = 2.0  # 박. 한 번 치면 이만큼까지만 울린다 (둘째 자리가 3박 뒤면 조금 더)
+
+
+@dataclass
+class _Hit:
+    beat: float
+    part: str | int  # all · hold(길게) · upper(맨 아래 빼고) · low · mid · high · 숫자 = 그 음 하나
+    accent: int
+    rolls: bool = False  # 풀어 치는 음 — 다음 음이 나와도 이어 울린다
+
+
+def answer_hits(project: Project, second: float, start: float, end: float, version: int = 1) -> list[_Hit]:
+    """대답하는 건반이 치는 자리 (4/4). 버전마다 4마디 줄의 순서가 바뀐다. 베이스가 반주 장르를 알아낼 때도 쓴다."""
+    bpb, melody = 4, lead_ids(project)
+    onsets = sorted(n.start for t in project.tracks if t.id in melody for n in t.notes)
+    first, last = int(start // bpb), math.ceil(end / bpb - 1e-9)
+    out: list[_Hit] = []
+    for k in range(last - first):
+        s0, row = (first + k) * bpb, k // PHRASE
+        kind = ANSWER_PLAN[(row + version - 1) % len(ANSWER_PLAN)][k % PHRASE]
+        tail = max((x - s0 for x in onsets if s0 - 1e-6 <= x < s0 + bpb - 1e-6), default=0.0)
+        hits = []
+        if kind[0] == "A":
+            hits.append(_Hit(0, "all", 0))
+        if kind == "hold":
+            hits.append(_Hit(0, "hold", 2))
+        if "B" in kind:
+            hits.append(_Hit(second, "upper" if kind == "AB" else "all", -8))
+        if kind == "r":
+            hits += [_Hit(0, "low", -2, True), _Hit(0.5, "mid", -8, True), _Hit(1, "high", -5, True)]
+        if kind.endswith("?") and bpb - tail >= FREE:
+            free = [x / 2 for x in range(int(tail * 2) + 1, 2 * bpb) if x / 2 >= max(tail + 0.5, FREE)]
+            if row % 2 == 0:
+                hits += [_Hit(x, "upper", -10) for x in free[:2]]
+            else:
+                hits += [_Hit(x, i, -10, True) for i, x in enumerate(free[:3])]
+        lift = 5 if row % 4 == 3 else 0
+        out += [replace(h, beat=round(s0 + h.beat, 4), accent=h.accent + lift) for h in hits if start - 1e-6 <= s0 + h.beat < end - 1e-6]
+    return out
+
+
+def _second(project: Project, style: str | None, start: float, end: float) -> float:
+    """첫 박 다음에 칠 자리. 장르 말이 없으면 베이스가 1.25 ~ 3박 사이에 가장 자주 치는 자리, 베이스가 없으면 1.5박."""
+    if SECOND[style] is not None:
+        return SECOND[style]
+    spots = [h % 4 for h in _bass_hits(project, start, end) or [] if 1.25 <= h % 4 < 3]
+    return max(sorted(set(spots)), key=spots.count) if spots else 1.5
+
+
+def _answer(project: Project, chords: list[ChordSpan], voiced: list[list[int]], windows: list[tuple[int, int]],
+            start: float, end: float, second: float, version: int, velocity: int, shift: int, limits: tuple[int, int],
+            rooted: bool) -> list[Note]:
+    """answer_hits 자리에 화음. 같은 코드가 다시 와도 음이름은 그대로 두고 옥타브 자리를 바꿔 다른 모양으로 친다.
+    rooted면 맨 아래 근음(곡에 베이스가 없음)을 늘 같이 친다."""
+    bpb = 4
+    others = [n for t in project.tracks if not t.is_drum for n in t.notes]
+    melody = lead_ids(project)
+    tune = [n for t in project.tracks if t.id in melody for n in t.notes]
+    ring = RING + (0.25 if second >= 2 else 0)
+    hits = answer_hits(project, second, start, end, version)
+    at = lambda beat: next((i for i, c in enumerate(chords) if c.start - 1e-6 <= beat < c.end - 1e-6), None)  # noqa: E731
+    # 칠 자리가 하나도 없는 코드(반 마디 코드)는 첫 박에 한 번
+    played = {at(h.beat) for h in hits}
+    hits += [_Hit(max(c.start, start), "all", -3) for i, c in enumerate(chords) if i not in played and c.start < end - 1e-6 and c.end > start + 1e-6]
+    hits.sort(key=lambda h: h.beat)
+    rng = Random(version)
+    used: dict[tuple[int, ...], list[list[int]]] = {}
+    shapes: dict[tuple[int, int], list[int]] = {}
+    prev = sorted(voiced[0]) if version > 1 else None  # 버전마다 첫 모양(SHAPES)에서 이어 간다
+    out: list[Note] = []
+
+    def choose(i: int, s: float, e: float) -> list[int]:
+        root, rest = (voiced[i][:1], voiced[i][1:]) if rooted else ([], voiced[i])
+        pcs = list(dict.fromkeys(p % 12 for p in rest))
+        low, high = windows[i]
+        mine = [n for n in tune if n.start < e and n.start + n.duration > s]
+        over = bool(mine) and low > median(n.pitch for n in mine)  # 멜로디가 낮아 위로 올린 음역
+        lo, hi = (low, high) if over else (low - GAP, max(KEYS_HIGH + shift, low + UP))
+        lo, hi = max(lo, limits[0], *(p + 1 for p in root)), min(hi, limits[1])
+        heard, key = _sounding(others, s, e), tuple(sorted(pcs))
+        best = None
+        for combo in product(*[[q for q in range(lo, hi + 1) if q % 12 == pc] or [min(p for p in rest if p % 12 == pc)] for pc in pcs]):
+            v = sorted(combo)
+            wide = v[-1] - v[0]
+            cost = 6 * sum(rub(q, heard) for q in v) + 4 * sum(x < KEYS_LOW + 4 and y - x < 5 for x, y in zip(v, v[1:]))
+            cost += (3 if wide < MUD else 0) + (4 if wide > 16 else 0) + 6 * sum(u == v for u in used.get(key, [])[-2:])
+            if not over:
+                cost += 25 * sum(min(e, n.start + n.duration) - max(s, n.start) for q in v for n in mine if q >= n.pitch)
+            if prev is not None:
+                cost += 0.35 * sum(abs(x - y) for x, y in zip(v, prev)) + (2 if v[-1] == prev[-1] else 0)
+            if best is None or cost < best[0]:
+                best = (cost, v)
+        used.setdefault(key, []).append(best[1])
+        return root + best[1]
+
+    for n, h in enumerate(hits):
+        i = at(h.beat)
+        if i is None:
+            continue
+        bar = int(h.beat // bpb)
+        stop = min(chords[i].end, end, (bar + 1) * bpb)
+        if (bar, i) not in shapes:
+            s = max(chords[i].start, bar * bpb)
+            shapes[bar, i] = choose(i, s, min(s + ring, stop))
+            prev = shapes[bar, i][1:] if rooted else shapes[bar, i]
+        v = shapes[bar, i]
+        if isinstance(h.part, int):
+            mine = v[h.part:h.part + 1]
+        else:
+            mine = {"all": v, "hold": v, "upper": v if rooted else v[1:], "low": v[:1], "mid": v[1:2], "high": v[2:]}[h.part]
+        nxt = next((x.beat for x in hits[n + 1:] if x.beat > h.beat + 1e-6), end)
+        length = min(ring, stop - h.beat) if h.rolls else min(ring, nxt - h.beat, stop - h.beat)
+        if h.part == "hold":
+            length = min(bpb - 0.25, stop - h.beat)
+        vel = max(1, min(127, velocity + h.accent + rng.randint(-5, 5)))
+        # 멜로디와 오래 반음이면 그 음만 뺀다 (편곡 점검과 같은 잣대 — 단2 · 단9 · 장7). 패드의 7음과는 화음 색이라 빼지 않는다
+        sung = _sounding(tune, h.beat, h.beat + length)
+        out += [Note(pitch=p, start=h.beat, duration=round(length, 4), velocity=vel) for p in mine
+                if sum(b for m, b in sung.items() if abs(m - p) % 12 in (1, 11)) <= OVERLAP]
+    return out
+
+
 ACCENT = 8  # 끊어 치기에서 마디 첫 박을 이만큼 세게
 STAB_SOFTER = 0.85  # 끊어 치기는 패드보다 덜 줄인다 (짧게 치는 소리라 묻힌다)
 
@@ -735,17 +869,21 @@ def chord_notes(
     bass = _bass_hits(project, start, end) if pattern == "stab" else None
     if bass:
         voiced = [_lighter(v, c) for c, v in zip(chords, voiced)]
+    answering = pattern == "stab" and style in SECOND and abs(bpb - 4) < 1e-6
     covered = False
     comp = GENRE_COMP.get(style or "") if abs(bpb - 4) < 1e-6 else None
-    if bass and comp:  # 베이스가 장르 반주 자리를 이미 같이 치면(bass_notes genre) 장르 리듬 그대로 — 따라 치면 킥 자리까지 빽빽해진다
+    if bass and comp and not answering:  # 베이스가 장르 반주 자리를 이미 같이 치면(bass_notes genre) 장르 리듬 그대로 — 따라 치면 킥 자리까지 빽빽해진다
         want = [h for h, _ in comp_grid(project, style, start, end)]
         if want and sum(h in set(bass) for h in want) >= COVERED * len(want):
             bass = None
             covered = True  # "다른 버전"도 베이스가 치는 그 장르 리듬(첫 리듬) — 버전은 보이싱만 바꾼다 (소울 2번 리듬으로 바꿨더니 62%)
-    along = bass if version == 1 else None
-    if bass and version > 1:  # 버전 2부터 장르 리듬 1번부터 (베이스를 따르는 게 버전 1을 차지)
+    along = bass if version == 1 and not answering else None
+    if bass and version > 1 and not answering:  # 버전 2부터 장르 리듬 1번부터 (베이스를 따르는 게 버전 1을 차지)
         version -= 1
-    if pattern == "stab":
+    if answering:
+        notes = _answer(project, chords, voiced, windows, start, end, _second(project, style, start, end), version, velocity + KEYS_LIFT,
+                        HEIGHT_SHIFT.get(height or "mid", 0), (floor, ceil), rooted)
+    elif pattern == "stab":
         varied = comp_grid(project, style, start, end) if comp and not along else None
         notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along, varied,
                               None if rooted else windows, [n for t in project.tracks if not t.is_drum for n in t.notes])  # 받친 근음은 맨 아래 그대로
@@ -768,6 +906,8 @@ def chord_notes(
         rhythm = GENRE_COMP_NAMES[style]
     if along:
         rhythm = "베이스와 같은 리듬"
+    if answering:
+        rhythm = (GENRE_COMP_KO[style] + " " if style else "") + "건반: 마디마다 리듬과 화음 모양을 바꾸고, 멜로디가 쉬면 대답하듯 친다"
     feel = " · ".join(x for x in (rhythm, colors, eased, filled) if x)
     return notes, PadPlan(program, min(pitches), max(pitches), chords, feel)
 

@@ -84,7 +84,10 @@ def test_other_versions_keep_bass_and_keys_on_the_same_spots():
                            ("generate_bassline", {"track_id": bass_id, "version": 2})):
             q = run_tool(p, tool, args).project
             bass, keys = (next(t for t in q.tracks if t.id == i) for i in (bass_id, keys_id))
-            assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}, (genre, tool)
+            if genre == "soul":  # 팝 건반은 풀어 치기 · 대답이 있어 베이스보다 자리가 많다 — 첫 박 · 둘째 자리(1.5)만 같이
+                assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}, (genre, tool)
+            else:
+                assert {n.start for n in keys.notes if n.start % 4 in (0, 1.5)} <= {n.start for n in bass.notes}, (genre, tool)
 
 
 def test_other_version_leaves_the_kick_for_a_set_rhythm():
@@ -207,6 +210,15 @@ def test_comp_changes_through_the_phrase_and_answers_the_melody_with_the_bass_al
     assert bars(comp_grid(swung, "pop", 0, 16))[0] == (0, 1.5, 2.5)
     p = run_tool(p, "generate_bassline", {"genre": "pop"}).project
     assert bars(comp_grid(p, "pop", 0, 32)) == rhythm  # 베이스를 깐 뒤에도 같은 자리
-    keys = run_tool(p, "generate_chords", {"pattern": "stab", "style": "pop"}).project.tracks[-1]
-    bass = next(t for t in p.tracks if t.name == "Bass")
-    assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}
+
+
+def test_bass_reads_the_genre_of_the_answering_keys():
+    """덜 치고 대답하는 건반(로파이 · 팝 · 트랩)에서도 장르를 읽는다 — 베이스 다른 버전에 장르를 빼먹어도 같은 장르로."""
+    from app.generate.bass import _comp_genre
+
+    tune = [Note(pitch=72 + (i * 5 + b) % 8, start=b * 4 + i, duration=1) for b in range(16) for i in (0, 1, 2)]
+    for genre, tempo in (("lofi", 85), ("pop", 100), ("trap", 140)):
+        for version in (1, 2, 3):
+            p = Project(id="p", tempo=tempo, tracks=[Track(id="t1", name="Melody", program=73, notes=tune)])
+            p = run_tool(p, "generate_chords", {"pattern": "stab", "style": genre, "version": version}).project
+            assert _comp_genre(p, 0, 64, 4) == genre, (genre, version)

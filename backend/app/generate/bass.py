@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from statistics import median
 
 from app.generate.check import SCALES
-from app.generate.chords import ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, comp_grid, follow, heard_velocity
+from app.generate.chords import (
+    ANSWER_PLAN, ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, SECOND, answer_hits, comp_grid, follow, heard_velocity,
+)
 from app.harmony import ChordSpan
 from app.harmony.harmonize import song_chords
 from app.harmony.analyze import KeyInfo, decide_key
@@ -36,6 +37,7 @@ WALK_HIGH = 47  # B2. 워킹 베이스의 근음은 E1 ~ B2에서 앞 음과 가
 GRID = 0.25
 LONGEST = 2.0  # 박. 킥을 따라 칠 때 한 음을 이보다 길게 누르지 않는다
 DENSE = 8  # 한 마디에 킥이 이보다 많으면(드럼 앤 베이스 · 트랩 롤) 킥 대신 정해 둔 리듬
+TRAP_TEMPO = 120  # BPM. 로파이 · 트랩 반주는 치는 자리가 같아 이보다 빠르면 트랩으로 본다
 APPROACH = 1.0  # 박. 코드의 마지막 음이 이 이하이면 다음 근음으로 이어 주는 음
 
 # 킥이 없을 때 · 다른 버전의 리듬: 한 마디(4박) 안의 (시작 박, 길이). 3/4는 마디 안에 드는 것만
@@ -209,7 +211,7 @@ def _line(notes: list[Note], chords: list[ChordSpan], scale: set[int], others: l
 
 
 def _comp_genre(project: Project, start: float, end: float, bpb: float) -> str | None:
-    """이미 깔린 끊어 치는 반주(치는 자리마다 3음 넘게)가 어느 장르 리듬(GENRE_COMP 첫 리듬)인지. "베이스 다른 버전"에 LLM이
+    """이미 깔린 끊어 치는 반주(3음 넘게 치는 자리가 넷 중 하나는 있는 트랙)가 어느 장르 리듬(GENRE_COMP 첫 리듬)인지. "베이스 다른 버전"에 LLM이
     장르를 빼먹어도 반주와 같은 자리를 치게. 치는 자리와 그 장르 자리가 서로 가장 많이(8할 넘게) 겹치는 장르, 없으면 None."""
     if abs(bpb - 4) > 1e-6:
         return None
@@ -220,13 +222,22 @@ def _comp_genre(project: Project, start: float, end: float, bpb: float) -> str |
         for n in t.notes:
             if start - 1e-6 <= n.start < end - 1e-6:
                 hits[round(n.start, 4)] = hits.get(round(n.start, 4), 0) + 1
-        if len(hits) < 4 or median(hits.values()) < 3:
+        if len(hits) < 4 or sum(v >= 3 for v in hits.values()) < len(hits) / 4:  # 대답하는 건반은 한두 음만 치는 자리가 많다
             continue
         lo, hi = min(hits), max(hits) + 1e-6
         score = {}
         for g in GENRE_COMP:
             want = {h for h, _ in comp_grid(project, g, lo, hi)}
             score[g] = len(want & hits.keys()) / max(len(want), len(hits))
+        for g, second in SECOND.items():  # 대답하는 건반 — 풀어 치는 음이 있어 한 자리에 한 음일 때도 있다
+            if g is None:
+                continue
+            for version in range(1, len(ANSWER_PLAN) + 1):
+                want = {h.beat for h in answer_hits(project, second, lo, hi, version)}
+                # 마디 가운데서 바뀌는 코드마다 한 번 더 쳐서 자리가 조금 많다 — 서로 겹친 비율의 평균으로
+                score[g] = max(score[g], 2 * len(want & hits.keys()) / (len(want) + len(hits)))
+        if score["lofi"] == score["trap"] and project.tempo >= TRAP_TEMPO:  # 둘은 치는 자리가 같다
+            score["lofi"] = 0.0
         best = max(score, key=score.get)  # 가장 잘 맞는 것 — 팝 · 소울은 여섯 자리 중 다섯이 같다
         if score[best] >= 0.8:
             return best

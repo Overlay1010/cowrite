@@ -1,4 +1,4 @@
-"""정답 있는 명령 139개.
+"""정답 있는 명령 145개.
 
 샘플 트랙 id
 - lofi_groove: t1 Drums(36 Kick · 38 Snare · 42 Closed Hat · 46 Open Hat …) · t2 Bass · t3 Rhodes · t4 Pad · t5 Lead (16마디)
@@ -218,7 +218,8 @@ CASES: list[Case] = [
     # 트랙째 지우기 (E02 "하이햇 전부 지워줘"처럼 소리만 말하면 음만 지우는 delete_notes)
     case("K05", "트랙", "lofi_groove", "Pad 트랙 지워줘", [Call("delete_track", {"track_ids": ["t4"]})]),
     case("K06", "트랙", "lofi_groove", "리드랑 패드 트랙 삭제해줘", [Call("delete_track", {"track_ids": ["t4", "t5"]})]),
-    case("C06", "되묻기 · 정보", "lofi_groove", "새로운 멜로디 하나 만들어줘", note="새 음 작곡은 아직 못 함 → 흉내 내지 말고 안내"),
+    case("C06", "만들기", "lofi_groove", "새로운 멜로디 하나 만들어줘", [Call("generate_melody", {"track_id": None, "progression": None, "genre": None})],
+         note="v0.3부터 멜로디를 만든다 (전에는 \"아직 못 함\"이 정답). 있는 리드는 그대로, 새 트랙"),
     case("C07", "만들기", "lofi_groove", "드럼 패턴 새로 짜줘", [Call("generate_drums", {"track_id": "t1", "style": None})],
          alt=[[Call("generate_drums", {"track_id": None, "style": None})]],
          note="v0.3부터 드럼을 만든다 (전에는 \"아직 못 함\"이 정답). 있는 드럼을 바꾸는 게 자연스럽지만 새 트랙도 정답"),
@@ -320,10 +321,15 @@ CASES: list[Case] = [
          [Call("generate_drums", {"style": "rock", "real_groove": False, "track_id": None})]),
     case("B31", "만들기", "lofi_groove", "소울 드럼 깔아줘", [Call("generate_drums", {"style": "soul", "real_groove": OneOf(frozenset({None, True})), "track_id": None})],
          note="말이 없으면 실제 연주(real_groove 기본값)"),
+    case("B33", "만들기", "lofi_groove", "Am F C G 진행으로 트랩 느낌 멜로디 하나 지어줘",
+         [Call("generate_melody", {"progression": ["Am", "F", "C", "G"], "genre": "trap", "track_id": None})]),
     case("B18", "만들기", "tempo_change", "필인 없이 트랩 드럼 8마디 추가해줘",
          [Call("generate_drums", {"style": "trap", "fills": False, "bars": OneOf(frozenset({None, (1, 8)})), "track_id": None})]),
     # ---------- 편곡 한 번에 (여러 파트 = arrange 하나, 순서 · 점검은 코드가) ----------
     # lofi_melody: t1 Lead만 · lofi_melody_drums: t1 Drums · t2 Lead · lofi_melody_pad: t1 Drums · t2 Pad · t3 Lead (16마디)
+    case("O10", "편곡", "lofi_melody", "드럼이랑 베이스 깔고 멜로디도 새로 하나 만들어줘",
+         [Call("arrange", {"parts": Parts((("drums", None), ("melody", None), ("bass", None))), "lift": None})],
+         note="멜로디는 말했을 때만 편곡에 (O01처럼 말이 없으면 넣지 않는다)"),
     case("O01", "편곡", "lofi_melody", "드럼이랑 베이스, 패드 깔아줘",
          [Call("arrange", {"parts": Parts((("drums", None), ("bass", None), ("pad", None))), "lift": None})]),
     case("O02", "편곡", "lofi_melody", "로파이 느낌으로 반주 전부 깔아줘. 9마디부터는 더 꽉 차게",
@@ -379,4 +385,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 143 and len({c.id for c in CASES}) == 143
+assert len(CASES) == 145 and len({c.id for c in CASES}) == 145

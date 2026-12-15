@@ -72,10 +72,18 @@ def _score(g: Groove, tempo: float, density: str | None, swing: float | None, st
     return score
 
 
+def _drops_backbeat(g: Groove) -> bool:
+    """어떤 마디엔 2 · 4박 스네어가 있고 어떤 마디엔 없는 루프 (한 마디가 통째로 필인인 연주). 되풀이하면 네 마디마다 박이 무너진다 —
+    [듣기24] 로파이가 이 연주였다 ("로파이가 제일 이상하다", 2026-12-15). 모든 마디에 없는 건 하프타임이라 괜찮다."""
+    bars = {min(g.bars - 1, _step(b) // 16) for b, lane, _ in g.hits
+            if LANE_GROUPS.get(lane) == "snare" and _step(b) % 16 in (3, 4, 5, 11, 12, 13)}
+    return 0 < len(bars) < g.bars
+
+
 def candidates(style: str, tempo: float, density: str | None = None, swing: float | None = None,
                seed: str = "") -> list[Groove]:
     """맞는 순서대로. 점수가 TIE 안쪽인 무리끼리는 seed(곡)로 섞는다."""
-    pool = sorted((g for g in library() if style in g.styles), key=lambda g: (_score(g, tempo, density, swing, style), g.id))
+    pool = sorted((g for g in library() if style in g.styles and (style in ("jazz", "latin") or not _drops_backbeat(g))), key=lambda g: (_score(g, tempo, density, swing, style), g.id))
     out: list[Groove] = []
     while pool:
         best = _score(pool[0], tempo, density, swing, style)

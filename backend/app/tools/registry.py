@@ -39,8 +39,8 @@ from app.tools.mix import SetMixArgs, set_mix
 from app.tools.notes import CopyBarsArgs, DeleteNotesArgs, SetLengthArgs, copy_bars, delete_notes, set_length
 from app.tools.tempo import SetTempoArgs, set_tempo
 from app.tools.generate import (
-    AddTrackArgs, GenerateBasslineArgs, GenerateChordsArgs, GenerateDrumsArgs, add_track, generate_bassline, generate_chords,
-    generate_drums,
+    AddTrackArgs, GenerateBasslineArgs, GenerateChordsArgs, GenerateDrumsArgs, GenerateMelodyArgs, add_track, generate_bassline,
+    generate_chords, generate_drums, generate_melody,
 )
 from app.tools.samples import AddLoopArgs, GrooveFromLoopArgs, UseSampleArgs, add_loop, groove_from_loop, use_sample
 from app.tools.tracks import DeleteTrackArgs, DuplicateTrackArgs, delete_track, duplicate_track
@@ -208,6 +208,15 @@ TOOLS: dict[str, Tool] = {
             generate_bassline,
         ),
         Tool(
+            "generate_melody",
+            "곡의 코드(분석 결과)나 사용자가 말한 진행(progression)을 따라 새 트랙에 멜로디 한 줄을 새로 짓는다. "
+            "실제 곡 2만6천 곡의 멜로디 통계(박마다 코드음 비율 · 음 움직임 · 마디 리듬)로 음을 고르고, 8마디마다 묻고 답하며 2마디 동기를 되풀이한다. "
+            "실제 곡과 똑같은 8음 조각은 만들지 않는다. 음역은 다른 트랙 위쪽. 결과에 새 트랙 id와 버전이 나온다. "
+            "\"다른 버전\"은 track_id(만든 트랙)와 version(앞 버전 + 1)으로 같은 트랙을 다시 만든다. 있는 멜로디의 리듬만 장르로 바꾸는 건 restyle_melody.",
+            GenerateMelodyArgs,
+            generate_melody,
+        ),
+        Tool(
             "generate_drums",
             "장르 드럼을 깐다 (로파이 · 붐뱁 · 하우스 · 트랩 · 팝 · 록 · 펑크 · 소울 · 재즈 · 라틴). 하우스 · 트랩 말고는 실제 드러머 연주"
             "(Groove MIDI)에서 곡 템포에 맞는 루프를 찾아 쓴다. 기본은 부분마다 따로 트랙(Kick · Snare · Hats · Drum FX) — "
@@ -219,7 +228,8 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "arrange",
-            "여러 파트(드럼 · 베이스 · 패드 · 반주 · 아르페지오)를 계획표대로 한 번에 깐다. 순서는 코드가 정한다 (드럼 → 킥에 맞춘 베이스 → 화음, "
+            "여러 파트(드럼 · 멜로디 · 베이스 · 패드 · 반주 · 아르페지오)를 계획표대로 한 번에 깐다. 순서는 코드가 정한다 (드럼 → 멜로디 → 킥에 맞춘 베이스 → 화음, "
+            "멜로디는 새로 만들어 달라고 했을 때만 — 곡에 이미 멜로디가 있으면 넣지 않는다. "
             "화음 트랙이 쌓이면 높이를 나눔). 장르를 주면 장르에 맞는 베이스 · 반주 소리, lift 구간은 드럼을 더 촘촘하게 · 단순하게. "
             "깐 뒤 트랙끼리 점검(반음 부딪힘 · 음역 겹침 · lift 구간이 실제로 더 촘촘한지)해 결과에 적는다. 파트 하나만이면 generate_* 도구.",
             ArrangeArgs,

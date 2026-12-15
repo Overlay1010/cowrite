@@ -455,7 +455,14 @@ def _is_melody(track: Track, lowest: str | None) -> bool:
     even = gaps.most_common(1)[0][1] / (len(notes) - 1) >= EVEN_RHYTHM
     if sum(1 for m in moves if abs(m) <= 2) / len(moves) >= STEPWISE:
         return not (even and _sweeps(moves) >= SWEEP)
-    return not even
+    return not (even or _gapped(notes))
+
+
+def _gapped(notes: list[Note]) -> bool:
+    """군데군데 쉬는 펼침화음 (멜로디가 치는 자리를 비운 아르페지오 — generate_chords): 음 길이가 다 같고, 시작도 그 길이의 배수 간격."""
+    length, same = Counter(round(n.duration, 2) for n in notes).most_common(1)[0]
+    steps = [(b.start - a.start) / max(length, 0.01) for a, b in zip(notes, notes[1:])]
+    return same / len(notes) >= EVEN_RHYTHM and sum(abs(s - round(s)) < 0.02 for s in steps) / len(steps) >= EVEN_RHYTHM
 
 
 def _sweeps(moves: list[int]) -> float:

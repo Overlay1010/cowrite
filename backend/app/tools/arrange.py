@@ -5,13 +5,14 @@ LLM은 계획표(어떤 파트를 어느 마디에, 장르 · 진행 · 더 꽉 
 - 베이스를 드럼보다 먼저 만들어 킥에 못 맞추고, "5마디부터 드럼이랑 베이스도"에서 패드를 지우고,
 - "9마디부터 더 꽉 차게"라고 해 놓고 실제로 더 촘촘한지 보지 않았고, 새 트랙이 멜로디 · 다른 트랙과 반음으로 부딪혀도 몰랐다.
 
-실행 순서: 드럼 → 베이스(킥에 맞추려고 드럼 다음) → 패드 → 반주 → 아르페지오 (위 화음 트랙은 앞 트랙을 피해 높이를 고른다).
+실행 순서: 드럼 → 멜로디 → 베이스(킥에 맞추려고 드럼 다음) → 패드 → 반주 → 아르페지오 (위 화음 트랙은 앞 트랙을 피해 높이를 고른다).
+멜로디는 새로 짓는 파트라 사용자가 멜로디를 말했을 때만 — 베이스 · 화음은 멜로디와 부딪히지 않게 음을 고르니 멜로디가 먼저.
 장르를 말하면 그 장르에 어울리는 베이스 무늬 · 악기와 반주 악기를 기본으로 (재즈 = 워킹 · 어쿠스틱 베이스 · 피아노).
 화음 트랙이 둘 넘게 쌓이면 높이를 나눈다 (패드 아래 · 반주 가운데 · 아르페지오 위).
 "더 꽉 차게 · 덜어 내게"(lift) 구간은 드럼 밀도를 한 단계 올리거나 내려 그 구간만 다시 깐다.
 그래도 점검에서 "더 꽉 차게"가 안 찼으면 그 구간에만 반주(또는 아르페지오) 한 겹을 더한다 — 코드가 하는 첫 고치기.
 점검은 app/arrange/review.py. 결과는 다른 편집처럼 미리보기 → 적용, 파트마다 "다른 버전"은 지금처럼 generate_* 도구로.
-나중에 붙일 파트(멜로디 · 대선율 · 내 루프)는 ROLES · _run_part에 한 줄씩 더한다.
+나중에 붙일 파트(대선율 · 내 루프)는 ROLES · _run_part에 한 줄씩 더한다.
 """
 
 from __future__ import annotations
@@ -21,17 +22,18 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.generate.chords import GENRE_COMP
+from app.harmony.analyze import melody_ids
 from app.models.project import Project
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.samples import auto_samples
 from app.tools.generate import (
-    DRUM_STYLES, GenerateBasslineArgs, GenerateChordsArgs, GenerateDrumsArgs, generate_bassline, generate_chords,
-    generate_drums,
+    DRUM_STYLES, GenerateBasslineArgs, GenerateChordsArgs, GenerateDrumsArgs, GenerateMelodyArgs, generate_bassline,
+    generate_chords, generate_drums, generate_melody,
 )
 
-Role = Literal["drums", "bass", "pad", "keys", "arp"]
-ROLES: tuple[Role, ...] = ("drums", "bass", "pad", "keys", "arp")  # 실행 순서
-ROLE_KO = {"drums": "드럼", "bass": "베이스", "pad": "패드", "keys": "반주", "arp": "아르페지오"}
+Role = Literal["drums", "melody", "bass", "pad", "keys", "arp"]
+ROLES: tuple[Role, ...] = ("drums", "melody", "bass", "pad", "keys", "arp")  # 실행 순서
+ROLE_KO = {"drums": "드럼", "melody": "멜로디", "bass": "베이스", "pad": "패드", "keys": "반주", "arp": "아르페지오"}
 PATTERN = {"pad": "pad", "keys": "stab", "arp": "arpeggio"}
 STACK = {"pad": "low", "keys": "mid", "arp": "high"}  # 화음 트랙이 둘 넘으면 이 높이로 나눈다
 DensityLevel = Literal["low", "mid", "high"]
@@ -56,7 +58,7 @@ LIFT_ARP = 3
 class PartPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    role: Role = Field(description="drums · bass · pad(길게 누르는 화음) · keys(끊어 치는 반주 · 컴핑) · arp(아르페지오)")
+    role: Role = Field(description="drums · melody(새 멜로디 — 멜로디를 만들어 달라고 했을 때만) · bass · pad(길게 누르는 화음) · keys(끊어 치는 반주 · 컴핑) · arp(아르페지오)")
     bars: tuple[Bar, Bar] | None = Field(default=None, description="[시작, 끝] 마디, 끝 포함. 없으면 곡 전체")
     program: int | None = Field(default=None, ge=0, le=127,
                                 description="악기(GM). 악기 이름을 말했으면 꼭 넣어 ('피아노 반주' → 0, '전자 피아노' → 4). 말이 없으면 비워 둬")
@@ -84,7 +86,7 @@ class LiftPlan(BaseModel):
 class ArrangeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    parts: list[PartPlan] = Field(min_length=1, max_length=8, description="깔 파트들. 순서는 상관없다 (코드가 드럼 → 베이스 → 화음 순으로)")
+    parts: list[PartPlan] = Field(min_length=1, max_length=8, description="깔 파트들. 순서는 상관없다 (코드가 드럼 → 멜로디 → 베이스 → 화음 순으로)")
     style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin"] | None = Field(
         default=None, description="장르. 말이 없으면 비워 둬")
     progression: list[str] | None = Field(
@@ -149,11 +151,15 @@ def _run_part(project: Project, part: PartPlan, args: ArrangeArgs, song_bars: in
     if part.program is not None:  # 사용자가 악기를 말했으면 그 악기 (장르 기본 악기는 내 샘플로 바꾼다)
         return res
     assert res.project is not None
-    out, mine = auto_samples(res.project, _new_ids(project, res.project))
+    out, mine = auto_samples(res.project, _new_ids(project, res.project), args.style)
     return res.model_copy(update={"project": out, "summary": res.summary + mine})
 
 
 def _melodic(project: Project, part: PartPlan, args: ArrangeArgs, height: str | None, version: int) -> ToolResult:
+    if part.role == "melody":
+        return generate_melody(project, GenerateMelodyArgs(
+            program=part.program, progression=args.progression, bars_per_chord=args.bars_per_chord, bars=part.bars, genre=args.style,
+        ))
     if part.role == "bass":
         return generate_bassline(project, GenerateBasslineArgs(
             style=part.bass_style or GENRE_BASS_STYLE.get(args.style or "", "root"),
@@ -320,6 +326,8 @@ def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
     done: list[dict] = []  # 깐 파트마다 {part, row, ids, height, summary, checks} — 고치기에서 다시 깔 때 바뀐다
     for part in parts:
         height = STACK.get(part.role) if harmonic >= 2 else None
+        if part.role == "arp" and melody_ids(out):  # 위로 올리면 멜로디와 같은 높이에서 다툰다 — 멜로디를 비킨 자리 그대로
+            height = None
         try:
             res = _run_part(out, part, args, song_bars, height)
         except ToolError as e:

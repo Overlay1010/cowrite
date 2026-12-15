@@ -30,11 +30,11 @@ REGISTER: dict[Role, tuple[int, int]] = {"bass": (28, 52), "pad": (48, 72), "key
 # 역할마다 바라는 소리 성격
 WANT: dict[Role, Character] = {"bass": "mixed", "pad": "long", "keys": "mixed", "pluck": "short", "lead": "mixed"}
 CLOSE = 12  # 점 — 1등과 이만큼 안이면 순서를 섞는다
-# 역할마다 만드는 도구 (리드는 멜로디 생성기가 아직 없어서 화음에서 탑노트를 뽑아 그 악기로)
+# 역할마다 만드는 도구
 HOW: dict[Role, str] = {
     "bass": "generate_bassline(program=…)", "pad": "generate_chords(pattern=\"pad\", program=…)",
     "keys": "generate_chords(pattern=\"stab\", program=…)", "pluck": "generate_chords(pattern=\"arpeggio\", program=…)",
-    "lead": "멜로디 생성기는 아직 없음 — duplicate_track(화음 트랙, voice=\"top\", program=…)로 탑노트를 그 악기로",
+    "lead": "generate_melody(program=…)",
 }
 
 

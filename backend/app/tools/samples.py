@@ -147,6 +147,29 @@ STRETCH_MAX = 12  # 이보다 멀면 소리가 크게 바뀐다 (한 옥타브)
 Prefer = Literal["darker", "brighter", "shorter", "longer"]
 
 
+# 분석은 소리 모양만 보고 종류를 정해서 효과음 · 타악기도 건반 · 플럭으로 읽는다. 이름이 그런 소리면 뒤로 미룬다 — 반주에
+# 'Temple Impact', 베이스에 'FX - Movie Impact'가 1등이었다 (실제 샘플팩 4,960개, 2026-12-15). 빼지는 않는다 (이름으로 부르면 쓴다)
+NOT_PLAYED = re.compile(
+    r"\b(fx|impact|reverse|ambience|bongo|conga|djembe|jamblock|tambourine|timbale?|cowbell|chacha|jingle|gunshot)s?\b", re.I)
+NOT_PLAYED_COST = 60
+# 장르 취향. 차분한 장르는 어두운 소리부터, 808은 트랩 말고는 뒤로 (로파이 베이스 후보가 전부 808이었다)
+MELLOW = {"lofi", "jazz", "soul", "boombap"}
+MELLOW_BONUS = 30
+NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house"}
+GENRE_WORDS = {"lofi": re.compile(r"\blo-?fi\b|\bvinyl\b|\bdusty\b", re.I)}
+
+
+def _taste(sample: SampleInfo, role: str, genre: str | None) -> float:
+    value = -NOT_PLAYED_COST if NOT_PLAYED.search(sample.name) else 0.0
+    if genre in MELLOW:
+        value += MELLOW_BONUS * (1 - sample.brightness)
+    if genre in NO_808 and role == "bass" and "808" in sample.name:  # 녹음된 음이 C1이라 멀다고 깎인 BASS보다도 뒤로
+        value -= 40
+    if (words := GENRE_WORDS.get(genre or "")) and words.search(sample.name):
+        value += 10
+    return value
+
+
 class Pick(BaseModel):
     sample: SampleInfo
     score: float
@@ -161,7 +184,8 @@ def _hold_seconds(track: Track, tempo: float) -> float:
     return durations[len(durations) * 3 // 4] * 60 / tempo
 
 
-def score(sample: SampleInfo, role: Role, track: Track, tempo: float, prefer: Prefer | None = None) -> Pick | None:
+def score(sample: SampleInfo, role: Role, track: Track, tempo: float, prefer: Prefer | None = None,
+          genre: str | None = None) -> Pick | None:
     fit = FIT[role].get(sample.kind, 0.0)
     if not fit or sample.root is None:
         return None
@@ -179,12 +203,18 @@ def score(sample: SampleInfo, role: Role, track: Track, tempo: float, prefer: Pr
             why.append("트랙 음역과 녹음된 음이 가까움")
     hold = _hold_seconds(track, tempo)
     if role == "pad" and not sample.sustained:
-        value -= 30
+        # 천천히 커지거나 줄어드는 긴 패드(12초)도 sustained가 아니라서, 트랙 음보다 넉넉히 길면 조금만 깎는다
+        value -= 10 if sample.length >= 2 * hold > 0 else 30
     if hold > sample.length:
         value -= min(20, 10 * (hold - sample.length))
+    if track.notes:
+        # 샘플이 먼저 끝나 도중에 끊기는 음의 비율(%)만큼 — 0.5초 'BASS Flam'이 로파이 베이스 68음 중 28음을 끊었다 (2026-12-15).
+        # 녹음된 음보다 높이 칠수록 빨리 끝난다 (재생 속도로 높이를 바꾸므로)
+        cut = sum(n.duration * 60 / tempo > sample.length * 2 ** ((sample.root - n.pitch) / 12) + 0.05 for n in track.notes)
+        value -= 100 * cut / len(track.notes)
     why.append(f"길이 {sample.length:.1f}초")
     bonus, said = _prefer(sample, prefer)
-    return Pick(sample=sample, score=round(value + bonus, 1), reason=" · ".join([*why, *said]))
+    return Pick(sample=sample, score=round(value + bonus + _taste(sample, role, genre), 1), reason=" · ".join([*why, *said]))
 
 
 def _prefer(sample: SampleInfo, prefer: Prefer | None) -> tuple[float, list[str]]:
@@ -231,13 +261,13 @@ def _with_neighbors(pick: Pick, track: Track, project: Project, samples: dict[st
 
 
 def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
-              project: Project | None = None) -> list[Pick]:
+              project: Project | None = None, genre: str | None = None) -> list[Pick]:
     """이 트랙에 어울리는 순서. 같은 점수면 이름 순 (결과가 매번 같게).
     project를 주면 다른 트랙까지 보고, 점수가 비슷한 후보는 곡마다 순서를 바꾼다 (같은 곡이면 늘 같다)."""
     role = role_of(track)
     if role is None:
         return []
-    picks = [p for s in samples if (p := score(s, role, track, tempo, prefer))]
+    picks = [p for s in samples if (p := score(s, role, track, tempo, prefer, genre))]
     if project is not None:
         by_id = {s.id: s for s in samples}
         picks = [_with_neighbors(p, track, project, by_id) for p in picks]
@@ -263,10 +293,16 @@ DRUM_FIT: dict[str, dict[str, float]] = {
 # 같은 1등이라 무작위로 림샷이 뽑혀 "스네어 자리에 네 번 연속 림샷"이었다 (2026-12-10). 클랩(0.5)보다는 위
 RIM_NAME = re.compile(r"\brim(shot)?s?\b|side ?stick", re.I)
 SIDE_STICK, OTHER_SNARE = 37, 0.8
+# 소리 모양이 짧고 밝으면 카바사 · 총 장전 소리도 닫힌 햇으로 읽는다. 이름에 그 소리가 적힌 샘플이 먼저 — 트랩 햇이 'Gun Cock'이었다
+DRUM_NAMES = {
+    "kick": r"kick|\bbd\b|킥", "snare": r"snare|rim|\bsd\b|stick|스네어", "clap": r"clap|snap|박수|클랩", "hat": r"hat|\bhh|햇",
+    "openhat": r"hat|\bhh|햇", "crash": r"crash|cymbal|크래시|심벌", "ride": r"ride|라이드", "tom": r"tom|탐",
+}
+NAMELESS = 0.9
 
 
 def recommend_drum(pitch: int, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
-                   seed: str | None = None) -> list[Pick]:
+                   seed: str | None = None, genre: str | None = None) -> list[Pick]:
     """드럼 레인(음 번호) 하나에 어울리는 내 드럼 샘플 순서. 같은 점수면 이름 순.
     seed를 주면 같은 점수끼리 그 값마다 순서를 바꾼다 (메뉴에 늘 이름이 앞선 샘플만 나오지 않게)."""
     role = ROLES.get(pitch)
@@ -276,7 +312,11 @@ def recommend_drum(pitch: int, samples: tuple[SampleInfo, ...] | list[SampleInfo
         if role == s.drum == "snare" and bool(RIM_NAME.search(s.name)) != (pitch == SIDE_STICK):
             fit = OTHER_SNARE
         if fit:
+            if s.drum in DRUM_NAMES and not re.search(DRUM_NAMES[s.drum], s.name, re.I):
+                fit *= NAMELESS
             bonus, why = _prefer(s, prefer)
+            if (words := GENRE_WORDS.get(genre or "")) and words.search(s.name):
+                bonus += 5
             picks.append(Pick(sample=s, score=round(100 * fit + bonus, 1), reason=" · ".join([f"{DRUM_KO[s.drum]} 샘플", *why])))
     ordered = sorted(picks, key=lambda p: p.sample.name)
     if seed is not None:
@@ -438,7 +478,7 @@ def use_sample(project: Project, args: UseSampleArgs) -> ToolResult:
     )
 
 
-def auto_samples(project: Project, ids: list[str]) -> tuple[Project, str]:
+def auto_samples(project: Project, ids: list[str], genre: str | None = None) -> tuple[Project, str]:
     """새로 깐 트랙에 샘플팩에서 어울리는 소리를 바로 넣는다 — "내가 가진 샘플로 확실하게, 드럼 소리라던지" (2026-12-06).
     드럼은 샘플이 없는 레인만 채우고(다시 깔 때 이미 고른 샘플은 그대로), 멜로디 트랙은 샘플이 없을 때만.
     샘플팩이 없거나 맞는 종류가 없으면 그대로 (결과 한 줄은 빈 문자열)."""
@@ -453,14 +493,14 @@ def auto_samples(project: Project, ids: list[str]) -> tuple[Project, str]:
             chosen: dict[int, SampleRef] = {}
             for p in _lanes(t, None):
                 # 같은 점수끼리는 곡 · 트랙마다 순서를 바꾼다 (모든 곡이 이름이 앞선 킥 하나로 같아지지 않게, 같은 곡이면 늘 같음)
-                picks = [] if p in t.drum_samples else recommend_drum(p, pool, seed=f"{project.id}:{t.id}")
+                picks = [] if p in t.drum_samples else recommend_drum(p, pool, seed=f"{project.id}:{t.id}", genre=genre)
                 if picks:
                     chosen[p] = SampleRef(id=picks[0].sample.id, name=picks[0].sample.name)
             if chosen:
                 tracks[tid] = t.model_copy(update={"drum_samples": {**t.drum_samples, **chosen}})
                 names = dict.fromkeys(f"{ROLE_NAMES[ROLES[p]]} '{s.name}'" for p, s in sorted(chosen.items()))
                 said.append(f"{t.name} " + ", ".join(names))
-        elif t.sample is None and (picks := recommend(t, project.tempo, pool, None, project)):
+        elif t.sample is None and (picks := recommend(t, project.tempo, pool, None, project, genre)):
             tracks[tid] = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name)})
             said.append(f"{t.name} '{picks[0].sample.name}'")
     if not said:

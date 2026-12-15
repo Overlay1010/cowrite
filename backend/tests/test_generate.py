@@ -2,6 +2,7 @@ import pytest
 
 from app.generate.check import check, playable
 from app.generate.chords import comp_program, fill_rests, pad_notes, pad_program, parse_chord, top_line
+from app.harmony.analyze import melody_ids
 from app.harmony.harmonize import song_chords
 from app.harmony import analyze
 from app.harmony.reharm import INTERVALS
@@ -237,6 +238,29 @@ def test_arpeggio_plays_one_chord_tone_at_a_time():
     _, updown = pad_of(p, pattern="arpeggio", version=2)
     first = [n.pitch for n in updown.notes if n.start < 4]
     assert first[:6] == first[:4] + first[2:0:-1]  # 버전 2: 오르내리기
+
+
+def test_grooves_keep_the_backbeat_in_every_bar():
+    # [듣기24] 로파이 드럼(drummer8-session2-12-b9)은 4마디째에 스네어가 없어 네 마디마다 박이 무너졌다 (2026-12-15)
+    from app.generate.grooves import candidates, library
+
+    assert any(g.id == "drummer8-session2-12-b9" for g in library())
+    for style in ("lofi", "pop", "boombap", "rock", "soul", "funk"):
+        ids = [g.id for g in candidates(style, 85)]
+        assert len(ids) >= 15 and "drummer8-session2-12-b9" not in ids
+
+
+def test_arpeggio_leaves_room_for_the_melody():
+    # [듣기25] "아르페지오가 앞으로 나온다, 멜로디랑 너무 겹쳐" (2026-12-15): 마디당 8음 쉼 없이, 42~45%가 멜로디와 동시에
+    tune = [(72, 0, 1), (74, 1.5, 0.5), (76, 2, 2), (74, 4, 1.5), (72, 5.5, 0.5), (71, 6, 2), (69, 8, 3), (71, 11, 1), (72, 12, 4)]
+    p = song(C, AM, F, G)
+    melody = Track(id="mel", name="Melody", program=73, notes=[Note(pitch=q, start=s, duration=d, velocity=80) for q, s, d in tune])
+    p = p.model_copy(update={"tracks": [*p.tracks, melody]})
+    r, arp = pad_of(p, pattern="arpeggio")
+    assert r.checks == [] and arp.notes
+    assert not {n.start for n in arp.notes} & {s for _, s, _ in tune}
+    assert max(n.velocity for n in arp.notes) <= 40
+    assert melody_ids(r.project) == {"mel"}  # 군데군데 쉬어도 화음으로 읽는다
 
 
 def test_progression_on_a_drum_loop_gets_a_root_underneath():

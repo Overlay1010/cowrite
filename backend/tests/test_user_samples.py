@@ -438,3 +438,26 @@ def test_loop_genre_guesses_from_tempo_and_snare_spots_when_the_folder_says_noth
     assert loop_genre([stem("Mid 115", "kick", 115, [0]), stem("Mid 115", "snare", 115, [1, 3])]) is None  # 어느 쪽도 아니면 모름
     said = [s.model_copy(update={"groove": s.groove.model_copy(update={"genre": "pop"})}) for s in half]
     assert loop_genre(said) == "pop"  # 폴더에 적힌 장르가 먼저
+
+
+def test_auto_pick_avoids_effects_and_follows_genre(lofi):
+    """실제 샘플팩에서 효과음 · 타악기가 반주로, 808이 로파이 베이스로, 총 장전 소리가 햇으로 뽑히던 것 (2026-12-15)."""
+    rhodes, bass, pad = (track(lofi, n) for n in ("Rhodes", "Bass", "Pad"))
+    root = sum(rhodes.pitch_range) // 2
+    keys = [info("Temple Impact", "keys", root, 4.7), info("FX - Skid", "keys", root, 3), info("KEYS Soft", "keys", root + 9, 3)]
+    assert recommend(rhodes, lofi.tempo, keys)[0].sample.name == "KEYS Soft"
+    assert len(recommend(rhodes, lofi.tempo, keys)) == 3  # 빼지는 않는다
+    tones = [info("KEYS Bright", "keys", root, 3, brightness=0.9), info("KEYS Warm", "keys", root, 3, brightness=0.2)]
+    assert recommend(rhodes, lofi.tempo, tones, genre="lofi")[0].sample.name == "KEYS Warm"
+    low = sum(bass.pitch_range) // 2
+    lows = [info("808 Long", "bass", low, 3, brightness=0), info("BASS Moog", "bass", low, 3, brightness=0.1)]
+    assert recommend(bass, lofi.tempo, lows, genre="lofi")[0].sample.name == "BASS Moog"
+    assert recommend(bass, lofi.tempo, lows, genre="trap")[0].sample.name == "808 Long"
+    mid = sum(pad.pitch_range) // 2
+    pads = [info("PAD Swell", "pad", mid, 12), info("PAD Blip", "pad", mid, 0.6)]
+    assert recommend(pad, lofi.tempo, pads)[0].score - recommend(pad, lofi.tempo, pads)[1].score >= 20
+    hats = [info("Gun Cock", "drum", None, drum="hat"), info("Hihat (Lock)", "drum", None, drum="hat")]
+    kicks = [info("Kick (Super)", "drum", None, drum="kick"), info("Lofi Kick 1", "drum", None, drum="kick")]
+    for seed in "abcdef":
+        assert recommend_drum(42, hats, seed=seed)[0].sample.name == "Hihat (Lock)"
+        assert recommend_drum(36, kicks, seed=seed, genre="lofi")[0].sample.name == "Lofi Kick 1"

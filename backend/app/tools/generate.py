@@ -182,7 +182,8 @@ def _make(
     name = args.name or free_name(project, default_name)
     track = Track(id=new_id, name=name, program=plan.program, program_set=True, notes=notes)
     # 악기를 말했으면(program) 그 악기로 — 내 샘플로 덮지 않는다
-    out, mine = auto_samples(project.model_copy(update={"tracks": [*project.tracks, track]}), [new_id] if args.program is None else [])
+    out, mine = auto_samples(project.model_copy(update={"tracks": [*project.tracks, track]}), [new_id] if args.program is None else [],
+                             getattr(args, "genre", None) or getattr(args, "style", None))
     return ToolResult(
         project=out,
         changed_notes=len(notes),
@@ -209,6 +210,21 @@ def generate_bassline(project: Project, args: GenerateBasslineArgs) -> ToolResul
 
     # 베이스는 지나가는 음이 있어 코드 밖 대신 음계 밖으로 검사한다 (코드 음이면 음계 밖이어도 된다)
     return _make(project, args, make, "Bass", STYLE_KO[args.style], key_check=True)
+
+
+class GenerateMelodyArgs(_MakeArgs):
+    genre: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin"] | None = Field(
+        default=None, description="장르. 말했을 때만 — 그 장르 곡들의 리듬 · 음 움직임, 반주가 당겨 치는 자리로. 편곡 · 반주를 장르로 깔았으면 같은 장르",
+    )
+
+
+def generate_melody(project: Project, args: GenerateMelodyArgs) -> ToolResult:
+    from app.generate.melody import melody_notes  # app.generate.melody가 app.tools를 불러서 맨 위에 두면 순환 import
+
+    def make(song: Project, start: float, end: float | None, program: int | None, version: int):
+        return melody_notes(song, start, end, program, version, args.progression, args.bars_per_chord, args.genre)
+
+    return _make(project, args, make, "Melody", "멜로디로", key_check=True)
 
 
 DRUM_STYLES = {
@@ -392,7 +408,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
             lines.append(f"{target.name}({target.id}) 트랙을 {style_ko(plan)} 드럼 {bars_n}마디로 다시 깔았어요 · {_drum_detail(plan, version, sounds)}")
         # 내 샘플을 쓰던 드럼이면 새 버전에 새로 생긴 레인도 내 샘플로 (킷 소리가 섞이지 않게)
         out, mine = auto_samples(project.model_copy(update={"tracks": [tracks[t.id] for t in project.tracks]}),
-                                 [t.id for t in targets if t.drum_samples])
+                                 [t.id for t in targets if t.drum_samples], plan.style)
         return ToolResult(
             project=out, changed_notes=changed, changed_settings=True, summary=" / ".join(lines) + mine, checks=checks,
         )
@@ -418,7 +434,7 @@ def generate_drums(project: Project, args: GenerateDrumsArgs) -> ToolResult:
         made.append(track)
     if not made:
         raise ToolError("그 범위에 드럼을 깔 자리가 없어요.", code="empty_range")
-    out, mine = auto_samples(out, [t.id for t in made])
+    out, mine = auto_samples(out, [t.id for t in made], plan.style)
     names = " · ".join(f"{t.name}({t.id})" for t in made)
     what = f"새 드럼 트랙 {len(made)}개 {names}" if len(made) > 1 else f"새 드럼 트랙 {names}"
     return ToolResult(

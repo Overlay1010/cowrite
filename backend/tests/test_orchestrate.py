@@ -126,12 +126,16 @@ def test_said_sound_wins_over_genre():
 
 
 def test_stacked_harmony_splits_heights():
-    """있는 패드 위에 아르페지오 → 아르페지오는 위(high)로 — 높이를 말하지 않아도."""
-    song = lofi("Lead", "Pad")
+    """있는 패드 위에 아르페지오 → 아르페지오는 위(high)로 — 높이를 말하지 않아도. 멜로디가 있으면 위로 올리지 않는다."""
+    song = lofi("Bass", "Pad")
     plain = run_tool(song, "generate_chords", {"pattern": "arpeggio"})
     stacked = run_tool(song, "arrange", {"parts": [{"role": "arp"}]})
-    low = lambda p: sorted(n.pitch for n in added(song, p)[0].notes)[len(added(song, p)[0].notes) // 10]  # noqa: E731
-    assert low(stacked.project) > low(plain.project)  # 멜로디가 G4부터라 위로는 여유가 없어 아래쪽이 올라간다
+    tenth = lambda t: sorted(n.pitch for n in t.notes)[len(t.notes) // 10]  # noqa: E731
+    low = lambda p: tenth(added(song, p)[0])  # noqa: E731
+    arp_low = lambda s, tool, a: tenth(added(s, run_tool(s, tool, a).project)[0])  # noqa: E731
+    assert low(stacked.project) > low(plain.project)
+    led = lofi("Lead", "Pad")  # "멜로디랑 너무 겹쳐" (2026-12-15): 올리면 멜로디와 같은 높이에서 다툰다
+    assert arp_low(led, "arrange", {"parts": [{"role": "arp"}]}) == arp_low(led, "generate_chords", {"pattern": "arpeggio"})
 
 
 def test_lift_makes_hats_busier_in_that_range():

@@ -403,11 +403,17 @@ def _support(base: list[tuple[float, float]], sung: list[float], strong: list[fl
 ACCENT = 8  # 끊어 치기에서 마디 첫 박을 이만큼 세게
 STAB_SOFTER = 0.85  # 끊어 치기는 패드보다 덜 줄인다 (짧게 치는 소리라 묻힌다)
 
-PIANO, E_PIANO, VIBES, HARP, SAW_LEAD = 0, 4, 11, 46, 81
+# 아르페지오는 뒤에서 받치는 소리 — 쉬지 않고 같은 세기로 치니 패드만큼 줄여도 멜로디 앞으로 나왔다
+# ("아르페지오가 너무 별로야, 앞으로 나온다고 해야 하나", 2026-12-15). 멜로디 · 곡 세기 중 작은 쪽에 곱한다
+ARP_SOFTER = 0.5
+ARP_LOWEST = 22  # 세기. 이보다 작으면 안 들린다
+ARP_WEAK = 0.8  # 정박 아닌 음은 더 여리게
+
+PIANO, E_PIANO, VIBES, HARP, CRYSTAL = 0, 4, 11, 46, 98
 
 
 def comp_program(project: Project, pattern: str) -> int:
-    """무늬별 소리. 패드는 pad_program. 끊어 치기 · 아르페지오는 신스 리드 · 일렉트로닉 킷이 있으면 폴리신스 · 톱니파 리드,
+    """무늬별 소리. 패드는 pad_program. 끊어 치기 · 아르페지오는 신스 리드 · 일렉트로닉 킷이 있으면 폴리신스 · 크리스털,
     스트링 · 관악기 편성이면 피아노 · 하프, 그 밖(건반 · 로파이)은 전자 피아노 · 비브라폰. 이미 같은 소리가 있으면 다음 후보.
     신스 베이스만으로는 신스 편성으로 보지 않는다 (로파이 곡 아르페지오가 톱니파 리드로 나왔다)."""
     if pattern == "pad":
@@ -419,7 +425,7 @@ def comp_program(project: Project, pattern: str) -> int:
     if pattern == "stab":
         want = [POLYSYNTH_PAD, E_PIANO] if electronic else [PIANO, E_PIANO] if acoustic else [E_PIANO, PIANO]
     else:
-        want = [SAW_LEAD, E_PIANO] if electronic else [HARP, PIANO] if acoustic else [E_PIANO, VIBES, HARP]
+        want = [CRYSTAL, E_PIANO] if electronic else [HARP, PIANO] if acoustic else [E_PIANO, VIBES, HARP]
     from app.arrange.suggest import choose_program
 
     # 이미 쓴 소리 · 같은 높이의 같은 계열(로즈 옆 피아노 반주)은 피해 같은 역할의 후보 묶음에서 다음 것 (app/arrange/suggest.py)
@@ -615,8 +621,9 @@ def _stab(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: f
 
 
 def _arpeggio(chords: list[ChordSpan], voiced: list[list[int]], start: float, end: float, version: int,
-              velocity: int) -> list[Note]:
-    """코드마다 고른 음을 아래부터 한 음씩 (버전마다 올라가기 · 오르내리기, 8분 · 16분음표). 코드가 바뀌면 처음부터."""
+              velocity: int, sung: set[float] = frozenset()) -> list[Note]:
+    """코드마다 고른 음을 아래부터 한 음씩 (버전마다 올라가기 · 오르내리기, 8분 · 16분음표). 코드가 바뀌면 처음부터.
+    멜로디가 치는 자리(sung, 16분 격자)는 비워 멜로디 사이를 메운다."""
     order, rate = ARP_STYLES[(version - 1) % len(ARP_STYLES)]
     notes = []
     for c, v in zip(chords, voiced):
@@ -624,7 +631,9 @@ def _arpeggio(chords: list[ChordSpan], voiced: list[list[int]], start: float, en
         s, e = max(c.start, start), min(c.end, end)
         k, t = 0, s
         while t < e - 1e-6:
-            notes.append(Note(pitch=seq[k % len(seq)], start=round(t, 4), duration=round(min(rate, e - t), 4), velocity=velocity))
+            if round(t * 4) / 4 not in sung:
+                vel = velocity if abs(t - round(t)) < 1e-6 else max(1, round(velocity * ARP_WEAK))
+                notes.append(Note(pitch=seq[k % len(seq)], start=round(t, 4), duration=round(min(rate, e - t), 4), velocity=vel))
             k, t = k + 1, t + rate
     return notes
 
@@ -741,7 +750,12 @@ def chord_notes(
         notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along, varied,
                               None if rooted else windows, [n for t in project.tracks if not t.is_drum for n in t.notes])  # 받친 근음은 맨 아래 그대로
     elif pattern == "arpeggio":
-        notes = _arpeggio(chords, voiced, start, end, version, velocity)
+        lead = [t for t in project.tracks if t.id in melody_ids(project)]
+        if played:
+            loud = min(played, heard_velocity(project.model_copy(update={"tracks": lead})) or played)
+            velocity = max(ARP_LOWEST, min(90, round(loud * ARP_SOFTER)))
+        sung = {round(n.start * 4) / 4 for t in lead for n in t.notes}
+        notes = _arpeggio(chords, voiced, start, end, version, velocity, sung)
     else:
         notes = []
         for c, voicing in zip(chords, voiced):

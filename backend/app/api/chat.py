@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app.agent import LLM, LLMError, ToolStep, get_llm, session
 from app.models.project import Project
 from app.agent.loop import AgentResult
-from app.harmony import analyze
+from app.harmony.harmonize import read_chords
 from app.tools.samples import SampleInfo
 from app.store.memory import NoPreview, PreviewConflict, Preview, ProjectNotFound, store
 
@@ -147,7 +147,7 @@ def get_harmony(project_id: str, preview: bool = False) -> HarmonyOut:
     _check(project_id)
     pending = store.preview(project_id)
     project = pending.project if preview and pending else store.current(project_id)
-    a = analyze(project)
+    a = read_chords(project)
     if not a.chords:
         return HarmonyOut(key=None, chords=[])
     k = a.key

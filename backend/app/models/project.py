@@ -82,6 +82,13 @@ class Track(BaseModel):
         return f"Track {number}" if number else "Track"
 
 
+class ChordPlan(BaseModel):
+    """고른 코드: 이 멜로디 트랙들에 이 색으로 붙인 것. 코드 목록이 아니라 색을 남겨 멜로디를 옮기면 코드도 따라간다."""
+
+    color: str = Field(description="harmonize.COLORS 중 하나")
+    track_ids: list[str] = Field(min_length=1, description="고를 때의 멜로디 트랙 — 나중에 깐 베이스 · 아르페지오가 코드를 흔들지 않게")
+
+
 class Project(BaseModel):
     id: str
     version: int = 1
@@ -89,6 +96,7 @@ class Project(BaseModel):
     tempo: float = Field(default=120.0, gt=0, description="BPM")
     time_signature: tuple[int, int] = (4, 4)
     tracks: list[Track] = Field(default_factory=list)
+    chord_plan: ChordPlan | None = Field(default=None, description="멜로디에 붙이기로 고른 코드 (choose_chords). 없으면 코드가 알아서 붙이거나 읽는다")
     warnings: list[str] = Field(default_factory=list, description="변환 중 단순화한 부분 안내")
 
     @property

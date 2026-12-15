@@ -118,6 +118,17 @@ class Parts:
         return f"[{parts}]{extra}"
 
 
+@dataclass(frozen=True)
+class AnyParts(Parts):
+    """어떤 파트를 깔지 LLM에게 맡긴 명령: 하나라도 깔면 정답 (want는 시험에서 넣어 볼 예)."""
+
+    def ok(self, value: Any) -> bool:
+        return isinstance(value, list) and bool(value)
+
+    def __str__(self) -> str:
+        return "[아무 파트]"
+
+
 ALL = "ALL"  # track_ids를 비우거나(전체), 해당 트랙을 전부 고른 경우
 
 

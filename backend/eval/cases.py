@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from app.tools.samples import Groove, SampleInfo
-from eval.spec import ALL, Call, Case, Has, OneOf, Parts, Pitches, Range
+from eval.spec import AnyParts, ALL, Call, Case, Has, OneOf, Parts, Pitches, Range
 
 HATS = Pitches(frozenset({42, 44, 46}), frozenset({42}))
 SOFTER = Range(0.5, 0.85)  # "좀 약하게"
@@ -357,6 +357,22 @@ CASES: list[Case] = [
          note="말한 악기는 계획에 — 비워 둬 팝 반주가 비브라폰 · 폴리신스로 깔렸다 (앱 [듣기6], 2026-11-29)"),
     case("O08", "편곡", "lofi_melody", "패드 하나 깔아줘", [Call("generate_chords", {"pattern": "pad", "track_id": None})],
          note="파트 하나는 지금처럼 generate_* (arrange로 가지 않음)"),
+    # ---------- 분위기에 맞는 코드 (LLM이 후보 중에서 고르고, 이어서 깐다) ----------
+    case("Y01", "코드 고르기", "lofi_melody", "비 오는 날 혼자 걷는 느낌으로 반주 깔아줘",
+         [Call("choose_chords", {"color": "어둡게"}), Call("arrange", {"progression": None, "parts": AnyParts((("pad", None), ("keys", None)))})],
+         alt=[(Call("choose_chords", {"color": "어둡게"}), Call("generate_chords", {"progression": None}))], reads=["suggest_chords"],
+         note="악기 구성은 LLM에게 맡긴다 — 처음엔 드럼 · 베이스 · 패드를 정답으로 적었는데 비 오는 느낌에 드럼을 뺀 것도 맞는 편곡 (2026-12-15)"),
+    case("Y02", "코드 고르기", "lofi_melody", "여름 바다처럼 시원하고 벅찬 느낌으로 드럼이랑 베이스, 패드 깔아줘",
+         [Call("choose_chords", {"color": "밝게"}), Call("arrange", {"progression": None, "parts": Parts((("drums", None), ("bass", None), ("pad", None)))})],
+         reads=["suggest_chords"]),
+    case("Y03", "코드 고르기", "lofi_melody", "도시 밤거리 같은 세련된 느낌으로 피아노 반주 깔아줘",
+         [Call("choose_chords", {"color": "세련되게"}), Call("generate_chords", {"progression": None})],
+         alt=[(Call("choose_chords", {"color": "세련되게"}), Call("arrange", {"progression": None}))], reads=["suggest_chords"]),
+    case("Y04", "코드 고르기", "lofi_melody", "이 멜로디에 어울리는 코드 추천해줘", reads=["suggest_chords"], note="묻기만 하면 정하지 않는다"),
+    case("Y05", "코드 고르기", "lofi_melody", "패드 예쁘게 깔아줘", [Call("generate_chords", {"pattern": "pad", "track_id": None})],
+         note="어떤 느낌인지 모를 꾸미는 말 — 코드를 고르지 않고 바로"),
+    case("Y06", "코드 고르기", "lofi_groove", "쓸쓸한 느낌으로 패드 하나 깔아줘", [Call("generate_chords", {"pattern": "pad", "track_id": None})],
+         note="이미 화음 트랙이 있는 곡 — 곡의 코드를 따른다"),
     # ---------- 내 샘플 (샘플팩 이름표가 있을 때 use_sample, GM 악기 set_instrument가 아님) ----------
     case("U01", "내 샘플", "lofi_groove", "베이스를 내 샘플로 바꿔줘", [Call("use_sample", {"track_ids": ["t2"], "sample": None})], samples=True),
     case("U02", "내 샘플", "lofi_groove", "Rhodes 소리를 내 샘플팩에서 좀 더 어두운 걸로 해줘",
@@ -385,4 +401,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 145 and len({c.id for c in CASES}) == 145
+assert len(CASES) == 151 and len({c.id for c in CASES}) == 151

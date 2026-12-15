@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.agent import LLMReply, LLMUnavailable, ToolCall, get_llm, run_agent
+from app.agent import LLMReply, LLMUnavailable, ToolCall, get_llm, run_agent, session
 from app.agent.loop import TOO_MANY_STEPS, in_english, track_names
 from app.agent.prompt import system_prompt
 from app.main import app
@@ -555,3 +555,21 @@ def test_claimed_edit_is_asked_only_once(lofi):
     llm = FakeLLM(say("올렸어요."), say("어떤 트랙을 올릴까요?"))
     r = run_agent(lofi, "올려줘", llm)
     assert r.reply == "어떤 트랙을 올릴까요?" and r.llm_calls == 2 and r.draft is None
+
+
+def test_mood_chords_then_other_color_after_start_over():
+    """분위기로 코드를 고르고 같은 명령에서 깐다. 미리보기를 듣고 다른 색을 달라면 버리고 다시 — 앞에 고른 색이 남지 않는다."""
+    store = ProjectStore()
+    p = store.create(midi_bytes_to_project(make_samples.lofi_melody(), name="lofi_melody"))
+    parts = {"parts": [{"role": "bass"}, {"role": "pad"}]}
+    llm = FakeLLM(
+        calls(("suggest_chords", {})), calls(("choose_chords", {"color": "밝게"}), ("arrange", parts)), say("밝은 코드로 깔았어요."),
+        calls(("start_over", {}), ("choose_chords", {"color": "어둡게"}), ("arrange", parts)), say("어두운 코드로 바꿨어요."),
+    )
+    session.chat_turn(store, p.id, "벅찬 느낌으로 베이스랑 패드 깔아줘", llm)
+    first = store.working_copy(p.id)
+    assert first.chord_plan.color == "밝게" and len(first.tracks) == len(p.tracks) + 2
+    session.chat_turn(store, p.id, "코드가 너무 밝아", llm)
+    second = store.working_copy(p.id)
+    assert second.chord_plan.color == "어둡게" and len(second.tracks) == len(p.tracks) + 2
+    assert store.current(p.id).chord_plan is None  # 적용하기 전 원본은 그대로

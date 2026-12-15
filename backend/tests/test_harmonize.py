@@ -125,3 +125,56 @@ def test_tune_ending_on_its_tonic_picks_that_key():
             t += d
     h = harmonize(song(line(*notes)))
     assert h.key.name == "G major" and h.chords[0].name == "G" and h.chords[-1].name == "G"
+
+
+# ---------- 코드 색 고르기 (suggest_chords · choose_chords) ----------
+
+
+def tune_c() -> Track:
+    """C 장조 8마디 — 마디마다 코드 음을 짚는 멜로디 (직접 만든 것)."""
+    bars = [(64, 67, 72, 67), (69, 67, 65, 69), (67, 71, 74, 71), (64, 67, 64, 60)] * 2
+    return line(*[(p, b * 4 + i * 1.0, 1.0) for b, ps in enumerate(bars) for i, p in enumerate(ps)])
+
+
+def test_colors_change_only_the_chords():
+    """색마다 코드가 다르고(어둡게는 단화음이 더 많다), 조성은 같고, 조성 밖 코드로 시작하거나 끝나지 않는다."""
+    p = song(tune_c())
+    got = {c: harmonize(p, color=c) for c in ("기본", "어둡게", "밝게", "세련되게")}
+    assert {a.key.name for a in got.values()} == {"C major"}
+    assert [c.name for c in got["기본"].chords] == names(p)
+    minor = {c: sum(x.quality.startswith("m") and x.quality != "maj7" for x in a.chords) / len(a.chords) for c, a in got.items()}
+    assert minor["어둡게"] > minor["기본"] >= minor["밝게"]
+    for a in got.values():
+        assert all(x.function not in ("부속", "차용") for x in (a.chords[0], a.chords[-1]))
+
+
+def test_suggest_then_choose_is_followed_by_every_track():
+    """고른 코드를 패드 · 베이스 · 반주가 모두 따른다 — 패드를 깐 뒤 코드를 다시 읽어 뒤 트랙이 다른 코드를 치던 것."""
+    p = song(tune_c())
+    r = run_tool(p, "suggest_chords")
+    assert r.project is None and {i["color"] for i in r.data["candidates"]} >= {"기본", "어둡게"}
+    chosen = run_tool(p, "choose_chords", {"color": "어둡게"})
+    assert chosen.changed_settings and chosen.changed_notes == 0
+    want = [(c.start, c.name) for c in harmonize(p, color="어둡게").chords]
+    q = run_tool(chosen.project, "arrange", {"parts": [{"role": "bass"}, {"role": "pad"}, {"role": "keys"}]}).project
+    assert [(c.start, c.name) for c in song_chords(q).chords] == want
+    assert Project.model_validate_json(q.model_dump_json()).chord_plan == q.chord_plan  # 저장했다 열어도
+
+
+def test_plan_is_dropped_when_other_chords_are_laid():
+    """고른 뒤에 사용자가 말한 다른 진행으로 깔면 깔린 화음을 읽는다."""
+    p = run_tool(song(tune_c()), "choose_chords", {"color": "어둡게"}).project
+    q = run_tool(p, "generate_chords", {"progression": ["Eb", "Bb", "Ab", "Bb"]}).project
+    assert song_chords(q).chords[0].name.startswith("Eb")
+
+
+def test_choose_chords_refuses_songs_with_harmony():
+    import pytest
+
+    from app.tools import ToolError
+
+    pad = line((60, 0, 4), (64, 0, 4), (67, 0, 4), (57, 4, 4), (60, 4, 4), (64, 4, 4), name="Pad", program=89)
+    for name, args in (("suggest_chords", {}), ("choose_chords", {"color": "밝게"})):
+        with pytest.raises(ToolError) as e:
+            run_tool(song(pad), name, args)
+        assert e.value.code == "has_harmony"

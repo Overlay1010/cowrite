@@ -27,9 +27,13 @@ from app.tools.hats import VaryHatsArgs, vary_hats
 from app.tools.harmony import (
     AnalyzeHarmonyArgs,
     ApplyChordsArgs,
+    ChooseChordsArgs,
+    SuggestChordsArgs,
     SuggestReharmonizationArgs,
     analyze_harmony,
     apply_chords,
+    choose_chords,
+    suggest_chords,
     suggest_reharmonization,
 )
 from app.tools.feel import HumanizeArgs, VelocityRampArgs, humanize, velocity_ramp
@@ -77,6 +81,19 @@ TOOLS: dict[str, Tool] = {
             "리듬 · 세기는 그대로, 멜로디 · 드럼은 바꾸지 않는다. 범위는 제안할 때와 같게 준다.",
             ApplyChordsArgs,
             apply_chords,
+        ),
+        Tool(
+            "suggest_chords",
+            "화음 트랙이 없는 멜로디에 붙일 코드 진행 후보를 색마다(기본 · 어둡게 · 밝게 · 세련되게) 계산해 마디별 코드와 멜로디와의 관계를 알려 준다. "
+            "사용자가 반주의 분위기 · 느낌을 말했을 때 먼저 부른다. 프로젝트는 바꾸지 않는다. 이미 화음 트랙이 있으면 suggest_reharmonization.",
+            SuggestChordsArgs,
+            suggest_chords,
+        ),
+        Tool(
+            "choose_chords",
+            "suggest_chords 후보 중 하나를 곡의 코드로 정한다. 소리는 안 나고, 이어서 arrange · generate_chords · generate_bassline이 까는 트랙이 이 코드를 따른다.",
+            ChooseChordsArgs,
+            choose_chords,
         ),
         Tool(
             "transpose",

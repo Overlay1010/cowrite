@@ -46,9 +46,13 @@ assert len(GM_NAMES) == 128
 # 화면에 보일 한국어 이름 (frontend/src/theme.ts GM_NAMES와 같은 목록). 없으면 영어 이름
 GM_NAMES_KO = {
     0: "그랜드 피아노", 4: "전자 피아노", 5: "전자 피아노 (FM)", 9: "글로켄슈필", 24: "나일론 기타", 25: "스틸 기타",
-    27: "클린 일렉 기타", 32: "어쿠스틱 베이스", 33: "핑거 베이스", 34: "피크 베이스", 38: "신스 베이스",
+    27: "클린 일렉 기타", 32: "어쿠스틱 베이스", 33: "핑거 베이스", 34: "피크 베이스", 35: "프렛리스 베이스",
+    36: "슬랩 베이스", 37: "슬랩 베이스 2", 38: "신스 베이스", 39: "신스 베이스 2",
     48: "스트링 앙상블", 52: "합창", 61: "브라스 섹션", 73: "플룻", 80: "사각파 리드", 81: "톱니파 리드",
-    88: "뉴에이지 패드", 89: "따뜻한 패드",
+    88: "뉴에이지 패드", 89: "따뜻한 패드", 90: "폴리신스 패드", 91: "콰이어 패드", 95: "스윕 패드",
+    # 악기 추천 후보 (app/arrange/suggest.py POOLS) — 추천 이유와 함께 한국어로 보이게
+    11: "비브라폰", 12: "마림바", 14: "튜블러 벨", 45: "피치카토 현", 46: "하프", 49: "느린 스트링", 68: "오보에",
+    71: "클라리넷", 84: "차랑 리드", 87: "베이스 + 리드", 92: "보우드 패드", 94: "헤일로 패드", 98: "크리스털",
 }
 
 
@@ -103,25 +107,32 @@ def set_instrument(project: Project, args: SetInstrumentArgs) -> ToolResult:
     changed: list[str] = []
     kits_changed: list[str] = []
     same: list[str] = []
+    samples_removed: list[str] = []
     tracks = []
     for t in project.tracks:
         if t.id in args.track_ids and t.is_drum and kit:
             # 드럼은 이름으로 악기를 짐작하지 않으니 번호만 비교한다
-            if t.program == args.program:
+            if t.program == args.program and t.drum_samples:
+                # 지금 킷을 다시 고르면 내 샘플을 빼고 그 킷 소리로 (레인별로 고른 킷 소리는 그대로)
+                samples_removed.append(t.name)
+                t = t.model_copy(update={"drum_samples": {}})
+            elif t.program == args.program:
                 same.append(t.name)
             else:
                 kits_changed.append(t.name)
-                # 킷을 바꾸면 레인별로 따로 고른 소리도 새 킷 소리로 돌아간다 (DAW 드럼 킷과 같게)
-                t = t.model_copy(update={"program": args.program, "program_set": True, "drum_sounds": {}})
+                # 킷을 바꾸면 레인별로 따로 고른 소리 · 내 샘플도 새 킷 소리로 돌아간다 (DAW 드럼 킷과 같게)
+                t = t.model_copy(update={"program": args.program, "program_set": True, "drum_sounds": {}, "drum_samples": {}})
         elif t.id in args.track_ids and not t.is_drum:
-            if t.program == args.program and t.program_set:
+            if t.program == args.program and t.program_set and t.sample is None:
                 same.append(t.name)
             else:
-                changed.append(f"{t.name}({GM_NAMES[t.program] if t.program_set or t.program else '지정 안 됨'})")
-                t = t.model_copy(update={"program": args.program, "program_set": True})
+                was = f"내 샘플 '{t.sample.name}'" if t.sample else GM_NAMES[t.program] if t.program_set or t.program else "지정 안 됨"
+                changed.append(f"{t.name}({was})")
+                # GM 악기를 고르면 내 샘플은 뺀다 (샘플이 있으면 악기 번호보다 샘플이 들리므로)
+                t = t.model_copy(update={"program": args.program, "program_set": True, "sample": None})
         tracks.append(t)
 
-    if not changed and not kits_changed:
+    if not changed and not kits_changed and not samples_removed:
         what = kit_name(args.program) if all(t.is_drum for t in targets) else gm_name(args.program)
         return ToolResult(project=project, summary=f"{', '.join(same)} 트랙은 이미 {what}이라 바뀐 게 없어요.")
     parts = []
@@ -129,6 +140,8 @@ def set_instrument(project: Project, args: SetInstrumentArgs) -> ToolResult:
         parts.append(f"{', '.join(changed)} 악기를 {gm_name(args.program)}(으)로 바꿨어요.")
     if kits_changed:
         parts.append(f"{', '.join(kits_changed)} 드럼 킷을 {kit_name(args.program)}({args.program})(으)로 바꿨어요.")
+    if samples_removed:
+        parts.append(f"{', '.join(samples_removed)}에서 내 샘플을 빼고 {kit_name(args.program)} 킷 소리로 돌렸어요.")
     skipped = [t.name for t in targets if t.is_drum and not kit]
     if skipped:
         parts.append(f"드럼 트랙({', '.join(skipped)})은 건너뛰었어요.")

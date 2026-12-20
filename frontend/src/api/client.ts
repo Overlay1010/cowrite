@@ -27,9 +27,24 @@ async function parse<T>(res: Response): Promise<T> {
   throw new ApiError(code, message)
 }
 
-export async function uploadMidi(file: File): Promise<Project> {
+/** 열 수 있는 파일: MIDI, 또는 음표로 바꿔 여는 오디오 (서버 app/api/projects.py와 같은 목록) */
+export const AUDIO_TO_MIDI = /\.(wav|flac|ogg|mp3|aiff?)$/i
+export const OPENABLE_ACCEPT = '.mid,.midi,.wav,.flac,.ogg,.mp3,.aif,.aiff'
+export const isOpenable = (f: File) => /\.midi?$/i.test(f.name) || AUDIO_TO_MIDI.test(f.name)
+
+/** 파일 이름의 템포 ('Mango - 98 BPM F Min' → 98). 서버 transcribe.bpm_from_name과 같은 규칙 */
+export function bpmFromName(name: string): number | null {
+  const m = /(?<!\d)(\d{2,3}(?:\.\d+)?)\s*bpm/i.exec(name)
+  const bpm = m ? Number(m[1]) : NaN
+  return bpm >= 40 && bpm <= 300 ? bpm : null
+}
+
+/** MIDI를 열거나 오디오를 음표로 바꿔 연다 (bpm: 오디오를 이 템포로 읽기, 없으면 이름 → 짐작 · mono: 허밍 · 노래를 한 음씩) */
+export async function uploadMidi(file: File, bpm?: number, mono = false): Promise<Project> {
   const form = new FormData()
   form.append('file', file)
+  if (bpm !== undefined) form.append('bpm', String(bpm))
+  if (mono) form.append('mono', 'true')
   return parse<Project>(await fetch(`${BASE}/projects`, { method: 'POST', body: form }))
 }
 
@@ -47,11 +62,12 @@ export async function chatStream(
   message: string,
   onEvent: (e: StreamEvent) => void,
   selection?: { track_ids: string[] | null; beats: [number, number]; pitches: number[] | null; label: string } | null,
+  samples: SampleInfo[] = [],
 ): Promise<ChatResponse> {
   const res = await fetch(`${BASE}/projects/${projectId}/chat/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, selection: selection ?? null }),
+    body: JSON.stringify({ message, selection: selection ?? null, samples }),
   })
   if (!res.ok || !res.body) return parse<ChatResponse>(res)
 
@@ -114,6 +130,11 @@ export interface TrackChange {
 }
 
 /** 화면에서 악기를 바꾼다. 바로 새 버전이 되고, 미리보기가 있으면 미리보기에도 들어간다. */
+/** 트랙 지우기 (× 버튼). 바로 새 버전이고 미리보기에서도 빠진다 */
+export async function deleteTrack(projectId: string, trackId: string): Promise<TrackChange> {
+  return parse(await fetch(`${BASE}/projects/${projectId}/tracks/${trackId}`, { method: 'DELETE' }))
+}
+
 export async function setInstrument(
   projectId: string,
   trackId: string,
@@ -124,6 +145,59 @@ export async function setInstrument(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ program }),
+    }),
+  )
+}
+
+/** 내 샘플 이름표 (backend app/tools/samples.py SampleInfo). 소리 파일은 보내지 않는다 */
+export interface SampleInfo {
+  id: string
+  name: string
+  kind: string
+  root: number | null
+  length: number
+  sustained: boolean
+  brightness: number
+  drum: string | null
+  groove: { bpm: number; beats: number; hits: [number, number, number][] } | null
+}
+
+/** 화면에서 드럼 레인 하나의 소리를 내 샘플로 (null이면 그 레인의 샘플을 빼고 킷 소리로). 바로 새 버전 */
+export async function setDrumSample(projectId: string, trackId: string, pitch: number, sample: SampleInfo | null): Promise<TrackChange> {
+  return parse(
+    await fetch(`${BASE}/projects/${projectId}/tracks/${trackId}/drum-sample`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pitch, sample }),
+    }),
+  )
+}
+
+/** 화면에서 트랙 소리를 내 샘플로 (null이면 샘플을 빼고 원래 악기로). 악기 바꾸기와 같이 바로 새 버전 */
+export async function setSample(projectId: string, trackId: string, sample: SampleInfo | null): Promise<TrackChange> {
+  return parse(
+    await fetch(`${BASE}/projects/${projectId}/tracks/${trackId}/sample`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sample }),
+    }),
+  )
+}
+
+export interface SamplePick {
+  id: string
+  name: string
+  reason: string
+  pitch?: number | null // 드럼 트랙이면 이 샘플을 넣을 레인(음 번호)
+}
+
+/** 트랙마다 어울리는 내 샘플 (좋은 순). 드럼 트랙은 쓰인 레인마다 */
+export async function recommendSamples(projectId: string, samples: SampleInfo[]): Promise<Record<string, SamplePick[]>> {
+  return parse(
+    await fetch(`${BASE}/projects/${projectId}/samples/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ samples }),
     }),
   )
 }

@@ -6,15 +6,19 @@ import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.midi_io.convert import MidiParseError, midi_bytes_to_project, project_to_midi_bytes
+from app.midi_io.transcribe import AudioParseError, audio_bytes_to_project
 from app.models.project import Note, Project, ProjectSummary, Track
 from app.agent.prompt import DRUM_NAMES, note_name
 from app.agent.session import note
+from app.models.sound import heard_program
 from app.tools.instrument import display_name, kit_name
+from app.tools.samples import Pick, SampleInfo, library, recommend, recommend_drum
 from app.tools.drums import ROLE_NAMES, ROLES, sound_name
 from app.tools.mix import pan_text
 from app.store.memory import ProjectNotFound, short, store
@@ -25,6 +29,9 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 ALLOWED_SUFFIXES = {".mid", ".midi"}
+# 오디오 → 음표 (app/midi_io/transcribe.py). 44.1kHz 스테레오 16비트 WAV로 약 9분 — 변환은 10분까지
+MAX_AUDIO_BYTES = 100 * 1024 * 1024
+AUDIO_SUFFIXES = {".wav", ".flac", ".ogg", ".mp3", ".aif", ".aiff"}
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -55,19 +62,30 @@ def recent_projects() -> list[RecentOut]:
 
 
 @router.post("", response_model=Project)
-async def upload_midi(file: UploadFile = File(...)) -> Project:
+async def upload_midi(
+    file: UploadFile = File(...), bpm: float | None = Form(default=None, gt=0, le=400), mono: bool = Form(default=False)
+) -> Project:
+    """MIDI를 열거나, 오디오(WAV 등)를 음표로 바꿔 연다. bpm · mono(허밍 · 노래: 한 번에 한 음)는 오디오에만 쓴다."""
     filename = file.filename or "untitled.mid"
-    if Path(filename).suffix.lower() not in ALLOWED_SUFFIXES:
-        raise _error(400, "invalid_file_type", ".mid 또는 .midi 파일만 올릴 수 있습니다.")
+    suffix = Path(filename).suffix.lower()
+    if suffix not in ALLOWED_SUFFIXES | AUDIO_SUFFIXES:
+        raise _error(400, "invalid_file_type", ".mid · .midi 또는 오디오(.wav · .flac · .ogg · .mp3 · .aiff) 파일만 열 수 있습니다.")
+    audio = suffix in AUDIO_SUFFIXES
+    limit = MAX_AUDIO_BYTES if audio else MAX_UPLOAD_BYTES
 
-    data = await file.read()
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise _error(413, "file_too_large", "파일은 5MB 이하만 올릴 수 있습니다.")
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise _error(413, "file_too_large", f"{'오디오' if audio else 'MIDI'} 파일은 {limit // (1024 * 1024)}MB 이하만 열 수 있습니다.")
 
     try:
-        project = midi_bytes_to_project(data, name=Path(filename).stem)
+        if audio:
+            project = await run_in_threadpool(audio_bytes_to_project, data, Path(filename).stem, bpm, mono)
+        else:
+            project = midi_bytes_to_project(data, name=Path(filename).stem)
     except MidiParseError as e:
         raise _error(400, "midi_parse_failed", str(e))
+    except AudioParseError as e:
+        raise _error(400, "audio_parse_failed", str(e))
 
     return store.create(project)
 
@@ -109,6 +127,8 @@ def export_midi(project_id: str, track: str | None = None) -> Response:
     one = next((t for t in project.tracks if t.id == track), None)
     if one is None:
         raise _error(404, "unknown_track", f"없는 트랙이에요: {track}")
+    if one.audio is not None:
+        raise _error(400, "audio_track", "오디오 루프 트랙은 MIDI로 내보낼 수 없어요. 음원(WAV 등)으로 내보내면 담겨요.")
     return _download(
         project_to_midi_bytes(_only(project, track)),
         f"{_safe(project.name)}_{_safe(one.name)}_v{project.version}.mid",
@@ -125,6 +145,8 @@ def export_tracks_zip(project_id: str) -> Response:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"00 전체 곡 - {_safe(project.name)}.mid", project_to_midi_bytes(project))
         for i, t in enumerate(project.tracks, start=1):
+            if t.audio is not None:  # 오디오 루프 트랙은 MIDI 파일이 없다
+                continue
             name = f"{i:02d} {_safe(t.name)}.mid"
             while name in used:  # 이름이 같은 트랙
                 name = name.removesuffix(".mid") + "_.mid"
@@ -180,7 +202,17 @@ class TrackChangeOut(BaseModel):
 def _change_text(before: Project, after: Project, track_id: str) -> str:
     """화면에서 바꾼 트랙 설정을 사람 말로 (대화 기록 · 화면 알림에 같은 문장을 쓴다)."""
     old = next(t for t in before.tracks if t.id == track_id)
-    new = next(t for t in after.tracks if t.id == track_id)
+    new = next((t for t in after.tracks if t.id == track_id), None)
+    if new is None:
+        return f"{old.name} 트랙을 지웠어요 (음 {len(old.notes)}개)"
+    if len(old.drum_samples) > 1 and not new.drum_samples and old.program == new.program:
+        return f"{new.name}에서 내 샘플 {len(old.drum_samples)}개를 빼고 킷 소리로 돌렸어요"
+    if old.drum_samples != new.drum_samples and old.program == new.program:
+        p = min(p for p in {*old.drum_samples, *new.drum_samples} if old.drum_samples.get(p) != new.drum_samples.get(p))
+        lane = ROLE_NAMES.get(ROLES.get(p, ""), DRUM_NAMES.get(p, str(p)))
+        if p in new.drum_samples:
+            return f"{new.name} {lane} 소리를 내 샘플 '{new.drum_samples[p].name}'(으)로 바꿨어요"
+        return f"{new.name} {lane}에서 내 샘플을 빼고 킷 소리로 돌렸어요"
     if old.drum_sounds != new.drum_sounds and old.program == new.program:
         pitches = {p for p in {*old.drum_sounds, *new.drum_sounds} if old.drum_sounds.get(p) != new.drum_sounds.get(p)}
         p = min(pitches)
@@ -193,6 +225,10 @@ def _change_text(before: Project, after: Project, track_id: str) -> str:
         avg = lambda t: round(sum(n.velocity for n in t.notes if n.pitch == pitch) / max(1, sum(n.pitch == pitch for n in t.notes)))  # noqa: E731
         name = DRUM_NAMES.get(pitch, note_name(pitch)) if new.is_drum else note_name(pitch)
         return f"{new.name} {name} 세기 {avg(old)} → {avg(new)}"
+    if old.sample != new.sample and (new.sample or old.program == new.program):
+        if new.sample:
+            return f"{new.name} 소리를 내 샘플 '{new.sample.name}'(으)로 바꿨어요"
+        return f"{new.name}에서 내 샘플을 빼고 {display_name(heard_program(new))} 소리로 돌렸어요"
     if old.program != new.program or old.program_set != new.program_set:
         if new.is_drum:
             return f"{new.name} 드럼 킷을 {kit_name(new.program)}(으)로 바꿨어요"
@@ -220,7 +256,11 @@ def _change_track(project_id: str, tool: str, args: dict) -> TrackChangeOut:
     new = store.add_version(result.project, text)  # 히스토리에도 화면 알림과 같은 쉬운 문장으로
     store.add_log(project_id, note(text))
     if pending is not None:
-        pending = store.rebase_preview(project_id, run_tool(pending.project, tool, args).project or pending.project)
+        try:
+            rebased = run_tool(pending.project, tool, args).project or pending.project
+        except ToolError:  # 미리보기에서 이미 지운 트랙 등 — 미리보기는 그대로
+            rebased = pending.project
+        pending = store.rebase_preview(project_id, rebased)
     return TrackChangeOut(project=new, preview=pending.project if pending else None, note=text)
 
 
@@ -229,11 +269,75 @@ def set_track_instrument(project_id: str, track_id: str, body: InstrumentIn) -> 
     return _change_track(project_id, "set_instrument", {"track_ids": [track_id], "program": body.program})
 
 
+@router.delete("/{project_id}/tracks/{track_id}", response_model=TrackChangeOut)
+def delete_track(project_id: str, track_id: str) -> TrackChangeOut:
+    """트랙 목록의 × 버튼: 바로 새 버전으로 (히스토리에서 되돌리기 가능)."""
+    return _change_track(project_id, "delete_track", {"track_ids": [track_id]})
+
+
 @router.post("/{project_id}/tracks/{track_id}/mix", response_model=TrackChangeOut)
 def set_track_mix(project_id: str, track_id: str, body: MixIn) -> TrackChangeOut:
     if body.volume is None and body.pan is None:
         raise _error(400, "invalid_args", "volume이나 pan 중 하나는 있어야 해요.")
     return _change_track(project_id, "set_mix", {"track_ids": [track_id], **body.model_dump(exclude_none=True)})
+
+
+class SampleIn(BaseModel):
+    sample: SampleInfo | None = Field(description="고른 내 샘플의 이름표. None이면 샘플을 빼고 원래 악기로")
+
+
+@router.post("/{project_id}/tracks/{track_id}/sample", response_model=TrackChangeOut)
+def set_track_sample(project_id: str, track_id: str, body: SampleIn) -> TrackChangeOut:
+    """트랙 소리를 내 샘플로 (소리 파일은 브라우저에만 있고 여기엔 이름표만 저장). 악기 바꾸기처럼 바로 새 버전."""
+    with library([body.sample] if body.sample else []):
+        return _change_track(project_id, "use_sample", {"track_ids": [track_id], "sample": body.sample.id if body.sample else "none"})
+
+
+class DrumSampleIn(BaseModel):
+    pitch: int = Field(ge=0, le=127, description="드럼 레인(음 번호)")
+    sample: SampleInfo | None = Field(description="고른 내 드럼 샘플의 이름표. None이면 그 레인의 샘플을 빼고 킷 소리로")
+
+
+@router.post("/{project_id}/tracks/{track_id}/drum-sample", response_model=TrackChangeOut)
+def set_track_drum_sample(project_id: str, track_id: str, body: DrumSampleIn) -> TrackChangeOut:
+    """드럼 레인 하나의 소리를 내 샘플로 (소리 파일은 브라우저에만). 레인 소리 고르기처럼 바로 새 버전."""
+    with library([body.sample] if body.sample else []):
+        args = {"track_ids": [track_id], "pitches": [body.pitch], "sample": body.sample.id if body.sample else "none"}
+        return _change_track(project_id, "use_sample", args)
+
+
+class RecommendIn(BaseModel):
+    samples: list[SampleInfo] = Field(max_length=6000)
+
+
+class PickOut(BaseModel):
+    id: str
+    name: str
+    reason: str
+    pitch: int | None = Field(default=None, description="드럼 트랙이면 이 샘플을 넣을 레인(음 번호)")
+
+
+def _pick_out(pick: Pick, pitch: int | None = None) -> PickOut:
+    return PickOut(id=pick.sample.id, name=pick.sample.name, reason=pick.reason, pitch=pitch)
+
+
+@router.post("/{project_id}/samples/recommend", response_model=dict[str, list[PickOut]])
+def recommend_samples(project_id: str, body: RecommendIn) -> dict[str, list[PickOut]]:
+    """트랙마다 어울리는 내 샘플 (좋은 순 최대 8개, 드럼 트랙은 쓰인 레인마다 8개). 트랙 악기 · 드럼 킷 메뉴가 쓴다."""
+    project = _get(project_id)
+    picks: dict[str, list[PickOut]] = {}
+    for t in project.tracks:
+        if t.audio is not None:
+            continue
+        if t.is_drum:
+            picks[t.id] = [
+                _pick_out(p, pitch)
+                for pitch in sorted({n.pitch for n in t.notes})
+                for p in recommend_drum(pitch, body.samples, seed=f"{project.id}:{t.id}:{pitch}")[:8]
+            ]
+        else:
+            picks[t.id] = [_pick_out(p) for p in recommend(t, project.tempo, body.samples, project=project)[:8]]
+    return picks
 
 
 class NotesIn(BaseModel):

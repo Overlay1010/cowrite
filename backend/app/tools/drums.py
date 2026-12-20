@@ -23,10 +23,11 @@ ROLES = {
     41: "tom", 43: "tom", 45: "tom", 47: "tom", 48: "tom", 50: "tom",
     49: "crash", 52: "crash", 55: "crash", 57: "crash",
     51: "ride", 53: "ride", 59: "ride",
+    63: "perc",  # 퍼커션 한 겹 (app/generate/drums.py PERC) — 내 퍼커션 샘플만, 내장 소리는 없음
 }
 ROLE_NAMES = {
     "kick": "킥", "snare": "스네어", "clap": "클랩", "hat": "닫힌 하이햇", "openhat": "열린 하이햇",
-    "tom": "탐", "crash": "크래시", "ride": "라이드",
+    "tom": "탐", "crash": "크래시", "ride": "라이드", "perc": "퍼커션",
 }
 
 # 소리 id → (화면 이름, 역할)
@@ -120,17 +121,21 @@ def set_drum_sound(project: Project, args: SetDrumSoundArgs) -> ToolResult:
             )
 
     sounds = dict(track.drum_sounds)
+    # 내장 소리를 고르면 그 레인의 내 샘플은 뺀다 (내 샘플이 있으면 그게 들리므로)
+    samples = {p: s for p, s in track.drum_samples.items() if p not in pitches}
     for p in pitches:
         if args.sound == DEFAULT:
             sounds.pop(p, None)
         else:
             sounds[p] = args.sound
-    if sounds == track.drum_sounds:
+    if sounds == track.drum_sounds and samples == track.drum_samples:
         return ToolResult(project=project, summary=f"이미 {sound_name(args.sound)}이라 바뀐 게 없어요.")
     roles = sorted({ROLE_NAMES.get(ROLES.get(p, ""), str(p)) for p in pitches})
     return ToolResult(
         project=project.model_copy(
-            update={"tracks": [t.model_copy(update={"drum_sounds": sounds}) if t.id == track.id else t for t in project.tracks]}
+            update={"tracks": [
+                t.model_copy(update={"drum_sounds": sounds, "drum_samples": samples}) if t.id == track.id else t for t in project.tracks
+            ]}
         ),
         changed_settings=True,
         summary=f"{track.name} {' · '.join(roles)} 소리를 {sound_name(args.sound)}(으)로 바꿨어요. 음은 그대로예요.",

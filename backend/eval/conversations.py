@@ -65,6 +65,27 @@ CONVERSATIONS: list[Conversation] = [
                  (("apply_chords", {"style": "색다르게", "bars": [5, 8]}),), note="번호 = 직전 제안 순서, 범위도 제안 때와 같게"),
     Conversation("H03", "리하모니", "fl_style_loose", ("코드를 재즈스럽게 바로 바꿔서 들려줘",),
                  (("apply_chords", {"style": "재지하게"}),), note="처음부터 바꿔 달라고 분명히 말함 → 제안 없이 바로"),
+    # ---------- 만들기: 다른 버전 (새 트랙을 또 쌓지 않고 같은 트랙을 다시) ----------
+    Conversation("N01", "만들기", "lofi_groove", ("패드 하나 깔아줘", "다른 버전으로 해줘"),
+                 (("generate_chords", {}), ("generate_chords", {"track_id": "t6", "version": 2})),
+                 note="트랙이 하나만 늘고, 그 트랙이 버전 2 보이싱"),
+    Conversation("N02", "만들기", "fl_style_loose", ("코드를 끊어서 치는 반주 깔아줘", "다른 버전으로"),
+                 (("generate_chords", {"pattern": "stab"}), ("generate_chords", {"pattern": "stab", "track_id": "t5", "version": 2})),
+                 note="다시 만들 때도 무늬(stab)를 그대로 — 빠뜨리면 패드로 바뀐다"),
+    Conversation("N03", "만들기", "waltz_3_4", ("베이스라인 만들어줘", "다른 버전으로 해줘"),
+                 (("generate_bassline", {}), ("generate_bassline", {"track_id": "t3", "version": 2})),
+                 note="베이스도 같은 트랙을 버전 2(다른 리듬)로"),
+    Conversation("N04", "만들기", "waltz_3_4", ("베이스라인 만들어줘", "슬랩 베이스로 바꿔줘"),
+                 (("generate_bassline", {}), ("set_instrument", {"track_ids": ["t3"], "program": 36})),
+                 note="만든 베이스의 소리만 바꾸기 — 다시 만들지 않고 악기만 (결과는 같은 음 + 슬랩)"),
+    Conversation("N05", "만들기", "waltz_3_4", ("드럼 깔아줘", "다른 버전으로 해줘"),
+                 (("generate_drums", {}), ("generate_drums", {"track_ids": ["t3", "t4", "t5", "t6"], "version": 2})),
+                 note="나눠 만든 드럼(Kick · Snare · Hats · Drum FX — 3/4라 필인은 없고 1마디 묶음 시작 크래시만) 전체를 같은 버전 2로 — 트랙이 늘지 않는다"),
+    Conversation("N06", "만들기", "lofi_groove", ("트랩 드럼 깔아줘", "킥만 다른 버전으로 해줘", "하이햇만 909 킷으로 바꿔줘"),
+                 (("generate_drums", {"style": "trap"}), ("generate_drums", {"track_id": "t6", "version": 2}),
+                  ("set_instrument", {"track_ids": ["t8"], "program": 26})),
+                 note="한 부분(Kick t6)만 버전 2로, 그다음 Hats(t8)의 킷만 — 다른 부분 트랙은 그대로. "
+                      "처음부터 다시 만들면(start_over) 스네어 · 햇도 버전 2가 되어 틀림 (브라우저에서 \"하이햇만 다시\"에 그렇게 했다)"),
 ]
 
 assert len({c.id for c in CONVERSATIONS}) == len(CONVERSATIONS)

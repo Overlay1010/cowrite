@@ -268,9 +268,9 @@ def test_project_info(lofi):
 
 def test_registry_has_all_tools_with_schemas():
     assert set(TOOLS) == {
-        "transpose", "shift_octave", "quantize", "adjust_velocity", "swing", "get_project_info", "set_tempo", "set_instrument",
-        "delete_notes", "set_length", "copy_bars", "humanize", "velocity_ramp", "set_mix", "duplicate_track", "set_drum_sound",
-        "analyze_harmony", "suggest_reharmonization", "apply_chords",
+        "transpose", "shift_octave", "quantize", "adjust_velocity", "swing", "restyle_melody", "get_project_info", "set_tempo", "set_instrument",
+        "delete_notes", "set_length", "copy_bars", "humanize", "velocity_ramp", "set_mix", "duplicate_track", "set_drum_sound", "vary_hats", "use_sample", "groove_from_loop", "add_loop",
+        "analyze_harmony", "suggest_reharmonization", "apply_chords", "suggest_chords", "choose_chords", "generate_chords", "generate_bassline", "generate_melody", "generate_drums", "add_track", "delete_track", "suggest_instruments", "arrange", "add_sections",
     }
     specs = tool_specs()
     for spec in specs:
@@ -430,6 +430,43 @@ def test_instrument_endpoint_makes_version_and_keeps_preview(client):
     assert applied.status_code == 200 and applied.json()["tracks"][1]["program"] == 38  # 충돌 없이 적용
 
     assert client.post(f"/api/v1/projects/{pid}/tracks/t9/instrument", json={"program": 1}).status_code == 400
+
+
+# ---------- delete_track ----------
+
+def test_delete_track_removes_tracks_but_not_the_last():
+    p = song(track("t1", (60, 0, 1, 80), name="Keys"), track("t2", name="Hats"), track("t3", (40, 0, 1, 80), name="Bass"))
+    r = run_tool(p, "delete_track", {"track_ids": ["t2"]})
+    assert [t.id for t in r.project.tracks] == ["t1", "t3"]
+    assert r.changed_settings and "Hats(t2) 트랙을 지웠어요 (음 0개)" in r.summary  # 빈 트랙도 바뀐 것
+    two = run_tool(p, "delete_track", {"track_ids": ["t1", "t3"]})
+    assert [t.id for t in two.project.tracks] == ["t2"] and two.changed_notes == 2
+    with pytest.raises(ToolError) as e:
+        run_tool(p, "delete_track", {"track_ids": ["t1", "t2", "t3"]})
+    assert e.value.code == "last_track"
+    with pytest.raises(ToolError) as e:
+        run_tool(p, "delete_track", {"track_ids": ["t9"]})
+    assert e.value.code == "unknown_track"
+    assert [t.id for t in p.tracks] == ["t1", "t2", "t3"]  # 원래 곡은 그대로
+
+
+def test_delete_track_endpoint_makes_version_and_updates_preview(client):
+    from tests.test_agent import upload_lofi
+    from app.store.memory import store
+
+    pid = upload_lofi(client)
+    edited = run_tool(store.current(pid), "transpose", {"track_ids": ["t2"], "semitones": 2}).project
+    store.set_preview(pid, edited, "베이스 2키 올림")
+
+    r = client.delete(f"/api/v1/projects/{pid}/tracks/t4")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["project"]["version"] == 2 and "t4" not in [t["id"] for t in body["project"]["tracks"]]
+    assert "t4" not in [t["id"] for t in body["preview"]["tracks"]]  # 미리보기에서도 빠지고
+    assert body["preview"]["tracks"][1]["notes"] == [n.model_dump() for n in edited.tracks[1].notes]  # 미리보기 편집은 그대로
+    assert "트랙을 지웠어요" in body["note"]
+    assert client.post(f"/api/v1/projects/{pid}/undo").json()["tracks"][3]["id"] == "t4"  # 되돌리기
+    assert client.delete(f"/api/v1/projects/{pid}/tracks/t9").status_code == 400
 
 
 # ---------- delete_notes ----------
@@ -806,3 +843,21 @@ def test_direct_edit_with_preview_on_other_track(client):
     bass = client.get(f"/api/v1/projects/{pid}").json()["tracks"][1]["notes"]
     locked = client.post(f"/api/v1/projects/{pid}/tracks/t2/notes", json={"base_version": v, "notes": bass[1:]})
     assert locked.status_code == 409 and locked.json()["error"]["code"] == "preview_pending"
+
+
+def test_restyle_melody_pushes_onto_the_genre_comp_spots():
+    # "멜로디도 장르대로 바꿔서 해봐" (2026-12-07): 반주가 박 바로 앞 반 박을 치고 그 박은 안 치는 자리로 멜로디 음을 반 박 당긴다.
+    # 팝(3-3-2, 1 · 2.5 · 3.5박)이면 4분음표 마디 0 1 2 3 → 0 1 1.5 2.5, 트랩(1 · 3.5박 / 한 마디 끌기)이면 첫 마디 4박만 → 0 1 2 2.5
+    quarters = song(track("t1", *[(60 + i, b * 4 + i, 1, 90) for b in range(2) for i in range(4)], name="Melody"))
+    pop = run_tool(quarters, "restyle_melody", {"genre": "pop"})
+    assert [n.start for n in pop.project.tracks[0].notes] == [0, 1, 1.5, 2.5, 4, 5, 5.5, 6.5]
+    assert [n.pitch for n in pop.project.tracks[0].notes] == [n.pitch for n in quarters.tracks[0].notes]  # 음 높이 · 순서 그대로
+    assert pop.changed_notes == 4 and "2.5 · 3.5박" in pop.summary
+    notes = pop.project.tracks[0].notes  # 당긴 음은 끝이 그대로라 길어지고, 앞 음은 당긴 자리에서 끊긴다
+    assert [(n.start, n.duration) for n in notes[1:4]] == [(1, 0.5), (1.5, 1.0), (2.5, 1.5)]
+    trap = run_tool(quarters, "restyle_melody", {"genre": "trap"})
+    assert [n.start for n in trap.project.tracks[0].notes] == [0, 1, 2, 2.5, 4, 5, 6, 7]
+    # 이미 당긴 멜로디는 그대로 (두 번 해도 같다), 3/4는 안 됨
+    assert run_tool(pop.project, "restyle_melody", {"genre": "pop"}).changed_notes == 0
+    with pytest.raises(ToolError):
+        run_tool(song(track("t1", (60, 0, 1, 90)), ts=(3, 4)), "restyle_melody", {"genre": "pop"})

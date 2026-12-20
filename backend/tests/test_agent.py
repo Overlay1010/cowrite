@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.agent import LLMReply, LLMUnavailable, ToolCall, get_llm, run_agent
+from app.agent import LLMReply, LLMUnavailable, ToolCall, get_llm, run_agent, session
 from app.agent.loop import TOO_MANY_STEPS, in_english, track_names
 from app.agent.prompt import system_prompt
 from app.main import app
@@ -537,3 +537,39 @@ def test_reply_names_tracks_instead_of_ids():
     assert track_names("t1 Piano · t10 Pad", p) == "Piano · Pad"
     assert track_names("t1의 악기를 따뜻한 패드(89번)로", p) == "Piano의 악기를 따뜻한 패드로"
     assert track_names("Fmaj9 (IVmaj7) · 2마디(2박)", p) == "Fmaj9 (IVmaj7) · 2마디(2박)"
+
+
+def test_claimed_edit_without_a_tool_is_asked_again(lofi):
+    # 도구를 안 부르고 "올렸어요"라고 하면 한 번 더 묻는다 — 곡은 그대로인데 사용자는 바뀐 줄 알게 된다
+    llm = FakeLLM(
+        say("베이스를 2반음 올렸어요."),
+        calls(("transpose", {"track_ids": ["t2"], "semitones": 2})),
+        say("베이스를 2반음 올렸어요."),
+    )
+    r = run_agent(lofi, "베이스 2키 올려줘", llm)
+    assert [s.name for s in r.steps] == ["transpose"] and r.draft is not None and r.llm_calls == 3
+    assert "도구를 하나도 부르지 않아서" in llm.calls[1][-1]["content"]
+
+
+def test_claimed_edit_is_asked_only_once(lofi):
+    llm = FakeLLM(say("올렸어요."), say("어떤 트랙을 올릴까요?"))
+    r = run_agent(lofi, "올려줘", llm)
+    assert r.reply == "어떤 트랙을 올릴까요?" and r.llm_calls == 2 and r.draft is None
+
+
+def test_mood_chords_then_other_color_after_start_over():
+    """분위기로 코드를 고르고 같은 명령에서 깐다. 미리보기를 듣고 다른 색을 달라면 버리고 다시 — 앞에 고른 색이 남지 않는다."""
+    store = ProjectStore()
+    p = store.create(midi_bytes_to_project(make_samples.lofi_melody(), name="lofi_melody"))
+    parts = {"parts": [{"role": "bass"}, {"role": "pad"}]}
+    llm = FakeLLM(
+        calls(("suggest_chords", {})), calls(("choose_chords", {"color": "밝게"}), ("arrange", parts)), say("밝은 코드로 깔았어요."),
+        calls(("start_over", {}), ("choose_chords", {"color": "어둡게"}), ("arrange", parts)), say("어두운 코드로 바꿨어요."),
+    )
+    session.chat_turn(store, p.id, "벅찬 느낌으로 베이스랑 패드 깔아줘", llm)
+    first = store.working_copy(p.id)
+    assert first.chord_plan.color == "밝게" and len(first.tracks) == len(p.tracks) + 2
+    session.chat_turn(store, p.id, "코드가 너무 밝아", llm)
+    second = store.working_copy(p.id)
+    assert second.chord_plan.color == "어둡게" and len(second.tracks) == len(p.tracks) + 2
+    assert store.current(p.id).chord_plan is None  # 적용하기 전 원본은 그대로

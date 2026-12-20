@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import math
+import re
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 
 class Note(BaseModel):
@@ -16,6 +17,24 @@ class Note(BaseModel):
     start: float = Field(ge=0, description="시작 박")
     duration: float = Field(gt=0, description="길이(박)")
     velocity: int = Field(default=80, ge=1, le=127)
+
+
+class SampleRef(BaseModel):
+    """사용자가 넣은 샘플(원샷) 하나. 소리 파일은 그 사람 브라우저에만 있고, 여기에는 이름표만 남긴다."""
+
+    id: str = Field(min_length=1, max_length=64, description="파일 내용으로 만든 id (같은 파일이면 같은 id)")
+    name: str = Field(max_length=120, description="파일 이름 (확장자 뺀 것)")
+    leveled: bool = Field(default=False, description="들리는 크기로 맞춰 재생 (2026-12-21부터 고른 멜로디 · 화음 샘플). 예전 곡은 표시가 없어 예전 크기 그대로")
+
+
+class AudioClip(BaseModel):
+    """오디오 트랙의 루프 하나: 내 샘플(루프 파일)을 start ~ end 박에 되풀이한다. 곡 템포에 맞춰 재생 속도를 바꾼다."""
+
+    sample: SampleRef
+    bpm: float = Field(gt=0, le=400, description="루프의 원래 템포")
+    beats: float = Field(gt=0, le=256, description="루프 한 번의 길이(그 템포의 박)")
+    start: float = Field(ge=0, description="곡에서 시작 박")
+    end: float = Field(gt=0, description="곡에서 끝 박")
 
 
 class Track(BaseModel):
@@ -32,6 +51,17 @@ class Track(BaseModel):
         default_factory=dict,
         description="드럼만: 레인(음 번호)별로 킷 대신 고른 소리 id (app/tools/drums.py). MIDI에는 담기지 않는다",
     )
+    drum_samples: dict[int, SampleRef] = Field(
+        default_factory=dict,
+        description="드럼만: 레인(음 번호)별로 킷 · drum_sounds 대신 쓰는 내 샘플. 샘플이 없는 곳에서는 킷 소리로 들린다",
+    )
+    audio: AudioClip | None = Field(
+        default=None, description="오디오 트랙: 음표 대신 루프 파일을 그대로 깐다 (MIDI 내보내기에는 담기지 않음, 음원에는 담김)",
+    )
+    sample: SampleRef | None = Field(
+        default=None,
+        description="멜로디 트랙만: 악기 대신 쓰는 내 샘플. 샘플이 없는 곳(다른 브라우저 · MIDI 내보내기)에서는 program 악기로 들린다",
+    )
     notes: list[Note] = Field(default_factory=list)
 
     @property
@@ -41,6 +71,24 @@ class Track(BaseModel):
         pitches = [n.pitch for n in self.notes]
         return min(pitches), max(pitches)
 
+    @field_validator("name")
+    @classmethod
+    def _visible_name(cls, name: str, info: ValidationInfo) -> str:
+        """보이지 않는 제어 문자(\x00 같은 것)를 뺀 이름. 빈 이름이 되면 "Track 번호". MIDI를 읽을 때도 빼지만(convert),
+        그 전에 올린 곡(Sphinx)은 저장된 이름에 남아 있어 점검 문구에 트랙 이름이 빈칸으로 나왔다."""
+        clean = re.sub(r"[\x00-\x1f\x7f]", "", name).strip()
+        if clean:
+            return clean
+        number = re.sub(r"\D", "", str(info.data.get("id", "")))
+        return f"Track {number}" if number else "Track"
+
+
+class ChordPlan(BaseModel):
+    """고른 코드: 이 멜로디 트랙들에 이 색으로 붙인 것. 코드 목록이 아니라 색을 남겨 멜로디를 옮기면 코드도 따라간다."""
+
+    color: str = Field(description="harmonize.COLORS 중 하나")
+    track_ids: list[str] = Field(min_length=1, description="고를 때의 멜로디 트랙 — 나중에 깐 베이스 · 아르페지오가 코드를 흔들지 않게")
+
 
 class Project(BaseModel):
     id: str
@@ -49,6 +97,7 @@ class Project(BaseModel):
     tempo: float = Field(default=120.0, gt=0, description="BPM")
     time_signature: tuple[int, int] = (4, 4)
     tracks: list[Track] = Field(default_factory=list)
+    chord_plan: ChordPlan | None = Field(default=None, description="멜로디에 붙이기로 고른 코드 (choose_chords). 없으면 코드가 알아서 붙이거나 읽는다")
     warnings: list[str] = Field(default_factory=list, description="변환 중 단순화한 부분 안내")
 
     @property
@@ -58,7 +107,7 @@ class Project(BaseModel):
 
     @property
     def length_beats(self) -> float:
-        ends = [n.start + n.duration for t in self.tracks for n in t.notes]
+        ends = [n.start + n.duration for t in self.tracks for n in t.notes] + [t.audio.end for t in self.tracks if t.audio]
         return max(ends, default=0.0)
 
     @property
@@ -73,6 +122,7 @@ class TrackSummary(BaseModel):
     is_drum: bool
     note_count: int
     pitch_range: tuple[int, int] | None
+    sample: str | None = None
 
 
 class ProjectSummary(BaseModel):
@@ -104,6 +154,7 @@ class ProjectSummary(BaseModel):
                     is_drum=t.is_drum,
                     note_count=len(t.notes),
                     pitch_range=t.pitch_range,
+                    sample=t.sample.name if t.sample else None,
                 )
                 for t in p.tracks
             ],

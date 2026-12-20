@@ -53,10 +53,80 @@ class OneOf:
     values: frozenset[Any]
 
     def ok(self, value: Any) -> bool:
+        if isinstance(value, list):  # JSON 배열(마디 범위 [1, 8])은 frozenset에 못 넣어서 튜플로 비교
+            value = tuple(value)
         return value in self.values
 
     def __str__(self) -> str:
         return "|".join(sorted(map(str, self.values)))
+
+
+@dataclass(frozen=True)
+class Has:
+    """글자가 들어 있으면 정답 (대소문자 무시). 예: 샘플 이름 일부 "glass" — "Glass Pad" · "glass pad c5" 모두."""
+
+    text: str
+
+    def ok(self, value: Any) -> bool:
+        return isinstance(value, str) and self.text.lower() in value.lower()
+
+    def __str__(self) -> str:
+        return f"'{self.text}' 포함"
+
+
+@dataclass(frozen=True)
+class Parts:
+    """arrange 계획표의 parts: 꼭 있어야 할 파트(role)와 그 마디 · 인자. 다른 파트는 extra에 있을 때만 받는다.
+
+    want: ((role, bars), ...) — bars None은 곡 전체 (비워 두거나 [1, whole]). 같은 파트가 두 번이면 틀림.
+    fields: ((role, 인자 이름, 정답), ...) — 정답은 값이나 Range · OneOf 같은 매처.
+    """
+
+    want: tuple[tuple[str, tuple[int, int] | None], ...]
+    extra: frozenset[str] = frozenset()
+    fields: tuple[tuple[str, str, Any], ...] = ()
+    whole: int = 16
+
+    def _bars(self, bars: Any) -> tuple[int, int] | None:
+        if bars is None or tuple(bars) == (1, self.whole):
+            return None
+        return tuple(bars)  # type: ignore[return-value]
+
+    def ok(self, value: Any) -> bool:
+        if not isinstance(value, list) or not all(isinstance(p, dict) for p in value):
+            return False
+        by_role: dict[str, dict] = {}
+        for p in value:
+            role = p.get("role")
+            if role in by_role:
+                return False
+            by_role[role] = p
+        need = {r for r, _ in self.want}
+        if not need <= set(by_role) or not set(by_role) - need <= self.extra:
+            return False
+        if any(self._bars(by_role[r].get("bars")) != bars for r, bars in self.want):
+            return False
+        for role, key, want in self.fields:
+            got = by_role.get(role, {}).get(key)
+            if not (want.ok(got) if hasattr(want, "ok") else got == want):
+                return False
+        return True
+
+    def __str__(self) -> str:
+        parts = ", ".join(f"{r}{'' if b is None else list(b)}" for r, b in self.want)
+        extra = f" (+{'|'.join(sorted(self.extra))} 괜찮음)" if self.extra else ""
+        return f"[{parts}]{extra}"
+
+
+@dataclass(frozen=True)
+class AnyParts(Parts):
+    """어떤 파트를 깔지 LLM에게 맡긴 명령: 하나라도 깔면 정답 (want는 시험에서 넣어 볼 예)."""
+
+    def ok(self, value: Any) -> bool:
+        return isinstance(value, list) and bool(value)
+
+    def __str__(self) -> str:
+        return "[아무 파트]"
 
 
 ALL = "ALL"  # track_ids를 비우거나(전체), 해당 트랙을 전부 고른 경우
@@ -79,7 +149,7 @@ class Call:
                         return False
                 elif got is None or set(got) != set(want):
                     return False
-            elif isinstance(want, (Range, Pitches, OneOf)):
+            elif isinstance(want, (Range, Pitches, OneOf, Has, Parts)):
                 if not want.ok(got):
                     return False
             elif key in ("bars", "beats"):
@@ -118,6 +188,7 @@ class Case:
     reply_has: tuple[str | tuple[str, ...], ...] = ()  # 답에 들어 있어야 할 말 (묶음이면 그중 하나, 대소문자 무시)
     reply_lacks: tuple[str, ...] = ()  # 답에 있으면 안 되는 말 (예: 조성을 "C 장조"로 바꿔 말함)
     english: bool = False  # 영어로 물었으니 답에 한글이 없어야 함 (화면 카드 · 버튼 이름은 그대로 써도 됨)
+    samples: bool = False  # 사용자가 샘플팩을 넣어 둔 상태로 묻는다 (eval/cases.py PACK)
 
     @property
     def expects_no_edit(self) -> bool:
@@ -141,6 +212,9 @@ def score(case: Case, steps: list[ToolStep], melodic: set[str], reply: str = "")
     s = _score_edits(case, steps, melodic)
     if not s.passed:
         return s
+    broken = [c for st in steps if st.ok for c in st.checks]
+    if broken:
+        return Score(False, True, "만든 음이 규칙에 걸림: " + ", ".join(broken[:5]))
     unread = [t for t in case.reads if not any(st.name == t and st.ok for st in steps)]
     if unread:
         return Score(False, False, "불러야 할 도구를 안 부름: " + ", ".join(unread))

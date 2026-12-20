@@ -20,7 +20,14 @@ interface ProjectState {
   /** 적용 · 취소 · 되돌리기 요청 중 */
   busy: boolean
   error: string | null
-  upload: (file: File) => Promise<void>
+  /**
+   * MIDI · 오디오를 연다. 이름에 템포가 없는 오디오는 먼저 템포를 묻는다(askTempo에 담아 두고 끝).
+   * bpm을 주면 그 템포로, null이면 묻지 않고 소리로 짐작한다.
+   */
+  upload: (file: File, bpm?: number | null, mono?: boolean) => Promise<void>
+  /** 템포를 물어보는 중인 오디오 파일 */
+  askTempo: File | null
+  cancelAskTempo: () => void
   /** 저장된 프로젝트를 다시 연다. 화면에 그릴 대화 기록을 돌려준다 (실패하면 null) */
   open: (projectId: string) => Promise<LogEntry[] | null>
   /** 프로젝트를 닫고 처음 화면으로 (저장돼 있어서 다시 열 수 있다) */
@@ -34,6 +41,11 @@ interface ProjectState {
   undo: () => Promise<Project | null>
   /** 트랙 악기 바꾸기 (미리보기는 그대로 둔다). 성공하면 새 버전 */
   setInstrument: (trackId: string, program: number) => Promise<api.TrackChange | null>
+  deleteTrack: (trackId: string) => Promise<api.TrackChange | null>
+  /** 드럼 레인 하나의 소리를 내 샘플로 (null이면 킷 소리로). 성공하면 새 버전 */
+  setDrumSample: (trackId: string, pitch: number, sample: api.SampleInfo | null) => Promise<api.TrackChange | null>
+  /** 트랙 소리를 내 샘플로 (null이면 원래 악기로). 성공하면 새 버전 */
+  setSample: (trackId: string, sample: api.SampleInfo | null) => Promise<api.TrackChange | null>
   /** 트랙 볼륨 · 팬 바꾸기 (미리보기는 그대로 둔다). 성공하면 새 버전 */
   setMix: (trackId: string, mix: { volume?: number; pan?: number }) => Promise<api.TrackChange | null>
   /** 드럼 소리별 크기 (그 소리 음들의 세기 × scale) */
@@ -109,10 +121,18 @@ export const useProject = create<ProjectState>((set, get) => {
     busy: false,
     error: null,
 
-    upload: async (file) => {
-      set({ loading: true, error: null })
+    askTempo: null,
+    cancelAskTempo: () => set({ askTempo: null }),
+
+    upload: async (file, bpm, mono = false) => {
+      // shortcut: 허밍은 템포 묻는 창에서만 고른다 — 이름에 BPM이 있는 허밍 파일은 창이 안 떠 악기로 읽힘, 불편하다는 말이 나오면 따로 고르는 곳을
+      if (bpm === undefined && api.AUDIO_TO_MIDI.test(file.name) && api.bpmFromName(file.name) === null) {
+        set({ askTempo: file, error: null })
+        return
+      }
+      set({ loading: true, error: null, askTempo: null })
       try {
-        const project = await api.uploadMidi(file)
+        const project = await api.uploadMidi(file, bpm ?? undefined, mono)
         set({
           project,
           preview: null,
@@ -164,6 +184,14 @@ export const useProject = create<ProjectState>((set, get) => {
     undo: () => changeVersion(api.undo),
 
     setInstrument: (trackId, program) => changeTrack((id) => api.setInstrument(id, trackId, program)),
+    deleteTrack: async (trackId) => {
+      const r = await changeTrack((id) => api.deleteTrack(id, trackId))
+      const project = get().project
+      if (r && project) set({ selectedTrackId: keepSelection(project) }) // 고른 트랙을 지웠으면 첫 트랙으로
+      return r
+    },
+    setSample: (trackId, sample) => changeTrack((id) => api.setSample(id, trackId, sample)),
+    setDrumSample: (trackId, pitch, sample) => changeTrack((id) => api.setDrumSample(id, trackId, pitch, sample)),
     setMix: (trackId, mix) => changeTrack((id) => api.setMix(id, trackId, mix)),
     setLane: (trackId, pitch, scale) => changeTrack((id) => api.setLane(id, trackId, pitch, scale)),
     setDrumSound: (trackId, pitch, sound) => changeTrack((id) => api.setDrumSound(id, trackId, pitch, sound)),

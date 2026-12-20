@@ -90,6 +90,13 @@ def test_chord_names():
     assert name_chord(w((10, 1), (2, 1), (5, 1)), 10, flats=True)[1] == "Bb"  # 플랫 조에서는 Bb
 
 
+def test_minor_sixth_over_its_sixth_is_half_diminished():
+    # E G Bb D 위에 베이스 E: Gm6/E가 아니라 Em7b5 (같은 네 음, 베이스를 근음으로). 베이스가 G면 그대로 Gm6
+    half_dim = w((4, 0.7), (7, 2.5), (10, 2), (2, 1))  # G · Bb가 크게 울려 근음 점수는 G가 앞선다
+    assert name_chord(half_dim, 4, flats=True)[1] == "Em7b5"
+    assert name_chord(half_dim, 7, flats=True)[1] == "Gm6"
+
+
 # ---------- 단조 · 한 마디에 두 코드 · 드럼 ----------
 
 def test_minor_key_with_harmonic_dominant():
@@ -224,6 +231,30 @@ def test_arpeggio_is_harmony_not_melody():
     assert [c.name for c in a.chords] == ["C7"]
 
 
+def test_close_ninth_arpeggio_is_harmony_not_melody():
+    # 한 옥타브 안에 모은 9화음을 8분음표로 오르내리면(Dm9 = A C D E F E D C) 거의 2도라 멜로디로 읽어
+    # 3 · 7 · 9음을 놓치고(Dm9 → D) 조성까지 틀렸다 (eval/harmony.py 펼침화음 ii9–V9–Imaj9–VI7)
+    from app.harmony.analyze import _is_melody
+
+    tonic = 8  # Ab major — 예전에 틀리던 조 중 하나
+    chords = [(2, (0, 3, 7, 10, 14)), (7, (0, 4, 7, 10, 14)), (0, (0, 4, 7, 11, 14)), (9, (0, 4, 7, 10))] * 2
+    keys, bass = [], []
+    for b, (deg, shape) in enumerate(chords):
+        root = (tonic + deg) % 12
+        close = sorted(55 + ((root + i) % 12 - 55) % 12 for i in shape)
+        seq = close + close[-2:0:-1]
+        keys += [Note(pitch=seq[i % len(seq)], start=b * 4 + i * 0.5, duration=0.5) for i in range(8)]
+        bass.append(Note(pitch=36 + root, start=b * 4, duration=4))
+    arp = Track(id="t1", name="Keys", notes=keys)
+    assert not _is_melody(arp, "t2")
+    a = analyze(Project(id="p", tracks=[arp, Track(id="t2", name="Bass", notes=bass)]))
+    assert a.key.name == "Ab major"
+    assert [c.name for c in a.chords] == ["Bbm9", "Eb9", "Abmaj9", "F7"] * 2
+    # 고른 리듬으로 2도씩 움직여도 자주 꺾이는 멜로디는 그대로 멜로디
+    walk = [60, 62, 64, 62, 64, 65, 64, 62, 60, 62, 59, 60, 62, 64, 65, 67]
+    assert _is_melody(Track(id="t3", name="Lead", notes=[Note(pitch=p, start=i * 0.5, duration=0.5) for i, p in enumerate(walk)]), "t2")
+
+
 def test_leaping_melody_with_varied_rhythm_stays_melody():
     # 코드음을 따라 뛰어도 리듬이 들쭉날쭉하면 멜로디 → 지나가는 음(A = 6음)이 이름에 붙지 않는다
     lead = [Note(pitch=p, start=s, duration=d) for p, s, d in [(72, 0, 1.5), (76, 1.5, 0.5), (69, 2, 1), (79, 3, 1)]]
@@ -233,6 +264,17 @@ def test_leaping_melody_with_varied_rhythm_stays_melody():
         Track(id="t3", name="Lead", notes=lead),
     ]))
     assert [c.name for c in a.chords] == ["C"]
+
+
+def test_short_top_line_in_a_chord_track_is_not_an_extension():
+    # 한 트랙에서 Em 화음을 누른 채 5도 넘게 위에서 짧게 지나가는 선율 F#(9음)은 Emadd9로 붙이지 않는다 (Alarma).
+    # 같은 높이에서 길게 누르면 화음 음이라 Emadd9
+    chord = [Note(pitch=p, start=0, duration=4) for p in (52, 55, 59)]
+    line = [Note(pitch=q, start=i * 0.5, duration=0.5) for i, q in enumerate((71, 78, 76, 78, 71, 78, 76, 74))]
+    passing = analyze(Project(id="p", tracks=[Track(id="t1", name="Keys", notes=chord + line)]))
+    assert passing.chords[0].name == "Em"
+    held = analyze(Project(id="p", tracks=[Track(id="t1", name="Keys", notes=chord + [Note(pitch=78, start=0, duration=4)])]))
+    assert held.chords[0].name == "Emadd9"
 
 
 def test_major_seventh_first_inversion():

@@ -1,6 +1,8 @@
 import * as Tone from 'tone'
 import type { Project } from '../api/types'
-import { createVoice, type Voice } from './instruments'
+import { createVoice, playEvents, type Voice } from './instruments'
+import { useSamples } from '../samples/library'
+import { createMaster, once } from './master'
 
 // Project를 Tone.js Transport에 올려 재생한다.
 // 시간은 백엔드처럼 박 단위로 다루고, Transport의 틱(1박 = PPQ틱)으로 바꿔 예약한다.
@@ -29,17 +31,6 @@ let playRequest = 0 // 샘플을 불러오는 동안 정지를 누르면, 로딩
 const transport = () => Tone.getTransport()
 const ticks = (beats: number) => `${Math.round(beats * transport().PPQ)}i`
 
-// Transport가 같은 틱의 이벤트를 부동소수 오차만큼 다른 시각으로 두 번 부를 때가 있다.
-// 1ms 안에 다시 불리면 같은 이벤트로 보고 건너뛴다 (다음 재생에서는 시각이 크게 달라서 영향 없음).
-function once(fn: (time: number) => void) {
-  let last = -Infinity
-  return (time: number) => {
-    if (Math.abs(time - last) < 0.001) return
-    last = time
-    fn(time)
-  }
-}
-
 function load(project: Project, muted: Record<string, boolean>) {
   const t = transport()
   t.stop()
@@ -51,14 +42,15 @@ function load(project: Project, muted: Record<string, boolean>) {
     c.volume.dispose()
   }
   channels = new Map()
-  master ??= new Tone.Volume(-4).toDestination()
+  master ??= createMaster()
 
   t.bpm.value = project.tempo
   t.timeSignature = [project.time_signature[0], project.time_signature[1]]
 
   let end = 0
+  const bpb = (project.time_signature[0] * 4) / project.time_signature[1]
   for (const track of project.tracks) {
-    const voice = createVoice(track)
+    const voice = createVoice(track, project.tempo)
     const volume = new Tone.Volume().connect(master)
     volume.mute = !!muted[track.id]
     const panner = new Tone.Panner(panValue(track.pan)).connect(volume)
@@ -66,9 +58,9 @@ function load(project: Project, muted: Record<string, boolean>) {
     voice.output.connect(fader)
     channels.set(track.id, { name: track.name, voice, fader, panner, volume })
 
-    for (const n of track.notes) {
+    for (const n of playEvents(track, bpb)) {
       t.schedule(
-        once((time) => voice.play(n.pitch, ticks(n.duration), time, n.velocity)),
+        once((time) => voice.play(n.pitch, ticks(n.duration), time, n.velocity, n.start)),
         ticks(n.start),
       )
       end = Math.max(end, n.start + n.duration)
@@ -94,11 +86,19 @@ function load(project: Project, muted: Record<string, boolean>) {
 export async function play(project: Project, muted: Record<string, boolean>, fromBeats = 0): Promise<string[]> {
   const request = ++playRequest
   await Tone.start() // 브라우저는 사용자가 클릭한 뒤에만 소리를 허용한다
+  await useSamples.getState().load() // 내 샘플 이름표를 읽은 뒤에 트랙 소리를 정한다
+  if (request !== playRequest) return []
   if (project !== loaded) load(project, muted)
   await Promise.all([...channels.values()].map((c) => c.voice.ready))
   if (request !== playRequest) return [] // 기다리는 사이 정지했거나 다른 파일을 열었음
   transport().start(undefined, ticks(fromBeats))
   return [...channels.values()].filter((c) => c.voice.fallback).map((c) => c.name)
+}
+
+/** 다음 재생 때 악기 소리를 새로 불러오게 한다 (소리 세트 · 내 샘플을 바꿨을 때) */
+export function invalidate() {
+  stop()
+  loaded = null
 }
 
 export function stop() {

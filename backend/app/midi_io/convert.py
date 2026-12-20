@@ -168,10 +168,13 @@ def _name_for_midi(name: str) -> str:
 
 
 def _name_from_midi(name: str) -> str:
+    """트랙 이름. 보이지 않는 제어 문자는 뺀다 — 이름이 NUL 한 글자로 저장된 샘플팩 MIDI(Cymatics Sphinx)가 빈칸 이름이 돼
+    점검 결과에 "Chords가 (빈칸)와 겹쳐요"로 나왔다. 빼고 나서 비면 부르는 쪽이 "Track n"으로."""
     try:
-        return name.encode("latin-1").decode("utf-8")
+        name = name.encode("latin-1").decode("utf-8")
     except (UnicodeEncodeError, UnicodeDecodeError):
-        return name  # 원래 latin-1 이름(예: "Café")이거나 이미 풀린 이름
+        pass  # 원래 latin-1 이름(예: "Café")이거나 이미 풀린 이름
+    return re.sub(r"[\x00-\x1f\x7f]", "", name)
 
 
 def project_to_midi_bytes(project: Project) -> bytes:
@@ -181,6 +184,8 @@ def project_to_midi_bytes(project: Project) -> bytes:
 
     sec_per_beat = 60.0 / project.tempo
     for track in project.tracks:
+        if track.audio is not None:  # 오디오 루프는 MIDI에 담을 수 없다 (음원 내보내기에는 담긴다)
+            continue
         inst = pretty_midi.Instrument(program=track.program, is_drum=track.is_drum, name=_name_for_midi(track.name))
         # 기본값이 아닐 때만 넣는다 (DAW가 자기 기본값을 쓰게)
         if track.volume != 100:

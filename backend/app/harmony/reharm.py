@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from app.harmony.analyze import FLAT_DEGREES, ChordSpan, HarmonyAnalysis, analyze, family, label, melody_ids, pc_name, spell
+from app.harmony.analyze import FLAT_DEGREES, ChordSpan, HarmonyAnalysis, family, label, melody_ids, pc_name, spell
+from app.harmony.harmonize import read_chords
 from app.models.project import Project
 
 # 코드 종류 → 근음에서의 음정 (analyze._quality가 붙이는 이름 전부)
@@ -321,7 +322,7 @@ class _Builder:
 
 def suggest(project: Project, start: float = 0.0, end: float | None = None) -> tuple[HarmonyAnalysis, list[Suggestion]]:
     """(지금 분석, 제안 최대 3개). [start, end) 박 안에서 시작하는 코드만 바꾼다. 바꿀 게 없는 스타일은 빠진다."""
-    a = analyze(project)
+    a = read_chords(project)
     if not a.chords:
         return a, []
     ids = melody_ids(project)

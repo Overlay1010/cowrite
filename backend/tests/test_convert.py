@@ -181,3 +181,23 @@ def test_korean_track_names_export_and_come_back():
     ])
     back = midi_bytes_to_project(project_to_midi_bytes(p))  # 예전에는 UnicodeEncodeError
     assert [t.name for t in back.tracks] == ["탑노트", "Café 멜로디 #1"]
+
+
+def test_control_characters_dropped_from_track_names():
+    """이름이 NUL 한 글자로 저장된 파일(샘플팩 MIDI)은 빈칸 이름 대신 "Track 1". 이름 속 제어 문자도 뺀다."""
+    pm = pretty_midi.PrettyMIDI()
+    for name in ("\x00", "Lead\x00"):
+        inst = pretty_midi.Instrument(program=0, name=name)
+        inst.notes.append(pretty_midi.Note(velocity=90, pitch=60, start=0, end=0.5))
+        pm.instruments.append(inst)
+    buf = io.BytesIO()
+    pm.write(buf)
+    assert [t.name for t in midi_bytes_to_project(buf.getvalue()).tracks] == ["Track 1", "Lead"]
+
+
+def test_saved_track_names_drop_control_characters():
+    """MIDI를 읽을 때 빼기 전에 올린 곡도 불러오면 보이지 않는 글자를 뺀다 (빈 이름이 되면 Track 번호)."""
+    from app.models.project import Track
+
+    assert Track(id="t1", name="\x00").name == "Track 1"
+    assert Track(id="t3", name="Lead\x01 ").name == "Lead"

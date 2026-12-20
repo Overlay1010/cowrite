@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { audioFormats, convertAudio, downloadMidi, downloadTracksZip, saveBlob } from '../api/client'
-import { positionBeats } from '../audio/engine'
+import { OPENABLE_ACCEPT, audioFormats, convertAudio, downloadMidi, downloadTracksZip, saveBlob } from '../api/client'
+import { invalidate, positionBeats } from '../audio/engine'
+import { SOUND_SETS, currentSet, useSoundSet } from '../audio/soundset'
 import { useShortcutHelp } from '../shortcuts'
 import { silenced, usePlayer } from '../store/player'
 import { timeAgo } from '../time'
 import { useProject } from '../store/project'
+import { useSamples } from '../samples/library'
+import { useSamplePack } from '../store/samplePack'
 
 function PlayIcon() {
   return (
@@ -131,6 +134,7 @@ function ExportMenu() {
           <p className="export-note">
             지금 저장된 상태 기준{preview ? ' · 적용 전 미리보기는 들어가지 않아요' : ''} · 드럼 소리 선택은 MIDI에는 안 담기고 음원에는 담겨요
           </p>
+          <SoundSetNote />
         </div>
       )}
     </div>
@@ -184,6 +188,52 @@ function TransportDisplay({ bpm, beatsPerBar }: { bpm: number; beatsPerBar: numb
         <span className="val">{time}</span>
       </span>
     </div>
+  )
+}
+
+/** 음원 내보내기 메뉴: 지금 소리 세트와 라이선스. CC BY-SA 세트면 배포할 때 조건이 붙을 수 있다고 알린다 */
+function SoundSetNote() {
+  useSoundSet((s) => s.id) // 세트를 바꾸면 다시 그린다
+  const set = currentSet()
+  return (
+    <p className={set.shareAlike ? 'export-note warn' : 'export-note'}>
+      음원 악기 소리: {set.name.replace(/ \(.*\)$/, '')} ({set.license})
+      {set.shareAlike && ' · 이 소리로 만든 음원을 배포하면 같은 라이선스(동일 조건 변경 허락) 조건이 붙을 수 있어요. 배포할 음원은 FluidR3로 내보내는 게 안전해요'}
+    </p>
+  )
+}
+
+/** 멜로디 악기 소리 세트 고르기 (이 브라우저에 기억). 바꾸면 멈추고 다음 재생 때 새 소리를 불러온다 */
+function SoundSetPicker() {
+  const { id, choose } = useSoundSet()
+  return (
+    <select
+      className="soundset"
+      value={id}
+      onChange={(e) => {
+        usePlayer.getState().stop()
+        invalidate()
+        choose(e.target.value)
+      }}
+      aria-label="악기 소리 세트"
+      title="멜로디 악기 소리 세트 (드럼은 그대로). 바꾸면 다음 재생 때 새 소리를 불러와요"
+    >
+      {SOUND_SETS.map((s) => (
+        <option key={s.id} value={s.id}>
+          소리 · {s.name}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** 내 샘플팩 창 열기 (넣은 샘플 수) */
+function SamplePackButton() {
+  const count = useSamples((s) => s.samples.length)
+  return (
+    <button className="version" onClick={() => useSamplePack.getState().setOpen(true)} title="내 원샷 샘플을 넣어 악기로 쓰기 (이 브라우저에만 저장)">
+      내 샘플{count ? ` ${count}` : ''}
+    </button>
   )
 }
 
@@ -278,6 +328,8 @@ export function TopBar() {
         <button className="keys" onClick={() => useShortcutHelp.getState().setOpen(true)} title="단축키 목록 (?)" aria-label="단축키 목록">
           ?
         </button>
+        {project && <SoundSetPicker />}
+        <SamplePackButton />
         {project && (
           <button className="version" onClick={() => setHistoryOpen(true)} title="지금까지 저장된 상태 · 예전으로 되돌리기">
             히스토리
@@ -286,7 +338,7 @@ export function TopBar() {
         <input
           ref={input}
           type="file"
-          accept=".mid,.midi"
+          accept={OPENABLE_ACCEPT}
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0]
@@ -294,7 +346,7 @@ export function TopBar() {
             e.target.value = ''
           }}
         />
-        <button onClick={() => input.current?.click()} disabled={loading}>
+        <button onClick={() => input.current?.click()} disabled={loading} title=".mid 파일 열기 · 오디오(WAV 등)는 음을 읽어 MIDI로 바꿔서 열어요">
           {loading ? '읽는 중…' : 'MIDI 열기'}
         </button>
         {project && (

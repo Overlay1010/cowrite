@@ -18,9 +18,10 @@ const GM_FAMILIES = [
 ]
 const GM_NAMES: Record<number, string> = {
   0: '그랜드 피아노', 4: '전자 피아노', 5: '전자 피아노 (FM)', 24: '나일론 기타', 25: '스틸 기타',
-  27: '클린 일렉 기타', 32: '어쿠스틱 베이스', 33: '핑거 베이스', 34: '피크 베이스', 38: '신스 베이스',
+  27: '클린 일렉 기타', 32: '어쿠스틱 베이스', 33: '핑거 베이스', 34: '피크 베이스', 35: '프렛리스 베이스',
+  36: '슬랩 베이스', 37: '슬랩 베이스 2', 38: '신스 베이스', 39: '신스 베이스 2',
   48: '스트링 앙상블', 52: '합창', 61: '브라스 섹션', 73: '플룻', 80: '사각파 리드', 81: '톱니파 리드',
-  88: '뉴에이지 패드', 89: '따뜻한 패드', 9: '글로켄슈필',
+  88: '뉴에이지 패드', 89: '따뜻한 패드', 90: '폴리신스 패드', 91: '콰이어 패드', 95: '스윕 패드', 9: '글로켄슈필',
 }
 
 // General MIDI 악기 이름 (번호 = 목록 위치). 한국어 이름이 없는 악기는 이 이름을 보여 준다.
@@ -50,6 +51,15 @@ export function programName(program: number): string {
 
 /** 트랙 소리 이름: 드럼이면 킷 이름, 아니면 악기 이름 */
 export function soundName(track: Track): string {
+  if (track.audio) return `오디오 루프 · ${track.audio.sample.name}`
+  if (track.sample && !track.is_drum) return `내 샘플 · ${track.sample.name}`
+  if (track.is_drum) {
+    // 실제로 치는 레인에 넣은 내 샘플 (트랙 메뉴의 '내 샘플 · …'과 같은 이름)
+    const lanes = new Set(track.notes.map((n) => n.pitch))
+    const mine = Object.entries(track.drum_samples ?? {}).filter(([pitch]) => lanes.has(Number(pitch))).map(([, ref]) => ref)
+    if (mine.length === 1) return `내 샘플 · ${mine[0].name}`
+    if (mine.length) return `내 샘플 ${mine.length}개 · ${kitName(track.program)}`
+  }
   return track.is_drum ? `드럼 킷 ${kitName(track.program)}` : programName(gmProgramOf(track))
 }
 

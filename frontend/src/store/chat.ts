@@ -4,6 +4,7 @@ import type { LogEntry, ToolStep } from '../api/types'
 import { changedTrackIds } from '../diff'
 import { selectionLabel } from '../selection'
 import { useProject } from './project'
+import { freshSampleInfos, loopsStale } from '../samples/library'
 
 export type LiveStep = ToolStep & { running?: boolean }
 
@@ -53,9 +54,26 @@ const TOOL_LABELS: Record<string, string> = {
   set_mix: '볼륨 · 팬 바꾸기',
   duplicate_track: '트랙 복제',
   set_drum_sound: '드럼 소리 바꾸기',
+  vary_hats: '하이햇 손보기',
   get_project_info: '트랙 확인',
   analyze_harmony: '화성 분석',
   suggest_reharmonization: '리하모니 제안',
+  apply_chords: '제안대로 코드 바꾸기',
+  suggest_chords: '어울리는 코드 찾기',
+  choose_chords: '코드 정하기',
+  generate_chords: '코드 깔기',
+  generate_bassline: '베이스 만들기',
+  generate_melody: '멜로디 만들기',
+  add_sections: '프리코러스 · 후렴 잇기',
+  restyle_melody: '멜로디 리듬 바꾸기',
+  generate_drums: '드럼 만들기',
+  arrange: '편곡 한 번에',
+  use_sample: '내 샘플로 바꾸기',
+  groove_from_loop: '루프 리듬 옮기기',
+  add_loop: '루프 깔기',
+  add_track: '트랙 추가',
+  delete_track: '트랙 지우기',
+  suggest_instruments: '악기 추천',
   start_over: '미리보기 버리고 다시 시작',
 }
 export const toolLabel = (name: string) => TOOL_LABELS[name] ?? name
@@ -84,6 +102,8 @@ export const useChat = create<ChatState>((set, get) => ({
     const startedAt = performance.now()
     try {
       const sent = picked && { track_ids: picked.trackIds, beats: picked.beats, pitches: picked.pitches, label: picked.label }
+      if (loopsStale()) update((m) => ({ ...m, status: '내 루프를 새 방식으로 다시 읽는 중…' }))
+      const samples = await freshSampleInfos()
       const r = await chatStream(project.id, text, (e) => {
         if (e.kind === 'thinking') {
           update((m) => ({ ...m, status: e.round === 1 ? '생각하는 중…' : '결과를 보고 다음 할 일을 정하는 중…' }))
@@ -101,7 +121,7 @@ export const useChat = create<ChatState>((set, get) => ({
             return { ...m, steps }
           })
         }
-      }, sent)
+      }, sent, samples)
       const secs = ((performance.now() - startedAt) / 1000).toFixed(1)
       update(() => ({
         id: liveId,

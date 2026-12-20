@@ -13,15 +13,22 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.models.project import Project, Track
+from app.models.sound import heard_program
 
 # (음 번호, 시작, 길이, 가중치, 트랙 번호) — 멜로디 트랙은 가중치를 낮춰 지나가는 음이 코드음으로 잡히지 않게 한다
 Tone = tuple[int, float, float, float, int]
 MELODY_WEIGHT = 0.5
 STEPWISE = 0.5  # 한 줄 트랙에서 2도 이내로 움직인 비율이 이 이상이면 멜로디 (아래면 펼침화음). 멜로디는 보통 6~7할이 2도
 EVEN_RHYTHM = 0.8  # 뛰어 움직이는 한 줄 트랙이라도, 음 사이 간격이 이만큼 같아야 펼침화음 (아니면 멜로디)
+# 2도로 움직여도 고른 리듬으로 오르내림마다 3음 넘게(SWEEP_NOTES) 한 방향을 이어 가는 구간이 이 비율 이상이면 펼침화음 —
+# 한 옥타브 안에 모은 9화음(A C D E F)을 오르내리면 거의 2도라 멜로디로 읽고 3 · 7 · 9음을 놓쳤다 (2026-11-18).
+# 생성 곡 펼침화음 0.88~1.0, 고른 리듬 민요 멜로디 최대 0.64, 음계를 무작위로 걷는 생성 멜로디 1920개 중 2개만 0.8 넘음.
+# 평균 길이로 재면 한 번 길게 쭉 간 멜로디도 걸렸다 (1920개 중 11개)
+SWEEP = 0.8
+SWEEP_NOTES = 3
 
 # ---------- 이름 ----------
 
@@ -215,7 +222,9 @@ def _quality(present: set[int]) -> str:
         return "7sus4" if m7 else "sus4"
     if nine:
         return "sus2"
-    return "5" if p5 else ""
+    # 5음도 없이 근음만 울려도 "5"(3음 없음) — 예전엔 ""(장3화음)이라 G와 지나가는 Ab만 친 마디가 "G"가 되어
+    # 단조 곡을 장조로 읽고(마지막 코드가 장3화음 I), 반주 · 베이스가 없는 B를 깔 뻔했다 (2026-11-18)
+    return "5"
 
 
 def name_chord(
@@ -238,6 +247,9 @@ def name_chord(
         htop = max(wh)
         present = {i for i in present if i not in (2, 5, 9) or wh[(root + i) % 12] >= htop * 0.15 or (root + i) % 12 in own}
     q = _quality(present)
+    if q == "m6" and bass is not None and (bass - root) % 12 == 9:
+        # 같은 네 음: 6음이 베이스면 그 베이스를 근음으로 한 m7b5 (E G Bb D 위에 베이스 E = Em7b5, Gm6/E라고 하지 않는다)
+        root, q = bass, "m7b5"
     name = pc_name(root, flats) + q
     if bass is not None and bass != root:
         name += "/" + pc_name(bass, flats)
@@ -308,6 +320,8 @@ DIATONIC = {
 
 
 def family(quality: str) -> str | None:
+    if quality == "5":  # 3음 없음 — 예전엔 아래 숫자 검사(7 · 9 · 13)에 걸려 장3화음으로 셌다 (2026-11-18)
+        return None
     if quality.startswith("dim") or quality == "m7b5":
         return "dim"
     if quality.startswith("m") and not quality.startswith("maj"):
@@ -410,30 +424,89 @@ class HarmonyAnalysis:
         return f"조성: {self.key.name} [확실도 {self.key.confidence}]{alt}\n코드: " + " · ".join(bars)
 
 
+POLY = 0.1  # 같이 시작하는 음이 이 비율보다 많으면 화음 트랙
+TOGETHER = 0.05  # 박. 이 안에서 시작하면 같이 누른 것 (손으로 친 화음의 어긋남)
+
+
+def is_line(track: Track) -> bool:
+    """한 줄로 움직이는 트랙 — 멜로디 · 베이스 · 아르페지오. 화음 트랙은 여러 음을 같은 순간에 누른다.
+    처음엔 음이 겹치는 비율로 봤는데, 꾸밈음 · 레가토로 음이 살짝씩 겹치는 멜로디(Cymatics Sphinx)가 화음 트랙이 돼
+    코드를 붙이지 않고 멜로디 음으로 코드 이름을 지었고(E/G), 반주가 멜로디를 피하지 못하고 같은 높이에 깔렸다 → 같이 시작하는 음의 비율로."""
+    starts = sorted(n.start for n in track.notes)
+    if len(starts) < 2:
+        return True
+    together = sum(1 for a, b in zip(starts, starts[1:]) if b - a < TOGETHER)
+    return together / (len(starts) - 1) < POLY
+
+
 def _is_melody(track: Track, lowest: str | None) -> bool:
     """한 줄로만 움직이는(겹치는 음이 거의 없는) 트랙 중 가장 낮은 트랙(베이스)이 아니고, 순차로 움직이는 것.
 
     펼침화음(아르페지오)도 한 줄이지만 3 · 4도로 뛰며 같은 리듬(8분음표만 …)을 되풀이한다 → 화음으로 본다.
     멜로디는 대부분 2도(반음 · 온음)로 움직이고, 코드음을 따라 뛰는 멜로디도 음 길이가 들쭉날쭉하다.
+    촘촘히 모은 펼침화음은 2도로 움직여도 고른 리듬으로 길게 오르내린다(SWEEP) — 멜로디는 방향을 자주 바꾼다.
     """
-    if track.id == lowest or len(track.notes) < 2:
+    if track.id == lowest or len(track.notes) < 2 or not is_line(track):
         return False
     notes = sorted(track.notes, key=lambda n: n.start)
-    overlaps = sum(1 for a, b in zip(notes, notes[1:]) if b.start < a.start + a.duration - 1e-3)
-    if overlaps / (len(notes) - 1) >= 0.1:
-        return False
-    moves = [abs(b.pitch - a.pitch) for a, b in zip(notes, notes[1:]) if b.pitch != a.pitch]
-    if not moves or sum(1 for m in moves if m <= 2) / len(moves) >= STEPWISE:
+    moves = [b.pitch - a.pitch for a, b in zip(notes, notes[1:]) if b.pitch != a.pitch]
+    if not moves:
         return True
     gaps = Counter(round(b.start - a.start, 2) for a, b in zip(notes, notes[1:]))
-    return gaps.most_common(1)[0][1] / (len(notes) - 1) < EVEN_RHYTHM
+    even = gaps.most_common(1)[0][1] / (len(notes) - 1) >= EVEN_RHYTHM
+    if sum(1 for m in moves if abs(m) <= 2) / len(moves) >= STEPWISE:
+        return not (even and _sweeps(moves) >= SWEEP)
+    return not (even or _gapped(notes))
+
+
+def _gapped(notes: list[Note]) -> bool:
+    """군데군데 쉬는 펼침화음 (멜로디가 치는 자리를 비운 아르페지오 — generate_chords): 음 길이가 다 같고, 시작도 그 길이의 배수 간격."""
+    length, same = Counter(round(n.duration, 2) for n in notes).most_common(1)[0]
+    steps = [(b.start - a.start) / max(length, 0.01) for a, b in zip(notes, notes[1:])]
+    return same / len(notes) >= EVEN_RHYTHM and sum(abs(s - round(s)) < 0.02 for s in steps) / len(steps) >= EVEN_RHYTHM
+
+
+def _sweeps(moves: list[int]) -> float:
+    """한 방향으로 SWEEP_NOTES번 넘게 이어 움직인 구간의 비율 (처음 · 끝 구간은 잘렸을 수 있어 빼고)."""
+    runs, cur = [], 1
+    for a, b in zip(moves, moves[1:]):
+        if (a > 0) == (b > 0):
+            cur += 1
+        else:
+            runs.append(cur)
+            cur = 1
+    runs.append(cur)
+    inner = runs[1:-1] or runs
+    return sum(1 for r in inner if r >= SWEEP_NOTES) / len(inner)
 
 
 def melody_ids(project: Project) -> set[str]:
-    """멜로디로 보는 트랙 id (리하모니 제안이 부딪힘을 검사하는 음)."""
+    """멜로디로 보는 트랙 id (리하모니 제안이 부딪힘을 검사하는 음).
+
+    베이스 악기(GM 32~39) 트랙은 멜로디로 보지 않는다: 베이스를 하나 더 깔면 원래 베이스가 가장 낮은 트랙이 아니게 되어
+    한 줄 순차 진행이라 멜로디로 읽혔다 (lofi_groove에 베이스를 깔고 패드를 깔면 패드가 원래 베이스 높이로 내려옴)."""
     pitched = [t for t in project.tracks if not t.is_drum and t.notes]
     lowest = min(pitched, key=lambda t: sum(n.pitch for n in t.notes) / len(t.notes)).id if pitched else None
-    return {t.id for t in pitched if _is_melody(t, lowest)}
+    return {t.id for t in pitched if not 32 <= heard_program(t) <= 39 and _is_melody(t, lowest)}
+
+
+SHORT = 1.0  # 박. 화음 트랙 안의 윗선율로 볼 음의 길이 (이보다 짧게 지나가는 음)
+# 윗선율 음의 가중치. 근음 · 3화음에는 거의 그대로 세고, 1.0보다 작아서 화음 트랙 음(wh · own)에는 들지 않는다 →
+# 지나가는 음이 9 · 11 · 13음으로 이름에 붙지 않는다. 멜로디처럼 0.5로 낮추면 위에서 짧게 친 3음까지 약해져 Dm이 D5가 됐다 (Carved)
+LINE_WEIGHT = 0.99
+
+
+def top_line(track: Track) -> set[int]:
+    """화음 트랙에 섞인 윗선율 음 (track.notes 번호): 짧고, 아래에 화음(두 음 이상)이 울리며 그 화음보다 5도 넘게 위인 음
+    (Alarma의 선율 F#이 Em을 Emadd9로 만들었다). 아래가 베이스 하나뿐인 펼침화음은 화음 음 그 자체라 넣지 않는다."""
+    out = set()
+    for i, n in enumerate(track.notes):
+        if n.duration >= SHORT:
+            continue
+        below = [m.pitch for m in track.notes if m is not n and m.start <= n.start + 1e-6 < m.start + m.duration]
+        if len(below) >= 2 and max(below) <= n.pitch - CLOSE_BASS:
+            out.add(i)
+    return out
 
 
 def _tones(project: Project) -> list[Tone]:
@@ -441,8 +514,31 @@ def _tones(project: Project) -> list[Tone]:
     melody = melody_ids(project)
     out: list[Tone] = []
     for i, t in enumerate(pitched):
-        weight = MELODY_WEIGHT if t.id in melody else 1.0
-        out += [(n.pitch, n.start, n.duration, weight, i) for n in t.notes]
+        line = set() if t.id in melody else top_line(t)
+        for j, n in enumerate(t.notes):
+            weight = MELODY_WEIGHT if t.id in melody else LINE_WEIGHT if j in line else 1.0
+            out.append((n.pitch, n.start, n.duration, weight, i))
+    return out
+
+
+def _bare_roots(spans: list[ChordSpan], tones: list[Tone], key: KeyInfo) -> list[ChordSpan]:
+    """근음만 울린 구간(3음 · 5음 없음 — 옥타브로 끝나는 마지막 마디, 멜로디가 근음 둘레만 도는 마디)은 정한 조의 음계 화음으로
+    (G 장조면 G, G 단조면 Gm). 조를 정할 때는 장 · 단을 모르는 "5"로 둔다 — 장3화음으로 짐작해 단조 곡을 장조로 읽었다 (2026-11-18).
+    5음까지 울린 파워코드(G5)와, 조에서 장 · 단이 하나로 정해지지 않는 근음(단조의 V)은 그대로. 이름이 같아진 이웃은 합친다."""
+    out: list[ChordSpan] = []
+    for c in spans:
+        if c.quality == "5" and c.root is not None:
+            w, _, _, own, _ = _weights(tones, c.start, c.end)
+            fifth = (c.root + 7) % 12
+            allowed = DIATONIC[key.mode].get((c.root - key.tonic) % 12, set())
+            if w[fifth] < max(w) * PRESENT and fifth not in own and len(allowed) == 1:
+                q = {"maj": "", "min": "m", "dim": "dim"}[next(iter(allowed))]
+                head, *slash = c.name.split("/")
+                c = replace(c, quality=q, name="/".join([head[: -1] + q, *slash]))
+        if out and out[-1].name == c.name and abs(out[-1].end - c.start) < 1e-6:
+            out[-1] = replace(out[-1], end=c.end)
+        else:
+            out.append(c)
     return out
 
 
@@ -501,6 +597,7 @@ def analyze(project: Project, split_margin: float = 0.12) -> HarmonyAnalysis:
 
     # 4) 코드 진행까지 보고 키를 정하고, 그 키의 #/b로 이름을 다시 붙인 뒤 로마숫자 · 기능
     key = decide_key(hist, merged)
+    merged = _bare_roots(merged, tones, key)
     for c in merged:
         if c.root is not None:
             c.name = spell(c.root, key) + c.quality + (f"/{spell(c.bass, key)}" if c.bass is not None and c.bass != c.root else "")

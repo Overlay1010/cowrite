@@ -8,8 +8,9 @@ import pytest
 from app.agent.loop import ToolStep
 from app.midi_io.convert import midi_bytes_to_project
 from app.tools import run_tool
-from eval.cases import CASES
-from eval.spec import ALL, Call, Case, OneOf, Pitches, Range, score
+from app.tools.samples import library
+from eval.cases import CASES, PACK
+from eval.spec import ALL, Call, Case, Has, OneOf, Parts, Pitches, Range, score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import make_samples  # noqa: E402
@@ -28,8 +29,17 @@ def concrete(call: Call) -> dict:
             out[k] = int(mid) if k in ("semitones", "octaves", "program", "velocity", "times", "volume", "volume_offset", "pan", "octaves") else mid
         elif isinstance(v, Pitches):
             out[k] = sorted(v.must)
+        elif isinstance(v, Has):
+            out[k] = v.text
         elif isinstance(v, OneOf):
-            out[k] = sorted(v.values)[0]
+            out[k] = sorted(v.values, key=lambda x: (x is not None, str(x)))[0]  # None(비워 둠)이 있으면 그것부터
+        elif isinstance(v, Parts):  # 꼭 있어야 할 파트만, 정답 인자는 위와 같은 규칙으로
+            parts = []
+            for role, bars in v.want:
+                fields = {key: want for r, key, want in v.fields if r == role}
+                part = {"role": role, **({"bars": list(bars)} if bars else {}), **concrete(Call("", fields))}
+                parts.append(part)
+            out[k] = parts
         else:
             out[k] = v
     return {k: v for k, v in out.items() if v is not None}
@@ -43,10 +53,12 @@ def step(name, args, ok=True, changed=3):
 def test_every_answer_is_reachable(case: Case):
     # 정답 호출을 실제로 실행하면 음이 바뀌고, 그 기록이 정답으로 채점돼야 한다
     project = midi_bytes_to_project(make_samples.SAMPLES[f"{case.sample}.mid"]())
-    steps = []
+    # 먼저 읽어야 하는 도구(예: 구간을 읽는 get_project_info)도 부른 것으로 친다
+    steps = [ToolStep(name=tool, args={}, ok=True, summary="", changed_notes=0, changed_settings=False) for tool in case.reads]
     for call in case.expect:
         args = concrete(call)
-        result = run_tool(project, call.tool, args)
+        with library(PACK if case.samples else None):
+            result = run_tool(project, call.tool, args)
         assert result.changed_notes > 0 or result.changed_settings, f"{case.id} {call} 은 바뀌는 게 없음"
         project = result.project
         steps.append(ToolStep(name=call.tool, args=args, ok=True, summary="",
@@ -147,3 +159,15 @@ def test_harmony_eval_scoring():
     am7 = Truth(0, 4, 9, "m7")
     assert same_tones(0, "6", am7)  # Am7 = C6 (같은 음)
     assert not same_tones(0, "maj7", am7)
+
+
+def test_label_check_reasons():
+    """오디오 → MIDI 평가에서 정답 mid가 소리와 안 맞는 곡을 가리는 규칙 (eval/labels.py)."""
+    from eval.labels import _f1, reasons_of
+
+    assert reasons_of(0.6, 0.6, 0.0, 0.6, 0, 0.1) == []
+    assert reasons_of(0.1, 0.4, -4.0, 0.4, 0, 0.1) == ["자리 어긋남"]
+    assert reasons_of(0.3, 0.32, -4.0, 0.32, 0, 0.1) == []  # 조금 오른 건 우연일 수 있어 문제로 안 친다
+    assert reasons_of(0.2, 0.2, 0.0, 0.5, 12, 0.1) == ["조 · 옥타브 다름"]
+    assert reasons_of(0.0, 0.0, 0.0, 0.0, 0, 0.8) == ["안 들림"]
+    assert _f1([(0.0, 60), (1.0, 62)], [(0.02, 60), (1.0, 64)], 0.05) == 0.5

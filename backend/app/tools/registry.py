@@ -11,22 +11,29 @@ from app.tools.base import Tool, ToolError, ToolResult
 from app.tools.edits import (
     AdjustVelocityArgs,
     QuantizeArgs,
+    RestyleMelodyArgs,
     ShiftOctaveArgs,
     SwingArgs,
     TransposeArgs,
     adjust_velocity,
     quantize,
+    restyle_melody,
     shift_octave,
     swing,
     transpose,
 )
 from app.tools.drums import SetDrumSoundArgs, set_drum_sound
+from app.tools.hats import VaryHatsArgs, vary_hats
 from app.tools.harmony import (
     AnalyzeHarmonyArgs,
     ApplyChordsArgs,
+    ChooseChordsArgs,
+    SuggestChordsArgs,
     SuggestReharmonizationArgs,
     analyze_harmony,
     apply_chords,
+    choose_chords,
+    suggest_chords,
     suggest_reharmonization,
 )
 from app.tools.feel import HumanizeArgs, VelocityRampArgs, humanize, velocity_ramp
@@ -35,7 +42,15 @@ from app.tools.instrument import SetInstrumentArgs, set_instrument
 from app.tools.mix import SetMixArgs, set_mix
 from app.tools.notes import CopyBarsArgs, DeleteNotesArgs, SetLengthArgs, copy_bars, delete_notes, set_length
 from app.tools.tempo import SetTempoArgs, set_tempo
-from app.tools.tracks import DuplicateTrackArgs, duplicate_track
+from app.tools.generate import (
+    AddTrackArgs, GenerateBasslineArgs, GenerateChordsArgs, GenerateDrumsArgs, GenerateMelodyArgs, add_track, generate_bassline,
+    generate_chords, generate_drums, generate_melody,
+)
+from app.tools.samples import AddLoopArgs, GrooveFromLoopArgs, UseSampleArgs, add_loop, groove_from_loop, use_sample
+from app.tools.tracks import DeleteTrackArgs, DuplicateTrackArgs, delete_track, duplicate_track
+from app.tools.suggest import SuggestInstrumentsArgs, suggest_instruments
+from app.tools.arrange import ArrangeArgs, arrange
+from app.tools.form import AddSectionsArgs, add_sections
 
 TOOLS: dict[str, Tool] = {
     t.name: t
@@ -69,6 +84,19 @@ TOOLS: dict[str, Tool] = {
             apply_chords,
         ),
         Tool(
+            "suggest_chords",
+            "화음 트랙이 없는 멜로디에 붙일 코드 진행 후보를 색마다(기본 · 어둡게 · 밝게 · 세련되게) 계산해 마디별 코드와 멜로디와의 관계를 알려 준다. "
+            "사용자가 반주의 분위기 · 느낌을 말했을 때 먼저 부른다. 프로젝트는 바꾸지 않는다. 이미 화음 트랙이 있으면 suggest_reharmonization.",
+            SuggestChordsArgs,
+            suggest_chords,
+        ),
+        Tool(
+            "choose_chords",
+            "suggest_chords 후보 중 하나를 곡의 코드로 정한다. 소리는 안 나고, 이어서 arrange · generate_chords · generate_bassline이 까는 트랙이 이 코드를 따른다.",
+            ChooseChordsArgs,
+            choose_chords,
+        ),
+        Tool(
             "transpose",
             "고른 음을 반음 단위로 올리거나 내린다. 드럼 트랙은 건너뛴다.",
             TransposeArgs,
@@ -99,6 +127,12 @@ TOOLS: dict[str, Tool] = {
             swing,
         ),
         Tool(
+            "restyle_melody",
+            "멜로디 리듬을 장르로: 그 장르 반주가 당겨 치는 자리로 멜로디 음을 반 박 당긴다 (음 높이 · 순서 그대로).",
+            RestyleMelodyArgs,
+            restyle_melody,
+        ),
+        Tool(
             "set_tempo",
             "곡 템포(BPM)를 바꾼다. 음표의 박 위치는 그대로라 마디는 안 바뀌고 빠르기만 달라진다.",
             SetTempoArgs,
@@ -109,6 +143,27 @@ TOOLS: dict[str, Tool] = {
             "트랙의 악기(General MIDI 악기 번호)를 바꾼다. 음은 그대로고 소리만 달라진다. 드럼 트랙은 건너뛴다.",
             SetInstrumentArgs,
             set_instrument,
+        ),
+        Tool(
+            "use_sample",
+            "트랙 소리를 사용자가 넣은 샘플팩의 원샷(내 샘플)으로 바꾼다. 음은 그대로. sample을 비우면 트랙 역할(베이스 · 패드 · 건반 · 플럭 · 멜로디)과 "
+            "음역에 어울리는 샘플을 골라 이유 · 다른 후보와 함께 알려 준다. \"내 샘플 · 샘플팩 · 내 소리로\"일 때 쓴다 (GM 악기는 set_instrument).",
+            UseSampleArgs,
+            use_sample,
+        ),
+        Tool(
+            "groove_from_loop",
+            "사용자 샘플팩의 루프(하이햇 · 드럼 루프)에 녹음된 리듬 — 치는 자리 · 세기 · 열린 햇 — 을 하이햇 MIDI로 옮겨 곡 길이만큼 되풀이한다. "
+            "격자에 맞추지 않아 루프의 그루브가 그대로 남는다. \"내 루프 리듬으로 · 루프처럼 · 이 루프 그루브로 하이햇\"일 때.",
+            GrooveFromLoopArgs,
+            groove_from_loop,
+        ),
+        Tool(
+            "add_loop",
+            "사용자 샘플팩의 루프 파일을 오디오 트랙으로 그대로 깐다 (소리 그대로 · 곡 템포에 맞춰 재생 속도를 바꿈 · 음은 못 고침). "
+            "\"루프를 그대로 깔아줘 · 루프 소리 그대로 · 오디오로\"일 때. 리듬만 옮겨 MIDI로 고칠 수 있게 하려면 groove_from_loop.",
+            AddLoopArgs,
+            add_loop,
         ),
         Tool(
             "delete_notes",
@@ -153,10 +208,90 @@ TOOLS: dict[str, Tool] = {
             duplicate_track,
         ),
         Tool(
+            "generate_chords",
+            "곡의 코드(분석 결과)나 사용자가 말한 진행(progression)을 따라 새 트랙에 화음을 깐다. "
+            "pattern pad = 길게 누르는 패드, stab = 리듬으로 끊어 치는 반주, arpeggio = 한 음씩 펼치기. "
+            "악기 · 음역은 말이 없으면 곡에 맞춰 고른다. 결과에 새 트랙 id와 버전이 나온다. "
+            "\"다른 버전\"은 track_id(만든 트랙)와 version(앞 버전 + 1)으로 같은 트랙을 다시 만든다.",
+            GenerateChordsArgs,
+            generate_chords,
+        ),
+        Tool(
+            "generate_bassline",
+            "곡의 코드(분석 결과)나 사용자가 말한 진행(progression)을 따라 새 트랙에 베이스라인을 만든다. "
+            "코드가 바뀌면 근음, 드럼 킥이 있으면 킥에 맞춰 치고, 다음 코드로 이어 주는 음을 넣는다. "
+            "style로 근음 · 근음+5음 · 옥타브 · 워킹. 결과에 새 트랙 id와 버전이 나온다. "
+            "\"다른 버전\"은 track_id(만든 트랙)와 version(앞 버전 + 1)으로 같은 트랙을 다시 만든다.",
+            GenerateBasslineArgs,
+            generate_bassline,
+        ),
+        Tool(
+            "generate_melody",
+            "곡의 코드(분석 결과)나 사용자가 말한 진행(progression)을 따라 새 트랙에 멜로디 한 줄을 새로 짓는다. "
+            "실제 곡 2만6천 곡의 멜로디 통계(박마다 코드음 비율 · 음 움직임 · 마디 리듬)로 음을 고르고, 8마디마다 묻고 답하며 2마디 동기를 되풀이한다. "
+            "실제 곡과 똑같은 8음 조각은 만들지 않는다. 음역은 다른 트랙 위쪽. 결과에 새 트랙 id와 버전이 나온다. "
+            "\"다른 버전\"은 track_id(만든 트랙)와 version(앞 버전 + 1)으로 같은 트랙을 다시 만든다. 있는 멜로디의 리듬만 장르로 바꾸는 건 restyle_melody.",
+            GenerateMelodyArgs,
+            generate_melody,
+        ),
+        Tool(
+            "generate_drums",
+            "장르 드럼을 깐다 (로파이 · 붐뱁 · 하우스 · 트랩 · 팝 · 록 · 펑크 · 소울 · 재즈 · 라틴). 하우스 · 트랩 말고는 실제 드러머 연주"
+            "(Groove MIDI)에서 곡 템포에 맞는 루프를 찾아 쓴다. 기본은 부분마다 따로 트랙(Kick · Snare · Hats · Drum FX) — "
+            "트랙마다 킷을 따로 고를 수 있다. 스타일마다 어울리는 킷과 소리 조합(808 · 909 · 일렉 · 어쿠스틱을 섞어서)을 고르고, "
+            "4마디마다 필인 · 크래시를 넣는다. 결과에 새 트랙 id와 버전이 나온다. "
+            "다시 만들기는 track_id(한 부분) 또는 track_ids(여러 트랙) — \"다른 버전\"이면 version + 1, 버전마다 연주(패턴)나 소리 조합이 바뀐다 (무엇이 바뀌었는지는 결과에 나온다).",
+            GenerateDrumsArgs,
+            generate_drums,
+        ),
+        Tool(
+            "arrange",
+            "여러 파트(드럼 · 멜로디 · 베이스 · 패드 · 반주 · 아르페지오)를 계획표대로 한 번에 깐다. 순서는 코드가 정한다 (드럼 → 멜로디 → 킥에 맞춘 베이스 → 화음, "
+            "멜로디는 새로 만들어 달라고 했을 때만 — 곡에 이미 멜로디가 있으면 넣지 않는다. "
+            "화음 트랙이 쌓이면 높이를 나눔). 장르를 주면 장르에 맞는 베이스 · 반주 소리, lift 구간은 드럼을 더 촘촘하게 · 단순하게. "
+            "깐 뒤 트랙끼리 점검(반음 부딪힘 · 음역 겹침 · lift 구간이 실제로 더 촘촘한지)해 결과에 적는다. 파트 하나만이면 generate_* 도구.",
+            ArrangeArgs,
+            arrange,
+        ),
+        Tool(
+            "add_sections",
+            "지금 곡을 벌스로 두고 뒤에 프리코러스 · 후렴을 이어 붙인다 (송폼). 구간마다 코드 진행이 바뀌고 멜로디가 높아지며 후렴에서 풀린다. "
+            "드럼 · 베이스 · 화음 · 멜로디가 지금 트랙 · 소리 그대로 이어 친다 (새 트랙을 만들지 않음). 화음 트랙이 있어야 한다 — 없으면 arrange로 먼저 깐다. "
+            "\"다른 버전\"은 after_bar(결과에 나온 값)와 version + 1.",
+            AddSectionsArgs,
+            add_sections,
+        ),
+        Tool(
+            "add_track",
+            "음이 없는 빈 트랙을 하나 만든다 (악기 · 드럼 킷은 고를 수 있음). 음을 지어 넣지는 않는다.",
+            AddTrackArgs,
+            add_track,
+        ),
+        Tool(
+            "delete_track",
+            "트랙을 통째로 지운다 (트랙 목록에서 빠짐). 음만 지우고 트랙은 남기려면 delete_notes.",
+            DeleteTrackArgs,
+            delete_track,
+        ),
+        Tool(
+            "suggest_instruments",
+            "곡 전체를 읽어 비어 있는 자리(없는 역할 · 빈 높이 · 소리 성격)를 찾고, 자리마다 어울리는 악기 후보 · 내 샘플을 이유와 함께 알려 준다. "
+            "프로젝트는 바꾸지 않는다 — 사용자가 고르면 결과의 '만들기' 도구로 깐다. \"다른 추천\"이면 version + 1.",
+            SuggestInstrumentsArgs,
+            suggest_instruments,
+        ),
+        Tool(
             "set_drum_sound",
             "드럼 트랙에서 소리 하나(레인)만 다른 소리로 바꾼다 (예: 탐만 808 탐으로). 같은 역할의 소리끼리만. 킷 전체는 set_instrument.",
             SetDrumSoundArgs,
             set_drum_sound,
+        ),
+        Tool(
+            "vary_hats",
+            "깔린 하이햇을 다시 만들지 않고 손본다: 닫힌 햇을 마디마다 다른 자리에서 한두 개씩 비우거나(space), "
+            "열린 햇을 더하거나(more, 닫힌 햇은 그대로) 닫힌 햇을 열린 햇으로 바꾸거나(swap) 줄인다(fewer). 마디 첫 박 · 롤은 그대로. 같은 요청을 다른 자리로면 version + 1.",
+            VaryHatsArgs,
+            vary_hats,
         ),
     ]
 }

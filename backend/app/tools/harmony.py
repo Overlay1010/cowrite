@@ -1,8 +1,10 @@
-"""화성 도구: analyze_harmony · suggest_reharmonization (읽기만) · apply_chords (편집).
+"""화성 도구: analyze_harmony · suggest_reharmonization · suggest_chords (읽기만) · apply_chords · choose_chords (편집).
 
 - analyze_harmony: 조성 · 코드 · 로마숫자 · 화성 기능을 읽는다
 - suggest_reharmonization: 색깔이 다른 대리코드 진행 3개 (멜로디와 센 부딪힘은 뺀 것)
 - apply_chords: 그 제안대로 건반 · 패드 · 베이스 음을 바꾼다 (편집 도구 — 미리보기로)
+- suggest_chords: 화음 트랙이 없는 멜로디에 붙일 코드 후보를 색(기본 · 어둡게 · 밝게 · 세련되게)마다 계산한다
+- choose_chords: 그중 하나를 곡의 코드로 정한다 — 이어서 까는 베이스 · 패드 · 반주가 모두 이 코드를 따른다. 고르는 건 LLM
 
 계산은 app/harmony가 하고, 에이전트는 결과를 설명만 한다 (음 목록을 보고 코드를 짐작하지 않게).
 """
@@ -14,10 +16,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.harmony import ChordSpan, analyze
-from app.harmony.reharm import Suggestion, suggest
+from app.harmony import ChordSpan
+from app.harmony.analyze import family
+from app.harmony.harmonize import COLORS, harmonize, needs_harmony, read_chords
+from app.harmony.reharm import INTERVALS, Suggestion, suggest
 from app.harmony.voicing import apply_progression
-from app.models.project import Project
+from app.models.project import ChordPlan, Project
 from app.tools.base import NOTHING_CHANGED, Bar, ToolError, ToolResult
 
 FUNCTION_KO = {
@@ -75,7 +79,7 @@ def _where(beat: float, bpb: float) -> str:
 
 def analyze_harmony(project: Project, args: AnalyzeHarmonyArgs | None = None) -> ToolResult:
     args = args or AnalyzeHarmonyArgs()
-    a = analyze(project)
+    a = read_chords(project)
     if not a.chords:
         return ToolResult(summary=NO_NOTES, data={"key": None, "chords": []})
 
@@ -179,7 +183,8 @@ def suggest_reharmonization(project: Project, args: SuggestReharmonizationArgs |
     bars = list(args.bars) if args.bars else [int(start // bpb) + 1, math.ceil(end / bpb - 1e-6)] if args.beats else None
     return ToolResult(
         summary=f"조성 {a.key.name} · {span} 리하모니 제안 {len(sugs)}개 ({' · '.join(s.style for s in sugs)})",
-        data={"key": a.key.name, "suggestions": items},
+        # 제안을 설명하다 "분위기를 바꿨어요"라고 해 이미 바꾼 것처럼 들렸다 (평가 R02, 2026-11-26 다섯 번 중 다섯 번)
+        data={"key": a.key.name, "suggestions": items, "note": "제안만 했고 음은 아직 그대로 — 답에서 '바꿨어요'가 아니라 '바꿔 볼 수 있어요'"},
         view={"reharm": {"base": [_chord_view(c) for c in a.chords], "suggestions": views, "bars": bars}},
     )
 
@@ -201,6 +206,7 @@ def apply_chords(project: Project, args: ApplyChordsArgs) -> ToolResult:
     total = sum(counts.values())
     if not total:
         return ToolResult(project=project, summary=NOTHING_CHANGED)
+    new = new.model_copy(update={"chord_plan": None})  # 이제 깔린 화음이 곡의 코드다
     lines = _change_lines(s, project.beats_per_bar)
     shown = ", ".join(lines[:3]) + (f" 외 {len(lines) - 3}곳" if len(lines) > 3 else "")
     return ToolResult(
@@ -208,4 +214,132 @@ def apply_chords(project: Project, args: ApplyChordsArgs) -> ToolResult:
         changed_notes=total,
         summary=f"{', '.join(counts)} 트랙 {total}개 음을 {args.style} 제안 코드로 바꿨어요 ({shown})",
         data={"changes": lines[:MAX_CHANGES], "tracks": counts},
+    )
+
+
+# ---------- 멜로디에 붙일 코드 고르기 ----------
+
+COLOR_FEEL = {
+    "기본": "으뜸 · 딸림 · 버금딸림 중심의 또렷하고 무난한 진행",
+    "어둡게": "단화음 중심 — 쓸쓸하고 가라앉은 느낌",
+    "밝게": "장화음 중심 — 시원하고 벅찬 느낌",
+    "세련되게": "7화음에 조성 밖 코드를 끼워 다음 코드로 끌어당기는, 재즈 · 시티팝 같은 느낌",
+}
+DEGREE = {0: "근음", 1: "b9", 2: "9음", 3: "단3음", 4: "장3음", 5: "11음", 6: "b5", 7: "5음", 8: "b13", 9: "6음", 10: "b7음", 11: "장7음"}
+MAX_REASONS = 6
+
+
+class SuggestChordsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ChooseChordsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    color: Literal["기본", "어둡게", "밝게", "세련되게"] = Field(description="suggest_chords 후보의 color")
+
+
+def _needs_tune(project: Project) -> None:
+    if needs_harmony(project):
+        return
+    if any(not t.is_drum and t.notes for t in project.tracks):
+        raise ToolError("이미 화음을 치는 트랙이 있어서 코드를 새로 붙이지 않아요. 지금 코드를 바꾸려면 suggest_reharmonization을 써요.",
+                        code="has_harmony")
+    raise ToolError("코드를 붙일 멜로디가 없어요 (드럼만 있거나 음이 없음).", code="no_melody")
+
+
+def _bar_names(chords: list[ChordSpan], bpb: float) -> str:
+    """마디마다 코드: "Am · Dm–Em · …" (반 마디에 바뀌면 –로)."""
+    last = math.ceil(chords[-1].end / bpb - 1e-6)
+    bars = []
+    for b in range(last):
+        bars.append("–".join(c.name for c in chords if c.start < (b + 1) * bpb - 1e-6 and c.end > b * bpb + 1e-6))
+    return " | ".join(bars)
+
+
+def _reasons(project: Project, chords: list[ChordSpan], bpb: float) -> list[str]:
+    """코드와 그동안 가장 오래 울리는 멜로디 음의 관계 — LLM이 이유를 지어내지 않고 여기서 골라 말하게. 조성 밖 코드 먼저."""
+    tune = [n for t in project.tracks if not t.is_drum for n in t.notes]
+    rows: list[tuple[bool, float, str]] = []
+    seen = set()
+    for c in chords:
+        if c.root is None:
+            continue
+        held: dict[int, float] = {}
+        for n in tune:
+            over = min(c.end, n.start + n.duration) - max(c.start, n.start)
+            if over > 1e-6:
+                held[n.pitch % 12] = held.get(n.pitch % 12, 0.0) + over
+        if not held or c.name in seen:
+            continue
+        seen.add(c.name)
+        pc = max(held, key=lambda p: held[p])
+        outside = c.function in ("부속", "차용")
+        rows.append((not outside, c.start, f"{_where(c.start, bpb)} {c.name}({c.roman}{' · ' + FUNCTION_KO[c.function] if outside else ''})"
+                     f": 가장 긴 멜로디 음 {NOTE[pc]}가 {DEGREE[(pc - c.root) % 12]}"))
+    return [text for *_, text in sorted(sorted(rows)[:MAX_REASONS], key=lambda r: r[1])]
+
+
+NOTE = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+
+
+def _on_chord(project: Project, chords: list[ChordSpan]) -> float:
+    """멜로디가 코드 음 위에 있는 시간의 비율."""
+    on = total = 0.0
+    for c in chords:
+        if c.root is None:
+            continue
+        tones = {(c.root + i) % 12 for i in INTERVALS[c.quality]}
+        for n in (n for t in project.tracks if not t.is_drum for n in t.notes):
+            over = min(c.end, n.start + n.duration) - max(c.start, n.start)
+            if over > 1e-6:
+                total += over
+                on += over if n.pitch % 12 in tones else 0.0
+    return on / total if total else 0.0
+
+
+def suggest_chords(project: Project, args: SuggestChordsArgs | None = None) -> ToolResult:
+    _needs_tune(project)
+    bpb = project.beats_per_bar
+    items, same = [], []
+    by_name: dict[tuple, str] = {}
+    key = None
+    for color in COLORS:
+        a = harmonize(project, color=color)
+        key = a.key
+        real = [c for c in a.chords if c.root is not None]
+        mark = tuple((c.start, c.name) for c in real)
+        if mark in by_name:
+            same.append(f"{color}는 {by_name[mark]}과 똑같이 나와서 뺐어요")
+            continue
+        by_name[mark] = color
+        time = sum(c.end - c.start for c in real) or 1.0
+        minor = sum(c.end - c.start for c in real if family(c.quality) == "min") / time
+        outside = [c.name for c in real if c.function in ("부속", "차용")]
+        items.append({
+            "color": color, "feel": COLOR_FEEL[color], "bars": _bar_names(a.chords, bpb),
+            "단화음 비율": f"{minor:.0%}", "조성 밖 코드": " · ".join(dict.fromkeys(outside)) or "없음",
+            "멜로디가 코드 음 위에 있는 비율": f"{_on_chord(project, real):.0%}",
+            "reasons": _reasons(project, a.chords, bpb),
+        })
+    assert key is not None
+    return ToolResult(
+        summary=f"조성 {key.name} · 멜로디에 붙일 코드 후보 {len(items)}개 ({' · '.join(i['color'] for i in items)})",
+        data={"key": key.name, "candidates": items, **({"same": same} if same else {}), "now": project.chord_plan.color if project.chord_plan else "안 고름",
+              "note": "아직 아무것도 안 바뀌었어요. 사용자가 말한 분위기에 맞는 하나를 골라 choose_chords로 정하고, 같은 차례에 arrange나 generate_로 깔아. "
+                      "답에서 고른 까닭은 사용자의 말과 이 결과(feel · reasons)만 근거로 한두 문장"},
+    )
+
+
+def choose_chords(project: Project, args: ChooseChordsArgs) -> ToolResult:
+    _needs_tune(project)
+    tune = [t.id for t in project.tracks if not t.is_drum and t.notes]
+    if project.chord_plan and project.chord_plan.color == args.color:
+        return ToolResult(project=project, summary=f"코드는 이미 '{args.color}'예요. 이어서 까는 트랙이 이 코드를 따라요")
+    new = project.model_copy(update={"chord_plan": ChordPlan(color=args.color, track_ids=tune)})
+    a = harmonize(project, color=args.color)
+    return ToolResult(
+        project=new, changed_settings=True,
+        summary=f"멜로디에 붙일 코드를 '{args.color}'로 정했어요 ({a.key.name}): {_bar_names(a.chords, project.beats_per_bar)}. "
+                "소리는 아직 없고, 이어서 까는 베이스 · 패드 · 반주가 이 코드를 따라요",
     )

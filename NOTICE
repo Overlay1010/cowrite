@@ -1,0 +1,10 @@
+Cowrite
+Copyright 2026 Overlay1010
+https://github.com/Overlay1010/cowrite
+
+This product bundles the Basic Pitch model and code ported from Basic Pitch
+(Copyright 2022 Spotify AB, Apache License 2.0). See
+backend/app/midi_io/basic_pitch/NOTICE, LICENSE and CHANGES.md.
+
+Other bundled sounds and data keep their own licenses. See "소리 출처" and
+"데이터 출처" in README.md.

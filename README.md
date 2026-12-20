@@ -201,8 +201,8 @@ v0.1의 제한: 템포 · 박자 변화가 있으면 첫 값만 쓴다 (화면�
 | 오디오 → MIDI | [Basic Pitch](https://github.com/spotify/basic-pitch) (Spotify) 0.4.0의 모델 파일 `nmp.onnx`를 `backend/app/midi_io/basic_pitch/`에 담고(LICENSE · NOTICE 함께), 창 나누기 · 음표 묶기 코드를 `transcribe.py`로 옮겼다. 앱이 쓰는 `nmp_cowrite.onnx`는 그 뒤쪽 층을 합성 루프로 이어서 학습해 바꾼 것이다(CHANGES.md, 학습 코드 `backend/train/transcriber` — 합성에 FluidR3 GM 녹음 사용). Bittner et al., "A Lightweight Instrument-Agnostic Model for Polyphonic Note Transcription and Multipitch Estimation", ICASSP 2022 | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | 드럼 만들기의 실제 연주 (록 · 붐뱁 · 로파이 · 팝 · 펑크 · 소울 · 재즈 · 라틴) | [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (Google LLC, Magenta) — 실제 드러머 연주 MIDI. `scripts/build_grooves.py`로 2 · 4마디 루프를 잘라 고르고 드럼 번호를 General MIDI로 바꿔 `backend/app/generate/grooves.json`에 담았다. Gillick et al., "Learning to Groove with Inverse Sequence Transformations", ICML 2019 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
-## 저작권
+## 라이선스
 
-Copyright © 2026 Overlay1010. All rights reserved.
+Copyright 2026 Overlay1010. [Apache License 2.0](LICENSE)
 
-이 저장소의 코드와 문서의 저작권은 Overlay1010에게 있다. 따로 허락하지 않은 복제 · 수정 · 배포 · 상업적 이용은 할 수 없다. 위 [소리 출처](#소리-출처) · [데이터 출처](#데이터-출처)에 적은 다른 사람의 자료와 `backend/app/midi_io/basic_pitch/`는 여기에 들지 않고, 각자의 라이선스를 따른다.
+쓰고 고치고 배포할 수 있다. 배포할 때는 `LICENSE`와 [`NOTICE`](NOTICE)에 적힌 출처를 함께 싣고, 고친 파일에는 고쳤다고 적어야 한다. 위 [소리 출처](#소리-출처) · [데이터 출처](#데이터-출처)에 적은 다른 사람의 자료는 각자의 라이선스를 따른다.

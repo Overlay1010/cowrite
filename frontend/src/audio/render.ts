@@ -2,7 +2,7 @@ import * as Tone from 'tone'
 import type { Project } from '../api/types'
 import { createVoice, playEvents } from './instruments'
 import { useSamples } from '../samples/library'
-import { createMaster } from './master'
+import { createMaster, once } from './master'
 
 // 음원 내보내기: 재생과 같은 악기 · 볼륨 · 팬 · 효과로 곡을 오프라인(실시간보다 빠르게)으로 녹음한다.
 // 결과는 WAV. 다른 형식(MP3 등)은 이 WAV를 서버에서 ffmpeg로 바꾼다 (api/client.ts convertAudio).
@@ -32,7 +32,7 @@ export async function renderMix(project: Project, silenced: Record<string, boole
       const fader = new Tone.Volume(faderDb(track.volume)).connect(panner)
       voice.output.connect(fader)
       for (const n of playEvents(track, bpb)) {
-        transport.schedule((time) => voice.play(n.pitch, ticks(n.duration), time, n.velocity, n.start), ticks(n.start))
+        transport.schedule(once((time) => voice.play(n.pitch, ticks(n.duration), time, n.velocity, n.start)), ticks(n.start))
       }
       return voice
     })

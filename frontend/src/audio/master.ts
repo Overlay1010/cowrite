@@ -17,3 +17,17 @@ export function createMaster(): Tone.Volume {
   const limiter = new Tone.Limiter(LIMIT_DB).toDestination()
   return new Tone.Volume(MASTER_DB).connect(limiter)
 }
+
+/**
+ * Transport가 같은 틱의 이벤트를 부동소수 오차만큼 다른 시각으로 두 번 부를 때가 있다.
+ * 1ms 안에 다시 불리면 같은 이벤트로 보고 건너뛴다 (다음 재생에서는 시각이 크게 달라서 영향 없음).
+ * 음원 내보내기에는 빠져 있어서 60 · 70 · 90 · 100 BPM 곡은 9마디 첫 박이 모두 두 배 크기로 났다 (2026-12-21).
+ */
+export function once(fn: (time: number) => void) {
+  let last = -Infinity
+  return (time: number) => {
+    if (Math.abs(time - last) < 0.001) return
+    last = time
+    fn(time)
+  }
+}

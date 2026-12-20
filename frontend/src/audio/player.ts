@@ -2,7 +2,7 @@ import * as Tone from 'tone'
 import type { Project } from '../api/types'
 import { createVoice, playEvents, type Voice } from './instruments'
 import { useSamples } from '../samples/library'
-import { createMaster } from './master'
+import { createMaster, once } from './master'
 
 // Project를 Tone.js Transport에 올려 재생한다.
 // 시간은 백엔드처럼 박 단위로 다루고, Transport의 틱(1박 = PPQ틱)으로 바꿔 예약한다.
@@ -30,17 +30,6 @@ let playRequest = 0 // 샘플을 불러오는 동안 정지를 누르면, 로딩
 
 const transport = () => Tone.getTransport()
 const ticks = (beats: number) => `${Math.round(beats * transport().PPQ)}i`
-
-// Transport가 같은 틱의 이벤트를 부동소수 오차만큼 다른 시각으로 두 번 부를 때가 있다.
-// 1ms 안에 다시 불리면 같은 이벤트로 보고 건너뛴다 (다음 재생에서는 시각이 크게 달라서 영향 없음).
-function once(fn: (time: number) => void) {
-  let last = -Infinity
-  return (time: number) => {
-    if (Math.abs(time - last) < 0.001) return
-    last = time
-    fn(time)
-  }
-}
 
 function load(project: Project, muted: Record<string, boolean>) {
   const t = transport()

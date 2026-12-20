@@ -10,6 +10,7 @@ LLM은 계획표(어떤 파트를 어느 마디에, 장르 · 진행 · 더 꽉 
 장르를 말하면 그 장르에 어울리는 베이스 무늬 · 악기와 반주 악기를 기본으로 (재즈 = 워킹 · 어쿠스틱 베이스 · 피아노).
 화음 트랙이 둘 넘게 쌓이면 높이를 나눈다 (패드 아래 · 반주 가운데 · 아르페지오 위).
 "더 꽉 차게 · 덜어 내게"(lift) 구간은 드럼 밀도를 한 단계 올리거나 내려 그 구간만 다시 깐다.
+말이 없으면 앞은 단순하게 · 뒤로 갈수록 파트마다 조금씩 더 치게 한다 (app/arrange/build.py).
 그래도 점검에서 "더 꽉 차게"가 안 찼으면 그 구간에만 반주(또는 아르페지오) 한 겹을 더한다 — 코드가 하는 첫 고치기.
 점검은 app/arrange/review.py. 결과는 다른 편집처럼 미리보기 → 적용, 파트마다 "다른 버전"은 지금처럼 generate_* 도구로.
 나중에 붙일 파트(대선율 · 내 루프)는 ROLES · _run_part에 한 줄씩 더한다.
@@ -21,6 +22,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.arrange.build import LONG, develop, levels, spans
 from app.arrange.read import read_song
 from app.arrange.review import CLASH_LIMIT, OVERLAP, review as run
 from app.generate.chords import GENRE_COMP
@@ -292,6 +294,29 @@ def _drop_rubs(project: Project, done: list[dict], new_ids: list[str], wanted: l
     return fixed, after, f"{what} (부딪힘 {report.clash_beats:.1f} → {after.clash_beats:.1f}박)"
 
 
+def _build(song: Project, project: Project, args: ArrangeArgs, done: list[dict], song_bars: int) -> tuple[Project, str | None]:
+    """구간마다 연주가 자라게. lift를 말했으면 그 말대로 두고, 마디 · 밀도 · 베이스 무늬를 말한 파트는 건드리지 않는다."""
+    level = [] if args.lift else levels(song, song_bars)
+    if not level:
+        return project, None
+    free = [d for d in done if d["part"].bars is None]
+    # 화음이 패드뿐이면 쉬지 않는다 — 앞이 멜로디 · 베이스만 남아 비어 보인다
+    if not (any(d["part"].role in ("keys", "arp") for d in done) or any(t.role in ("pad", "keys", "pluck") for t in read_song(song).melodic)):
+        level = [max(1, x) for x in level]
+    ids = lambda role, ok=lambda p: True: {i for d in free if d["part"].role == role and ok(d["part"]) for i in d["ids"]}
+    walks = GENRE_BASS_STYLE.get(args.style or "") == "walking"
+    pads, drums, bass = ids("pad"), ids("drums", lambda p: p.density is None), ids("bass", lambda p: p.bass_style is None and not walks)
+    if song_bars < LONG:
+        drums, bass = set(), set()
+    out = develop(project, level, pads, drums, bass)
+    before = {t.id: t.notes for t in project.tracks}
+    changed = {t.id for t in out.tracks if t.notes != before[t.id]}
+    what = [text for i, text in ((pads, "패드"), (drums, "드럼"), (bass, "베이스")) if i & changed]
+    if not what:
+        return project, None
+    return out, f"{spans({b + 1 for b, x in enumerate(level) if x < 2})}는 단순하게, 뒤로 갈수록 {' · '.join(what)}가 조금씩 더 치게 했어요"
+
+
 def _review_for_llm(report) -> dict:  # noqa: ANN001
     """문제 기준 아래 반음 부딪힘은 이름을 바꿔 보낸다 — "clashes"로 보내면 걸린 것으로 세어 "두 가지가 걸렸어요"라고 했다."""
     data = report.data()
@@ -345,6 +370,9 @@ def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
     report = review(out, set(new_ids), wanted)  # type: ignore[arg-type]
     # shortcut: 꽉 채우려고 더한 화음(_fill_lifts)은 고치기에서 다시 깔지 않는다 — 그쪽이 점검에 자주 걸리면 done에 넣기
     out, report, fixes = _fix(out, args, song_bars, done, new_ids, wanted, report)
+    out, built = _build(project, out, args, done, song_bars)
+    if built:
+        report = review(out, set(new_ids), wanted)  # type: ignore[arg-type]
     checks = [c for d in done for c in d["checks"]]
     for d in done:
         d["row"].update(summary=d["summary"], tracks=[t.name for t in out.tracks if t.id in d["ids"]])
@@ -360,7 +388,7 @@ def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
             head += f" · {r['bars']}가 드럼만으로는 꽉 차지 않아 그 구간에만 {ROLE_KO[r['role']]}를 더했어요"
     if failed:
         head += " · 못 깐 파트: " + " / ".join(failed)
-    for line in fixes:
+    for line in [*fixes, *([built] if built else [])]:
         head += f" · {line}"
     # 문제 기준(CLASH_LIMIT) 아래라도 짧게 스치는 곳이 있으면 "없음"이라 하지 않는다 (에이전트는 세부 목록을 보고 말해서 앞뒤가 안 맞았다)
     rub = f" (짧게 스치는 반음 합쳐 {report.clash_beats:.1f}박)" if report.clashes else ""

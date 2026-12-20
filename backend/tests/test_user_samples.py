@@ -440,6 +440,21 @@ def test_loop_genre_guesses_from_tempo_and_snare_spots_when_the_folder_says_noth
     assert loop_genre(said) == "pop"  # 폴더에 적힌 장르가 먼저
 
 
+def test_half_time_loops_are_only_for_trap(lofi):
+    """팝 100 BPM에 스네어가 3박에만 나오는 루프가 뽑혀 "팝은 너무 트랩같은데??" (2026-12-20)."""
+    from app.generate.drums import loop_drums
+    half = [stem("A Half 100", "kick", 100, [0, 2.75, 4]), stem("A Half 100", "snare", 100, [2, 6])]
+    back = [stem("B Back 108", "kick", 108, [0, 2.5]), stem("B Back 108", "clap", 108, [1, 3, 5, 7])]
+    fast = [stem("C Fast 200", "kick", 200, [0, 4]), stem("C Fast 200", "snare", 200, [2, 6])]  # 반으로 읽으면 2 · 4박
+    song = lofi.model_copy(update={"tempo": 100.0})
+    picked = lambda style, sets: {made[1].loop for v in range(1, 5) if (made := loop_drums(song, 0, 16, style, v, sets))}
+    for style in ("pop", "house", "boombap", "lofi"):
+        assert picked(style, [*half, *back]) == {"B Back 108"}
+        assert picked(style, half) == set()  # 그것뿐이면 드러머 연주 · 패턴으로
+    assert picked("pop", fast) == {"C Fast 200"}
+    assert "A Half 100" in picked("trap", [*half, *back])
+
+
 def test_auto_pick_avoids_effects_and_follows_genre(lofi):
     """실제 샘플팩에서 효과음 · 타악기가 반주로, 808이 로파이 베이스로, 총 장전 소리가 햇으로 뽑히던 것 (2026-12-15)."""
     rhodes, bass, pad = (track(lofi, n) for n in ("Rhodes", "Bass", "Pad"))

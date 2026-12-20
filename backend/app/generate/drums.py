@@ -370,6 +370,13 @@ def loop_genre(stems: list) -> str | None:
     return "trap" if bpm >= 125 and half > back else BACKBEAT if bpm <= 100 and back >= 0.5 else None
 
 
+def half_time(stems: list, scale: float) -> bool:
+    """곡 템포로 옮겼을 때 스네어가 2 · 4박보다 3박에 많은가 (트랩 박자)."""
+    beats = [b / scale % 4 for x in stems if x.groove.role in ("snare", "clap") for b, _, _ in x.groove.hits]
+    near = lambda *spots: sum(any(abs(b - s) < 0.1 for s in spots) for b in beats)
+    return near(2.0) > near(1.0, 3.0)
+
+
 def loop_drums(project: Project, start: float, end: float, style: str, version: int, library: tuple | list,
                ) -> tuple[list[Note], DrumPlan] | None:
     """내 드럼 루프 세트로 [start, end) 드럼 (4/4만). 템포가 맞는 세트가 없으면 None."""
@@ -383,7 +390,8 @@ def loop_drums(project: Project, start: float, end: float, style: str, version: 
         genre = loop_genre(stems)
         same = genre == style or (genre == BACKBEAT and style in ("boombap", "lofi"))
         rank = 0 if same else 1 if genre is None else 2  # 같은 장르 → 장르 모름 → 다른 장르 (로파이 곡에 트랩 루프가 뽑히지 않게)
-        if off <= LOOP_TEMPO:
+        # 트랩 박자 루프는 트랩에만: 팝 120의 첫 후보 8세트 중 6세트가 하프타임이었다 ("팝은 너무 트랩같은데??", 2026-12-20)
+        if off <= LOOP_TEMPO and (style == "trap" or not half_time(stems, scale)):
             fits.append((rank, round(off, 2), name, scale, stems))
     if not fits:
         return None

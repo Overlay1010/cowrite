@@ -279,6 +279,20 @@ class LoopedVoice implements Voice {
 // 음이 끝나면 짧게 줄이고, 원샷이 음보다 짧으면 녹음 끝에서 저절로 끝난다 (되풀이하지 않음 — 원샷에는 되풀이할 구간 정보가 없다).
 const SAMPLE_RELEASE = 0.12 // 초
 
+/**
+ * 내 샘플 크기 (LUFS, loudness.ts). 같은 멜로디를 리드 샘플 11개로 연주하니 -30.4 ~ -20.9로 벌어졌고 기본 악기 리드(-32)보다 모두 컸다.
+ * 분석 때 맞춘 크기(meta.gain)는 귀에 들리는 높이를 따지지 않아서다. 리드는 기본 악기만큼, 나머지는 샘플팩 가운데값 그대로 (2026-12-21).
+ * 베이스는 낮은 음을 작게 듣는 잣대라 샘플마다 키우게 되어 예전 크기 그대로.
+ */
+const MY_SAMPLE_LUFS = { lead: -30, other: -25 }
+
+function mySampleGain(meta: SampleMeta, buffer: AudioBuffer): number {
+  const heard = meta.kind === 'bass' ? -Infinity : bufferLoudness(buffer)
+  if (!Number.isFinite(heard)) return meta.gain
+  const target = meta.kind === 'lead' ? MY_SAMPLE_LUFS.lead : MY_SAMPLE_LUFS.other
+  return Math.min(4, Math.max(0.02, Math.pow(10, (target - heard) / 20))) // 한계는 분석(samples/analyze.ts)과 같게
+}
+
 class UserSampleVoice implements Voice {
   output = new Tone.Gain()
   ready: Promise<void>
@@ -295,6 +309,7 @@ class UserSampleVoice implements Voice {
     this.ready = sampleBuffer(meta.id).then((raw) => {
       if (raw) {
         this.buffer = new Tone.ToneAudioBuffer(raw)
+        if (track.sample?.leveled) this.level.gain.value = mySampleGain(meta, raw)
         return
       }
       // 이름표는 있는데 파일을 못 읽음 → 트랙 악기로

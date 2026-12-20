@@ -402,7 +402,7 @@ def use_sample(project: Project, args: UseSampleArgs) -> ToolResult:
         if t.sample and t.sample.id == best.sample.id:
             lines.append(f"{t.name}는 이미 '{best.sample.name}' 샘플이에요.")
             continue
-        tracks[t.id] = t.model_copy(update={"sample": SampleRef(id=best.sample.id, name=best.sample.name)})
+        tracks[t.id] = t.model_copy(update={"sample": SampleRef(id=best.sample.id, name=best.sample.name, leveled=True)})
         others = ", ".join(f"'{p.sample.name}'" for p in picks[1:3])
         lines.append(
             f"{t.name}({ROLE_KO[role_of(t) or 'keys']}) 소리를 내 샘플 '{best.sample.name}'(으)로 바꿨어요 ({best.reason})."
@@ -441,7 +441,7 @@ def auto_samples(project: Project, ids: list[str], genre: str | None = None) -> 
                 names = dict.fromkeys(f"{ROLE_NAMES[ROLES[p]]} '{s.name}'" for p, s in sorted(chosen.items()))
                 said.append(f"{t.name} " + ", ".join(names))
         elif t.sample is None and (picks := recommend(t, project.tempo, pool, None, project, genre)):
-            tracks[tid] = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name)})
+            tracks[tid] = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
             said.append(f"{t.name} '{picks[0].sample.name}'")
     if not said:
         return project, ""

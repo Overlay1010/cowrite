@@ -5,9 +5,9 @@ import pytest
 from app.agent import get_llm
 from app.agent.prompt import system_prompt
 from app.main import app
-from app.models.project import Note, SampleRef, Track
+from app.models.project import Note, Project, SampleRef, Track
 from app.tools import ToolError, run_tool
-from app.tools.samples import SampleInfo, library, recommend, recommend_drum, role_of
+from app.tools.samples import SampleInfo, auto_samples, library, recommend, recommend_drum, role_of
 
 from tests.test_agent import FakeLLM, calls, lofi, say, upload_lofi  # noqa: F401 (lofi는 fixture)
 
@@ -80,7 +80,7 @@ def test_use_sample_picks_explains_and_keeps_notes(lofi):
     with library(PACK):
         r = run_tool(lofi, "use_sample", {"track_ids": ["t4"]})  # Pad
     pad = track(r.project, "Pad")
-    assert pad.sample == SampleRef(id="warm-pad-c3", name="Warm Pad C3") and pad.notes == track(lofi, "Pad").notes
+    assert pad.sample == SampleRef(id="warm-pad-c3", name="Warm Pad C3", leveled=True) and pad.notes == track(lofi, "Pad").notes
     assert pad.program == track(lofi, "Pad").program  # 샘플이 없는 곳에서 들릴 악기는 그대로
     assert r.changed_settings and "Warm Pad C3" in r.summary and "다른 후보" in r.summary
 
@@ -237,7 +237,7 @@ def test_drum_sample_endpoint(client):
     kick = next(s for s in PACK if s.name == "Kick 01").model_dump()
     r = client.post(f"/api/v1/projects/{pid}/tracks/t1/drum-sample", json={"pitch": 36, "sample": kick})
     assert r.status_code == 200 and r.json()["note"] == "Drums 킥 소리를 내 샘플 'Kick 01'(으)로 바꿨어요"
-    assert next(t for t in r.json()["project"]["tracks"] if t["id"] == "t1")["drum_samples"] == {"36": {"id": "kick-01", "name": "Kick 01"}}
+    assert next(t for t in r.json()["project"]["tracks"] if t["id"] == "t1")["drum_samples"] == {"36": {"id": "kick-01", "name": "Kick 01", "leveled": False}}
     r = client.post(f"/api/v1/projects/{pid}/tracks/t1/drum-sample", json={"pitch": 36, "sample": None})
     assert r.json()["note"] == "Drums 킥에서 내 샘플을 빼고 킷 소리로 돌렸어요"
 
@@ -476,3 +476,15 @@ def test_auto_pick_avoids_effects_and_follows_genre(lofi):
     for seed in "abcdef":
         assert recommend_drum(42, hats, seed=seed)[0].sample.name == "Hihat (Lock)"
         assert recommend_drum(36, kicks, seed=seed, genre="lofi")[0].sample.name == "Lofi Kick 1"
+
+
+def test_new_samples_play_at_heard_loudness_and_old_songs_keep_theirs():
+    """새로 고른 멜로디 · 화음 샘플만 들리는 크기로 (leveled). 예전 곡의 저장 파일에는 표시가 없어 그대로다."""
+    old = Track.model_validate({"id": "t1", "name": "Lead", "sample": {"id": "a", "name": "Old"}})
+    assert old.sample.leveled is False
+    lead = info("LEAD New C4", "lead", 60, length=2.0, sustained=True)
+    song = Project(id="p", name="p", tracks=[Track(id="t1", name="Lead", program=80, program_set=True, notes=[Note(pitch=72, start=i, duration=0.9) for i in range(8)])])
+    with library([lead]):
+        picked, _ = auto_samples(song, ["t1"])
+        asked = run_tool(song, "use_sample", {"track_ids": ["t1"], "sample": "LEAD New C4"}).project
+    assert picked.tracks[0].sample.leveled and asked.tracks[0].sample.leveled

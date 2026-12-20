@@ -24,6 +24,7 @@ class SampleRef(BaseModel):
 
     id: str = Field(min_length=1, max_length=64, description="파일 내용으로 만든 id (같은 파일이면 같은 id)")
     name: str = Field(max_length=120, description="파일 이름 (확장자 뺀 것)")
+    leveled: bool = Field(default=False, description="들리는 크기로 맞춰 재생 (2026-12-21부터 고른 멜로디 · 화음 샘플). 예전 곡은 표시가 없어 예전 크기 그대로")
 
 
 class AudioClip(BaseModel):

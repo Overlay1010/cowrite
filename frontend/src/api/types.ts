@@ -39,6 +39,7 @@ export interface AudioClip {
 export interface SampleRef {
   id: string
   name: string
+  leveled?: boolean // 들리는 크기로 맞춰 재생 (없으면 예전 크기)
 }
 
 export interface Project {

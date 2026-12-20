@@ -215,6 +215,10 @@ CASES: list[Case] = [
     case("J04", "악기 추천", "lofi_groove", "후렴만 드럼 좀 세게 해줘", velocity("t1", LOUDER, LOUDER_OFFSET, bars=[13, 16]), reads=["get_project_info"]),
     case("J05", "악기 추천", "lofi_groove", "리드가 쉬는 구간이 어디야?", reads=["get_project_info"], reply_has=["9"], note="편집 없이 9~12마디라고 답"),
     case("J06", "악기 추천", "fl_style_loose", "후렴만 베이스 세게 해줘", note="한 구간짜리 루프 — 구간을 지어내지 말고 몇 마디인지 물어봄"),
+    # 송폼 — 있는 후렴을 고치는 말(J04 · J06)과 새로 잇는 말을 가른다
+    case("W01", "만들기", "lofi_groove", "루프 말고 곡처럼 뒤에 프리코러스랑 후렴 이어서 만들어줘", [Call("add_sections", {"pre_progression": None, "chorus_progression": None})]),
+    case("W02", "만들기", "lofi_groove", "뒤에 후렴만 하나 만들어 붙여줘. F G Em Am 진행으로",
+         [Call("add_sections", {"sections": ["chorus"], "chorus_progression": ["F", "G", "Em", "Am"]})]),
     # 트랙째 지우기 (E02 "하이햇 전부 지워줘"처럼 소리만 말하면 음만 지우는 delete_notes)
     case("K05", "트랙", "lofi_groove", "Pad 트랙 지워줘", [Call("delete_track", {"track_ids": ["t4"]})]),
     case("K06", "트랙", "lofi_groove", "리드랑 패드 트랙 삭제해줘", [Call("delete_track", {"track_ids": ["t4", "t5"]})]),
@@ -401,4 +405,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 151 and len({c.id for c in CASES}) == 151
+assert len(CASES) == 153 and len({c.id for c in CASES}) == 153

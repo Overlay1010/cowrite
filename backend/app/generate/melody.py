@@ -296,8 +296,10 @@ class _Song:
 def melody_notes(
     project: Project, start: float = 0.0, end: float | None = None, program: int | None = None, version: int = 1,
     progression: list[str] | None = None, bars_per_chord: float = 1.0, genre: str | None = None,
+    key: KeyInfo | None = None, window: tuple[int, int] | None = None,
 ) -> tuple[list[Note], MelodyPlan]:
     """[start, end) 박에 코드를 따라 멜로디. 코드가 없는 구간(N.C.)은 쉰다. progression의 모르는 코드 이름은 ValueError.
+    key는 곡의 일부만 진행을 줄 때 — C장조 곡에 Dm – Em – F – G 네 마디만 주면 F장조로 읽어 Bb이 나왔다. window는 음역을 정해 줄 때.
     Lakh 곡과 똑같은 8음 조각이 있는 것은 건너뛴다 — 음 하나씩 고를 때 막지 않는 건
     장르 리듬(restyle)이 다 고른 뒤에 시작 자리를 옮겨서 (마지막 모양을 봐야 한다)."""
     program = melody_program(project) if program is None else program
@@ -306,11 +308,11 @@ def melody_notes(
         return [], MelodyPlan(program, 0, 0)
     which = bucket(project, genre)
     stats = _stats()[which]
-    low, high = _range(project, program, stats["span"])
+    low, high = window or _range(project, program, stats["span"])
     bpb = project.beats_per_bar
     played = heard_velocity(project)
     base = max(70, min(110, round(played) + 4)) if played else 92
-    song = _Song(chords, start, end, bpb, song_key(project, chords, progression), stats, low, high, base)
+    song = _Song(chords, start, end, bpb, key or song_key(project, chords, progression), stats, low, high, base)
     first, last = int(start // bpb), math.ceil(end / bpb - 1e-9)
     drafts = [_draft(song, Random(f"{project.id}:melody:{genre}:{version}:{k}")) for k in range(POOL)]
 

@@ -108,6 +108,7 @@ LLM이 음표를 직접 하나하나 쓰게 하면 긴 곡에서 박자 · 음�
   - [x] 덜 치고 멜로디에 대답하는 건반 (2026-12-15, "코드가 너무 다 치는 거 아니야?"): 장르 말 없음 · 로파이 · 팝 · 트랩의 4/4. 소울 · 재즈 · 펑크 · 붐뱁 · 록 · 하우스 · 라틴은 못 들어 봐서 예전 리듬 그대로 (devlog v0.3-40)
   - [x] 분위기에 맞는 코드 고르기 `suggest_chords` · `choose_chords` (2026-12-15, "LLM이 편곡자" 첫 단계): 후보와 까닭은 코드가 계산하고 고르기와 설명은 LLM이. 색끼리 귀로 견주는 건 아직 매듭짓지 못함 (devlog v0.3-38)
   - [x] 내 샘플 자동 고르기를 장르에 맞게 (2026-12-15, "왜 내 샘플로 안 하고 기본 악기로"): 효과음 · 타악기 이름은 뒤로, 차분한 장르는 어두운 소리, 808은 트랩에서만 먼저, 음이 끊기는 짧은 샘플은 뒤로
+  - [x] 송폼 `add_sections` (2026-12-21, "송폼은 코드진행이 바뀌거나 분위기가 고조되거나"): 벌스 뒤에 진행 · 멜로디가 다른 프리코러스 · 후렴 (devlog v0.3-45). 다음: 2절 · 브리지 · 아웃트로
   - [ ] 구간마다 드럼 · 반주 세기, 멜로디가 쉬는 곳에 오픈햇 (멜로디 생성기 다음) — [듣기27 ~ 29]에서 손으로 한 "앞은 단순 · 뒤는 꽉"(패드는 9마디부터 · 앞 하이햇 덜기)을 편곡이 스스로
   - [ ] 내 멜로디 샘플 크기를 들리는 크기(K-가중)로 맞추기: 지금은 단순 평균(RMS)이라 보컬 원샷이 12dB 크다. 바꾸면 예전 곡 볼륨도 달라짐
   - [ ] 드럼 한 부분만 다시 깔 때 원래 연주를 이어 쓰기: 하이햇만 다시 깔면 다른 드러머 연주가 섞여 킥 · 스네어와 30ms 넘게 어긋난다(로파이 0 → 52%)
@@ -210,7 +211,7 @@ LLM이 음표를 직접 하나하나 쓰게 하면 긴 곡에서 박자 · 음�
 | 편집 | transpose · shift_octave · quantize · adjust_velocity · swing · set_tempo · set_instrument · delete_notes · set_length · copy_bars · humanize · velocity_ramp · set_mix · duplicate_track · set_drum_sound | v0.1 ✅ |
 | 정보 | get_project_info · analyze_harmony | v0.1 ✅ · v0.2 ✅ |
 | 화성 | suggest_reharmonization · apply_chords | v0.2 ✅ |
-| 만들기 | generate_drums · generate_chords · generate_bassline · generate_melody · suggest_chords · choose_chords | v0.3 |
+| 만들기 | generate_drums · generate_chords · generate_bassline · generate_melody · add_sections · suggest_chords · choose_chords | v0.3 |
 | 내 샘플 | use_sample | v0.3 ✅ |
 | 트랙 | add_track | v0.3 |
 | 편곡 | arrange ✅ (v0.3에서 먼저) · harmonize_melody | v0.4 |

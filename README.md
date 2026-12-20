@@ -76,7 +76,7 @@ cowrite/
 │   ├── app/
 │   │   ├── models/         Project · Track · Note (시간 단위 = 박) · 트랙이 내는 소리와 역할 읽기
 │   │   ├── midi_io/        MIDI ↔ Project 변환 (DAW별 드럼 인식, 한글 트랙 이름) · 오디오 → 음표
-│   │   ├── tools/          도구 34개 — 편집 · 만들기 · 분석 · 제안 (순수 함수 + 인자 검증 · JSON Schema)
+│   │   ├── tools/          도구 35개 — 편집 · 만들기 · 분석 · 제안 (순수 함수 + 인자 검증 · JSON Schema)
 │   │   ├── harmony/        조성 · 코드 분석 · 대리코드 제안 · 제안대로 보이싱 바꾸기
 │   │   ├── generate/       드럼 · 베이스 · 화음 · 멜로디 만들기 · 만든 음 검사 · 실제 드러머 연주 루프
 │   │   ├── arrange/        곡 읽기(역할 · 음역 · 구간) · 편곡 점검 · 악기 추천
@@ -85,7 +85,7 @@ cowrite/
 │   │   └── api/            REST · SSE(에이전트 진행 상황) · 음원 변환(ffmpeg)
 │   ├── eval/               평가 (명령 · 대화 · 채점 · 결과 기록)
 │   ├── train/              오디오 → 음표 모델 학습 코드
-│   └── tests/              pytest 707개
+│   └── tests/              pytest 738개
 ├── frontend/               React · TypeScript · Vite · zustand
 │   └── src/
 │       ├── audio/          catalog(악기 · 드럼 목록) · engine(늦게 불러오기) · player · instruments(Tone.js) · render(음원)
@@ -130,7 +130,7 @@ npm run dev
 
 ```powershell
 cd backend
-pytest                                            # 707개
+pytest                                            # 738개
 compose_venv\Scripts\python -m eval.run           # 실제 LLM으로 169개 (API 비용 발생, 요금 제한에 걸리면 --workers 1)
 compose_venv\Scripts\python -m eval.run --models claude-haiku-5-5,claude-sonnet-5-5 --repeat 3
 compose_venv\Scripts\python -m eval.harmony       # 화성 분석 엔진 (LLM 없음 · 무료)

@@ -247,6 +247,7 @@ def _comp_genre(project: Project, start: float, end: float, bpb: float) -> str |
 def bass_notes(
     project: Project, start: float = 0.0, end: float | None = None, style: str = "root", program: int | None = None,
     version: int = 1, progression: list[str] | None = None, bars_per_chord: float = 1.0, genre: str | None = None,
+    key: KeyInfo | None = None,
 ) -> tuple[list[Note], BassPlan]:
     """[start, end) 박에 코드대로 베이스. 코드가 없는 구간(N.C.)은 비운다. progression의 모르는 코드 이름은 ValueError."""
     program = bass_program(project, style) if program is None else program
@@ -254,13 +255,13 @@ def bass_notes(
     chords, end, filled = follow(project, start, end, progression, bars_per_chord)
     if not chords:
         return [], BassPlan(program, 0, 0)
-    if progression:
+    if progression and key is None:  # key는 곡의 일부만 진행을 줄 때 곡의 조성 (melody_notes와 같게)
         hist = [0.0] * 12
         for c in chords:
             for i in INTERVALS.get(c.quality, (0, 4, 7)):
                 hist[(c.root + i) % 12] += c.end - c.start
         key = decide_key(hist, chords)
-    else:
+    elif key is None:
         key = song_chords(project).key  # 코드를 붙인 곡이면 붙일 때 쓴 조성 (follow와 같게)
     scale = {(key.tonic + i) % 12 for i in SCALES[key.mode]}
 

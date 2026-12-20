@@ -270,7 +270,7 @@ def test_registry_has_all_tools_with_schemas():
     assert set(TOOLS) == {
         "transpose", "shift_octave", "quantize", "adjust_velocity", "swing", "restyle_melody", "get_project_info", "set_tempo", "set_instrument",
         "delete_notes", "set_length", "copy_bars", "humanize", "velocity_ramp", "set_mix", "duplicate_track", "set_drum_sound", "vary_hats", "use_sample", "groove_from_loop", "add_loop",
-        "analyze_harmony", "suggest_reharmonization", "apply_chords", "suggest_chords", "choose_chords", "generate_chords", "generate_bassline", "generate_melody", "generate_drums", "add_track", "delete_track", "suggest_instruments", "arrange",
+        "analyze_harmony", "suggest_reharmonization", "apply_chords", "suggest_chords", "choose_chords", "generate_chords", "generate_bassline", "generate_melody", "generate_drums", "add_track", "delete_track", "suggest_instruments", "arrange", "add_sections",
     }
     specs = tool_specs()
     for spec in specs:

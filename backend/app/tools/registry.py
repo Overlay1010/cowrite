@@ -50,6 +50,7 @@ from app.tools.samples import AddLoopArgs, GrooveFromLoopArgs, UseSampleArgs, ad
 from app.tools.tracks import DeleteTrackArgs, DuplicateTrackArgs, delete_track, duplicate_track
 from app.tools.suggest import SuggestInstrumentsArgs, suggest_instruments
 from app.tools.arrange import ArrangeArgs, arrange
+from app.tools.form import AddSectionsArgs, add_sections
 
 TOOLS: dict[str, Tool] = {
     t.name: t
@@ -251,6 +252,14 @@ TOOLS: dict[str, Tool] = {
             "깐 뒤 트랙끼리 점검(반음 부딪힘 · 음역 겹침 · lift 구간이 실제로 더 촘촘한지)해 결과에 적는다. 파트 하나만이면 generate_* 도구.",
             ArrangeArgs,
             arrange,
+        ),
+        Tool(
+            "add_sections",
+            "지금 곡을 벌스로 두고 뒤에 프리코러스 · 후렴을 이어 붙인다 (송폼). 구간마다 코드 진행이 바뀌고 멜로디가 높아지며 후렴에서 풀린다. "
+            "드럼 · 베이스 · 화음 · 멜로디가 지금 트랙 · 소리 그대로 이어 친다 (새 트랙을 만들지 않음). 화음 트랙이 있어야 한다 — 없으면 arrange로 먼저 깐다. "
+            "\"다른 버전\"은 after_bar(결과에 나온 값)와 version + 1.",
+            AddSectionsArgs,
+            add_sections,
         ),
         Tool(
             "add_track",

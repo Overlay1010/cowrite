@@ -64,6 +64,7 @@ const TOOL_LABELS: Record<string, string> = {
   generate_chords: '코드 깔기',
   generate_bassline: '베이스 만들기',
   generate_melody: '멜로디 만들기',
+  add_sections: '프리코러스 · 후렴 잇기',
   restyle_melody: '멜로디 리듬 바꾸기',
   generate_drums: '드럼 만들기',
   arrange: '편곡 한 번에',

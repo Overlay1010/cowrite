@@ -245,6 +245,20 @@ class _Picker:
         return self.rng.choices(cands, [weights[p] ** (1 / TEMPERATURE) for p in cands])[0]
 
 
+def repitch(project: Project, notes: list[Note], chords: list[ChordSpan], key: KeyInfo, window: tuple[int, int], genre: str | None,
+            before: int | None, rng: Random) -> list[Note]:
+    """치는 자리 · 길이 · 세기는 두고 음높이만 새로 고른다 (2절 멜로디, app/tools/form.py). before는 바로 앞 음."""
+    picker = _Picker(_stats()[bucket(project, genre)], key, *window, rng)
+    out, prev, prev_iv = [], before, None
+    for i, n in enumerate(notes):
+        steps = max(1, round(n.duration / STEP))
+        slot = _Slot(n.start, steps, _strength(round(n.start % project.beats_per_bar / STEP)), 0, "question" if i == len(notes) - 1 else "")
+        p = picker.pick(slot, _chord_at(chords, n.start + 0.3), prev, prev_iv)  # 당겨 친 음은 다음 코드
+        out.append(n.model_copy(update={"pitch": p}))
+        prev_iv, prev = (p - prev if prev is not None else None), p
+    return out
+
+
 def _choose(rng: Random, table: list[list], steps: int) -> list[tuple[int, int]]:
     rhythms = [(_rhythm(text, steps), w) for text, w in table]
     rhythms = [(r, w) for r, w in rhythms if r]

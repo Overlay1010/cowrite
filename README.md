@@ -86,7 +86,7 @@ cowrite/
 │   │   └── api/            REST · SSE(에이전트 진행 상황) · 음원 변환(ffmpeg)
 │   ├── eval/               평가 (명령 · 대화 · 채점 · 결과 기록)
 │   ├── train/              오디오 → 음표 모델 학습 코드
-│   └── tests/              pytest 739개
+│   └── tests/              pytest 743개
 ├── frontend/               React · TypeScript · Vite · zustand
 │   └── src/
 │       ├── audio/          catalog(악기 · 드럼 목록) · engine(늦게 불러오기) · player · instruments(Tone.js) · render(음원)
@@ -131,7 +131,7 @@ npm run dev
 
 ```powershell
 cd backend
-pytest                                            # 739개
+pytest                                            # 743개
 compose_venv\Scripts\python -m eval.run           # 실제 LLM으로 169개 (API 비용 발생, 요금 제한에 걸리면 --workers 1)
 compose_venv\Scripts\python -m eval.run --models claude-haiku-5-5,claude-sonnet-5-5 --repeat 3
 compose_venv\Scripts\python -m eval.harmony       # 화성 분석 엔진 (LLM 없음 · 무료)

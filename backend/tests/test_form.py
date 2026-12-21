@@ -99,3 +99,48 @@ def test_tuned_loops_stop_at_the_verse():
     clip = AudioClip(sample=SampleRef(id="x", name="Guitar Loop"), bpm=100, beats=16, start=0, end=32)
     r = run_tool(p.model_copy(update={"tracks": [*p.tracks, Track(id="t9", name="Guitar Loop", audio=clip)]}), "add_sections", {})
     assert next(t for t in r.project.tracks if t.id == "t9").audio.end == 32 and "안 나오는 트랙: Guitar Loop" in r.summary
+
+
+def shape(project: Project, name: str, a: int, b: int) -> list[tuple]:
+    return [(n.pitch, round(n.start - a * 4, 3), round(n.duration, 3), n.velocity) for n in between(project, name, a, b)]
+
+
+def test_second_verse_goes_round_again_with_a_slightly_new_tune():
+    """사람 곡의 2절: 코드 · 연주 · 둘째 후렴은 1절 그대로, 벌스 멜로디는 일부 마디만 다르다 (Lakh 343곡)"""
+    first = run_tool(verse(), "add_sections", {"style": "pop"}).project
+    r = run_tool(first, "add_sections", {"sections": ["second"], "style": "pop"})
+    q = r.project
+    assert [(p.kind, p.start, p.end) for p in q.song_form] == [
+        ("verse", 1, 8), ("pre", 9, 12), ("chorus", 13, 20), ("verse", 21, 28), ("pre", 29, 32), ("chorus", 33, 40)]
+    for t in first.tracks:
+        assert shape(q, t.name, 0, 20) == shape(first, t.name, 0, 20)
+        if t.name != "Melody":
+            for x, y in zip(shape(q, t.name, 20, 40), shape(q, t.name, 0, 20), strict=True):
+                assert x == pytest.approx(y, abs=0.002), t.name
+    assert shape(q, "Melody", 28, 40) == shape(q, "Melody", 8, 20)
+    changed = [b + 1 for b in range(8) if shape(q, "Melody", b, b + 1) != shape(q, "Melody", 20 + b, 21 + b)]
+    assert changed == [4, 6, 8] == r.data["sections"][0]["changed"]
+    assert "4 · 6 · 8째 마디만" in r.summary and "after_bar 20" in r.summary
+    assert [x[1:] for x in shape(q, "Melody", 20, 28)] == [x[1:] for x in shape(q, "Melody", 0, 8)]  # 치는 자리 · 세기는 그대로
+    assert not {n.pitch % 12 for n in between(q, "Melody", 20, 28)} - {0, 2, 4, 5, 7, 9, 11}
+    at_once = run_tool(verse(), "add_sections", {"sections": ["pre", "chorus", "second"], "style": "pop"})
+    assert at_once.project.tracks == q.tracks  # 한 번에 불러도 같다
+    other = run_tool(q, "add_sections", {"sections": ["second"], "style": "pop", "after_bar": r.data["sections"][0]["after_bar"], "version": 2}).project
+    assert other.bar_count == 40 and shape(other, "Melody", 20, 28) != shape(q, "Melody", 20, 28) and shape(other, "Pad", 0, 40) == shape(q, "Pad", 0, 40)
+
+
+def test_agent_can_read_the_rounds_until_the_song_is_cut():
+    q = run_tool(verse(), "add_sections", {"sections": ["pre", "chorus", "second"], "style": "pop"}).project
+    assert "21~28마디 2절 벌스" in run_tool(q, "get_project_info", {}).summary
+    cut = q.model_copy(update={"tracks": [t.model_copy(update={"notes": [n for n in t.notes if n.start < 95]}) for t in q.tracks]})
+    assert cut.song_form == [] and "2절" not in run_tool(cut, "get_project_info", {}).summary
+
+
+def test_second_verse_needs_a_chorus_first():
+    p = verse(bars=16)
+    for args, code in (({"sections": ["second"]}, "no_chorus"), ({"sections": ["second", "chorus"]}, "invalid_args")):
+        with pytest.raises(ToolError) as e:
+            run_tool(p, "add_sections", args)
+        assert e.value.code == code
+    q = run_tool(p, "add_sections", {"sections": ["second"], "verse_end": 8}).project  # 다른 곳에서 만든 곡
+    assert q.bar_count == 32 and [x.kind for x in q.song_form] == ["verse", "chorus"] * 2

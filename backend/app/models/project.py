@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
@@ -90,6 +91,14 @@ class ChordPlan(BaseModel):
     track_ids: list[str] = Field(min_length=1, description="고를 때의 멜로디 트랙 — 나중에 깐 베이스 · 아르페지오가 코드를 흔들지 않게")
 
 
+class SongPart(BaseModel):
+    """송폼 한 구간 (마디는 1부터, 끝 포함)."""
+
+    kind: Literal["verse", "pre", "chorus"]
+    start: int = Field(ge=1)
+    end: int = Field(ge=1)
+
+
 class Project(BaseModel):
     id: str
     version: int = 1
@@ -98,7 +107,13 @@ class Project(BaseModel):
     time_signature: tuple[int, int] = (4, 4)
     tracks: list[Track] = Field(default_factory=list)
     chord_plan: ChordPlan | None = Field(default=None, description="멜로디에 붙이기로 고른 코드 (choose_chords). 없으면 코드가 알아서 붙이거나 읽는다")
+    form: list[SongPart] = Field(default_factory=list, description="add_sections가 이은 구간. song_form으로 읽는다")
     warnings: list[str] = Field(default_factory=list, description="변환 중 단순화한 부분 안내")
+
+    @property
+    def song_form(self) -> list[SongPart]:
+        """적어 둔 구간. 그 뒤 마디를 늘리거나 줄여 곡 길이와 안 맞으면 믿지 않고 빈 목록."""
+        return self.form if self.form and self.form[-1].end == self.bar_count else []
 
     @property
     def beats_per_bar(self) -> float:

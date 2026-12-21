@@ -7,11 +7,15 @@
 - 멜로디: 벌스 음역을 프리 +3 · 후렴 +5반음 올려 여러 판을 만들고, 코드에 맞고 프리는 올라가며 후렴은 첫 박부터 높은 판을 고른다
 - 반주 · 베이스: 지금 트랙에 같은 악기로 이어 치고 세기만 조금 올린다. 트랙을 새로 더하거나 빼지 않는다 (짧은 곡에서 넣고 빼지 않기)
 - 드럼: 벌스 연주를 이어 쓰고, 프리 끝 마디에서 스네어를 점점 촘촘하게 굴려 넘긴다
+- 2절(second): 벌스부터 후렴까지를 한 바퀴 더. 사람 곡 343곡(Lakh)은 2절의 마디 근음이 1절과 91% · 둘째 후렴의 멜로디가 첫 후렴과 100%(가운데값) 같고,
+  세기는 그대로, 악기를 빼는 곡은 4%뿐. 2절 멜로디를 일부만 바꾼 곡은 마디의 38%를, 4 · 6 · 8째 마디를 가장 자주 바꾸고 치는 자리는 63% 같다
+  → 연주는 그대로 되풀이하고 벌스 멜로디의 4 · 6 · 8째 마디만 같은 박자에 다른 음으로
 """
 
 from __future__ import annotations
 
 from itertools import product
+from random import Random
 from statistics import mean, median
 from typing import Literal
 
@@ -22,17 +26,18 @@ from app.generate.bass import bass_notes
 from app.generate.chords import chord_notes, parse_chord, song_end
 from app.generate.drums import auto_style
 from app.generate.check import SCALES
-from app.generate.melody import melody_notes
+from app.generate.melody import copied, melody_notes, repitch
 from app.harmony import ChordSpan
 from app.harmony.analyze import KeyInfo, melody_ids, pc_name
 from app.harmony.harmonize import song_chords
 from app.harmony.reharm import INTERVALS
-from app.models.project import Note, Project, Track
+from app.models.project import Note, Project, SongPart, Track
 from app.models.sound import heard_program, role_of
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.samples import current_library
 
 Kind = Literal["pre", "chorus"]
+Second = Literal["second"]
 KIND_KO = {"pre": "프리코러스", "chorus": "후렴"}
 BARS = {"pre": 4, "chorus": 8}
 UP = {"pre": 3, "chorus": 5}  # 멜로디 음역을 벌스보다 몇 반음 위로
@@ -50,19 +55,25 @@ TAKES = 12  # 멜로디를 몇 판 만들어 고르나
 KICKS, SNARES, CRASHES, OPEN_HAT = (35, 36), (38, 39, 40), (49, 57), 46
 DRIVING = ("pop", "house", "rock")  # 프리에서 킥을 박마다 밀어 올리는 장르. 트랩은 스네어만 굴리고, 나머지는 벌스 연주 그대로
 ROLL = [(i * 0.5, 0.45 + 0.07 * i) for i in range(6)] + [(3 + i * 0.25, 0.85 + 0.05 * i) for i in range(3)]  # (마디 안 박, 평소 세기의 몇 배)
+FRESH = (3, 5, 7)  # 2절에서 멜로디를 바꾸는 마디 (8마디 묶음 안, 0부터)
+FRESH_TAKES = 60
 PUSH = 0.6  # 박. 이만큼 앞에서 다음 구간으로 넘어가는 음은 앞 구간 화음이라 이음새에서 끊는다
 
 
 class AddSectionsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sections: list[Kind] = Field(
-        default=["pre", "chorus"], min_length=1, max_length=2,
-        description="이어 붙일 구간, 순서대로. pre = 프리코러스 4마디, chorus = 후렴 8마디. 말이 없으면 둘 다",
+    sections: list[Kind | Second] = Field(
+        default=["pre", "chorus"], min_length=1, max_length=3,
+        description="이어 붙일 구간, 순서대로. pre = 프리코러스 4마디, chorus = 후렴 8마디, second = 2절(벌스부터 후렴까지 한 바퀴 더, 맨 뒤에만). "
+        "말이 없으면 pre · chorus. 후렴까지 이은 곡에 2절만이면 [\"second\"]",
     )
     after_bar: Bar | None = Field(
         default=None, description="이 마디 뒤에 붙인다 (그 뒤에 있던 것은 새 구간으로 바뀐다). 말이 없으면 비워 둬 — 곡 끝. "
         "이미 붙인 구간을 \"다른 버전\"으로 바꿀 때만 앞 결과의 after_bar",
+    )
+    verse_end: Bar | None = Field(
+        default=None, description="second만 부를 때: 1절 벌스의 마지막 마디. add_sections로 이은 곡이면 비워 둬 — 다른 곳에서 만든 곡에서 사용자가 말했을 때만",
     )
     pre_progression: list[str] | None = Field(default=None, min_length=1, max_length=8, description="사용자가 말한 프리코러스 진행. 없으면 비워 둬")
     chorus_progression: list[str] | None = Field(default=None, min_length=1, max_length=8, description="사용자가 말한 후렴 진행. 없으면 비워 둬")
@@ -106,11 +117,15 @@ def _verse_roots(project: Project, bars: int) -> list[int]:
     return out
 
 
+def _tones_at(chords: list[ChordSpan], beat: float) -> set[int]:
+    """이 자리의 코드 음. 반 박쯤 당겨 친 음은 다음 코드로 본다."""
+    return next(({(c.root + i) % 12 for i in INTERVALS.get(c.quality, (0, 4, 7))} for c in chords if c.start - 0.55 <= beat < c.end - 0.55 and c.root is not None), set())
+
+
 def _rate(kind: Kind, notes: list[Note], start: float, end: float, chords: list[ChordSpan], key: KeyInfo, before: list[Note]) -> float:
     """멜로디 판 고르기 (높을수록 좋다). [듣기67]에서 손으로 고른 잣대: 긴 음 · 센박이 코드 음, 프리는 뒤로 갈수록 높게, 후렴은 첫 박부터 높게."""
-    tones = lambda n: next(({(c.root + i) % 12 for i in INTERVALS.get(c.quality, (0, 4, 7))} for c in chords if c.start - 0.55 <= n.start < c.end - 0.55), set())
     strong = [n for n in notes if (n.start - start) % 2 < 0.1 or n.duration >= 1.4]
-    score = 3 * mean(n.pitch % 12 in tones(n) for n in strong) if strong else 0.0
+    score = 3 * mean(n.pitch % 12 in _tones_at(chords, n.start) for n in strong) if strong else 0.0
     score -= sum((n.pitch - key.tonic) % 12 not in SCALES[key.mode] for n in notes)
     half = (start + end) / 2
     first, last = [n.pitch for n in notes if n.start < half], [n.pitch for n in notes if n.start >= half]
@@ -215,6 +230,60 @@ def _drums(track: Track, kind: Kind, verse_bars: int, start: float, bars: int, b
     return out
 
 
+def _fresh(song: Project, tune: Track, start: float, bars: int, style: str, version: int) -> tuple[list[Note], list[int]]:
+    """2절 벌스 멜로디와 바꾼 마디(1부터): FRESH 마디만 같은 박자에 다른 음으로. 여러 판 중 코드에 맞고 앞뒤 음과 부드럽게 이어지는 것."""
+    bpb = song.beats_per_bar
+    sc = song_chords(song)
+    notes = sorted(tune.notes, key=lambda n: (n.start, n.pitch))
+    mine = [n.pitch for n in notes if start - 0.05 <= n.start < start + bars * bpb - 0.05]
+    changed: list[int] = []
+    if not mine:
+        return notes, changed
+    scale = {(sc.key.tonic + i) % 12 for i in SCALES[sc.key.mode]}
+    for b in (b for b in range(bars) if b % 8 in FRESH):
+        a, z = start + b * bpb, start + (b + 1) * bpb
+        old = [n for n in notes if a - 0.05 <= n.start < z - 0.05]
+        if not old or any(y.start - x.start < 0.05 for x, y in zip(old, old[1:])):  # 쉬는 마디 · 겹쳐 치는 멜로디는 그대로
+            continue
+        before = [n for n in notes if n.start < a - 0.05]
+        after = [n for n in notes if n.start >= z - 0.05]
+        best = None
+        for take in range(FRESH_TAKES):
+            new = repitch(song, old, sc.chords, sc.key, (min(mine), max(mine)), style, before[-1].pitch if before else None,
+                          Random(f"{song.id}:second:{version}:{b}:{take}"))
+            line = [*before[-1:], *new, *after[:1]]
+            jumps = [abs(y.pitch - x.pitch) for x, y in zip(line, line[1:])]
+            cost = sum(max(0, j - 4) for j in jumps) + sum(j == 0 for j in jumps) + 4 * sum(n.pitch % 12 not in scale for n in new)
+            cost += 2 * max(0, sum(x.pitch == y.pitch for x, y in zip(old, new)) - len(old) // 3)  # 1절과 거의 같으면 바꾼 게 아니다
+            cost += 2 * (max(n.pitch for n in new) < max(n.pitch for n in old))  # 사람 곡도 최고음을 낮추는 일은 드물다
+            cost += 3 * sum(n.pitch % 12 not in _tones_at(sc.chords, n.start) for n in new if (n.start - start) % 2 < 0.1 or n.duration >= 1.4 or n is new[-1])
+            rank = (copied([*before[-7:], *new, *after[:7]]), cost)
+            if best is None or rank < best[0]:
+                best = rank, new
+        notes = [*before, *best[1], *after]
+        if [n.pitch for n in best[1]] != [n.pitch for n in old]:
+            changed.append(b + 1)
+    return notes, changed
+
+
+def _second(song: Project, form: list[SongPart], tune: Track | None, style: str, version: int) -> tuple[Project, list[SongPart], list[int]]:
+    """마지막 벌스부터 끝까지를 한 바퀴 더."""
+    bpb = song.beats_per_bar
+    first = max(i for i, p in enumerate(form) if p.kind == "verse")
+    shift = form[-1].end - form[first].start + 1
+    added = [SongPart(kind=p.kind, start=p.start + shift, end=p.end + shift) for p in form[first:]]
+    a, z = (form[first].start - 1) * bpb, form[-1].end * bpb
+    song = _until(song, z)
+    out = song
+    for t in song.tracks:
+        out = _with(out, t.id, [n.model_copy(update={"start": round(n.start + shift * bpb, 4)}) for n in t.notes if n.start >= a - 0.05])
+    changed: list[int] = []
+    if tune:
+        line, changed = _fresh(out, next(t for t in out.tracks if t.id == tune.id), z, added[0].end - added[0].start + 1, style, version)
+        out = out.model_copy(update={"tracks": [t.model_copy(update={"notes": line}) if t.id == tune.id else t for t in out.tracks]})
+    return out, added, changed
+
+
 def _with(project: Project, track_id: str, notes: list[Note]) -> Project:
     return project.model_copy(update={"tracks": [
         t.model_copy(update={"notes": sorted([*t.notes, *notes], key=lambda n: (n.start, n.pitch))}) if t.id == track_id else t
@@ -229,11 +298,22 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
         raise ToolError("이어 붙이려면 벌스가 될 곡이 네 마디는 있어야 해요. 먼저 arrange로 곡을 깔아 주세요.", code="too_short")
     if len(set(args.sections)) < len(args.sections):
         raise ToolError("같은 구간을 두 번 넣을 수는 없어요. 되풀이는 copy_bars로 해 주세요.", code="invalid_args")
+    if "second" in args.sections[:-1]:
+        raise ToolError("2절(second)은 맨 뒤에만 넣을 수 있어요.", code="invalid_args")
+    kinds = [k for k in args.sections if k != "second"]
+    form = [p for p in project.song_form if p.end <= bars]
+    if not form or form[-1].end != bars:
+        form = [SongPart(kind="verse", start=1, end=bars)]
+    if not kinds and all(p.kind != "chorus" for p in form):
+        if not args.verse_end or args.verse_end >= bars:
+            raise ToolError("2절을 이으려면 1절에 후렴이 있어야 해요. 아직 후렴이 없으면 sections를 [\"pre\", \"chorus\", \"second\"]로 한 번에 부르고, "
+                            "이미 후렴까지 있는 곡이면 1절 벌스가 몇 마디까지인지 물어 verse_end에 넣어 주세요.", code="no_chorus")
+        form = [SongPart(kind="verse", start=1, end=args.verse_end), SongPart(kind="chorus", start=args.verse_end + 1, end=bars)]
     verse = _until(project, bars * bpb)
     pitched = [t for t in verse.tracks if not t.is_drum and t.notes]
     tunes = melody_ids(verse) | {t.id for t in pitched if role_of(t) == "lead"}
     harmony = [t for t in pitched if t.id not in tunes and role_of(t) in PATTERN]
-    if not harmony:
+    if kinds and not harmony:
         raise ToolError("화음을 치는 트랙(패드 · 건반)이 없어 구간마다 코드를 바꿀 수 없어요. 먼저 arrange로 반주를 깐 다음 다시 불러 주세요.", code="no_harmony")
     tune = max((t for t in pitched if t.id in tunes), key=lambda t: median(n.pitch for n in t.notes), default=None)
     basses = [t for t in pitched if t.id not in tunes and role_of(t) == "bass"]
@@ -244,7 +324,7 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     said = {"pre": args.pre_progression, "chorus": args.chorus_progression}
 
     out, at, rows = verse, bars, []
-    for kind in args.sections:
+    for kind in kinds:
         start, end = at * bpb, (at + BARS[kind]) * bpb
         chords = said[kind] or _chords(kind, key, roots, args.version)
         try:
@@ -265,7 +345,14 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
             out = _harmony(out, t, kind, start, end, chords, floor, len(harmony) > 1, args)
         top = max((n.pitch for n in next(t for t in out.tracks if t.id == tune.id).notes if start - PUSH <= n.start < end), default=None) if tune else None
         rows.append({"kind": kind, "name": KIND_KO[kind], "bars": [at + 1, at + BARS[kind]], "chords": chords, "top": top})
+        form.append(SongPart(kind=kind, start=at + 1, end=at + BARS[kind]))
         at += BARS[kind]
+    if "second" in args.sections:
+        out, added, changed = _second(out, form, tune, style, args.version)
+        rows.append({"kind": "second", "name": "2절", "bars": [at + 1, added[-1].end], "after_bar": at, "changed": changed,
+                     "parts": [{"name": KIND_KO.get(p.kind, "벌스"), "bars": [p.start, p.end]} for p in added]})
+        form += added
+        at = added[-1].end
 
     # 오디오 루프: 리듬 루프만 이어 틀고, 음이 있는 루프는 바뀐 코드와 어긋나니 벌스까지만
     rhythm = {s.id for s in current_library() if s.kind == "loop" and s.root is None}
@@ -274,17 +361,23 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     for t in out.tracks:
         if t.audio and t.audio.sample.id in rhythm and t.audio.end >= bars * bpb - 0.1:
             t = t.model_copy(update={"audio": t.audio.model_copy(update={"end": at * bpb})})
-        elif t.id not in played and (t.notes or t.audio):
+        elif t.id not in played and (t.notes or t.audio) and not any(n.start >= bars * bpb for n in t.notes):
             rested.append(t.name)
         tracks.append(t)
-    out = out.model_copy(update={"tracks": tracks})
+    out = out.model_copy(update={"tracks": tracks, "form": form})
 
     fresh = out.model_copy(update={"tracks": [t.model_copy(update={"notes": [n for n in t.notes if n.start >= bars * bpb - 0.05]}) for t in out.tracks]})
     problems = review(fresh, played).problems
     name = lambda p: f"{pc_name(p, key.flats)}{p // 12 - 1}"
     low = max(n.pitch for n in tune.notes) if tune else None
-    lines = [f"{r['bars'][0]}~{r['bars'][1]}마디 {r['name']} {' – '.join(r['chords'])}" + (f" (멜로디 최고음 {name(r['top'])})" if r["top"] else "") for r in rows]
-    summary = f"1~{bars}마디는 그대로 벌스로 두고" + (f"(멜로디 최고음 {name(low)})" if low else "") + " 뒤에 이어 붙였어요: " + " → ".join(lines)
+    lines = [f"{r['bars'][0]}~{r['bars'][1]}마디 {r['name']} {' – '.join(r['chords'])}" + (f" (멜로디 최고음 {name(r['top'])})" if r["top"] else "")
+             for r in rows if r["kind"] != "second"]
+    for r in rows:
+        if r["kind"] == "second":
+            lines.append(f"{r['bars'][0]}~{r['bars'][1]}마디 2절 (" + " → ".join(f"{p['bars'][0]}~{p['bars'][1]}마디 {p['name']}" for p in r["parts"])
+                         + f"). 1절과 같은 연주 · 코드"
+                         + (f", 벌스 멜로디는 {' · '.join(map(str, r['changed']))}째 마디만 다른 음" if r["changed"] else "") + f". 2절만 다른 버전은 sections [\"second\"] · after_bar {r['after_bar']}")
+    summary = f"1~{bars}마디는 그대로" + (" 벌스로 두고" if kinds else " 두고") + (f"(멜로디 최고음 {name(low)})" if low and kinds else "") + " 뒤에 이어 붙였어요: " + " → ".join(lines)
     if total > bars:
         summary += f" · 원래 {bars + 1}~{total}마디는 새 구간으로 바뀌었어요"
     if rested:

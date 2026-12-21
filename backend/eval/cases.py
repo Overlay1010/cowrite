@@ -219,6 +219,7 @@ CASES: list[Case] = [
     case("W01", "만들기", "lofi_groove", "루프 말고 곡처럼 뒤에 프리코러스랑 후렴 이어서 만들어줘", [Call("add_sections", {"pre_progression": None, "chorus_progression": None})]),
     case("W02", "만들기", "lofi_groove", "뒤에 후렴만 하나 만들어 붙여줘. F G Em Am 진행으로",
          [Call("add_sections", {"sections": ["chorus"], "chorus_progression": ["F", "G", "Em", "Am"]})]),
+    case("W03", "만들기", "lofi_groove", "이 루프를 2절까지 있는 노래로 이어서 만들어줘", [Call("add_sections", {"sections": ["pre", "chorus", "second"]})]),
     # 트랙째 지우기 (E02 "하이햇 전부 지워줘"처럼 소리만 말하면 음만 지우는 delete_notes)
     case("K05", "트랙", "lofi_groove", "Pad 트랙 지워줘", [Call("delete_track", {"track_ids": ["t4"]})]),
     case("K06", "트랙", "lofi_groove", "리드랑 패드 트랙 삭제해줘", [Call("delete_track", {"track_ids": ["t4", "t5"]})]),
@@ -405,4 +406,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 153 and len({c.id for c in CASES}) == 153
+assert len(CASES) == 154 and len({c.id for c in CASES}) == 154

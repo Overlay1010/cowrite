@@ -563,8 +563,8 @@ def test_mood_chords_then_other_color_after_start_over():
     p = store.create(midi_bytes_to_project(make_samples.lofi_melody(), name="lofi_melody"))
     parts = {"parts": [{"role": "bass"}, {"role": "pad"}]}
     llm = FakeLLM(
-        calls(("suggest_chords", {})), calls(("choose_chords", {"color": "밝게"}), ("arrange", parts)), say("밝은 코드로 깔았어요."),
-        calls(("start_over", {}), ("choose_chords", {"color": "어둡게"}), ("arrange", parts)), say("어두운 코드로 바꿨어요."),
+        calls(("suggest_chords", {})), calls(("choose_chords", {"color": "밝게"}), ("arrange", parts)), say("깔았어요."), say("밝은 코드로 깔았어요."),
+        calls(("start_over", {}), ("choose_chords", {"color": "어둡게"}), ("arrange", parts)), say("바꿨어요."), say("어두운 코드로 바꿨어요."),
     )
     session.chat_turn(store, p.id, "벅찬 느낌으로 베이스랑 패드 깔아줘", llm)
     first = store.working_copy(p.id)
@@ -573,3 +573,16 @@ def test_mood_chords_then_other_color_after_start_over():
     second = store.working_copy(p.id)
     assert second.chord_plan.color == "어둡게" and len(second.tracks) == len(p.tracks) + 2
     assert store.current(p.id).chord_plan is None  # 적용하기 전 원본은 그대로
+
+
+def test_arranging_is_not_done_until_sounds_are_picked(lofi):
+    """편곡만 하고 악기를 안 고르면 한 번 다시 묻는다 (장르 10곡 모두 안 고르고 끝냈다). 고른 뒤나 악기를 다 말한 편곡에는 안 묻는다."""
+    arrange = ("arrange", {"parts": [{"role": "arp"}], "style": "jazz"})
+    r = run_agent(lofi, "재즈로 깔아줘", llm := FakeLLM(calls(arrange), say("깔았어요."), say("다시 답")), base=lofi)
+    assert r.llm_calls == 3 and "set_sounds" in llm.calls[-1][-1]["content"]
+    row = json.loads(llm.calls[1][-1]["content"])["data"]["sounds"]["tracks"][0]
+    pick = ("set_sounds", {"picks": [{"track_id": row["track_id"], "sound": row["built_in"][0]}]})
+    r = run_agent(lofi, "재즈로 깔아줘", FakeLLM(calls(arrange), calls(pick), say("골랐어요.")), base=lofi)
+    assert r.reply == "골랐어요." and r.llm_calls == 3
+    told = ("arrange", {"parts": [{"role": "arp", "program": 46}]})
+    assert run_agent(lofi, "하프로 깔아줘", FakeLLM(calls(told), say("깔았어요.")), base=lofi).llm_calls == 2

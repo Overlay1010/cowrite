@@ -1,0 +1,94 @@
+"""연주표 틀 (app/generate/sheet.py · sheets.py): "더많은 장르가있는데 이걸 다 할순없나???" (2026-12-23)."""
+
+import re
+
+import pytest
+
+from app.arrange.review import review
+from app.generate.jpop import sections
+from app.generate.sheet import LOUD, band
+from app.generate.sheets import SHEETS
+from app.harmony.harmonize import harmonize
+from app.models.project import Note, Project, Track
+from app.tools import run_tool, samples
+
+LOW, HIGH = ((0, 60), (.75, 62), (1.5, 64), (2.5, 62)), ((0, 72), (.75, 74), (1.5, 76), (2.5, 74))
+ROLES = ["drums", "bass", "keys", "arp", "pad"]
+
+
+def song(tempo=124, bars=24):
+    """낮은 여덟 마디 → 올라가는 네 마디 → 높은 후렴, 마지막 네 마디는 내려오며 끝난다"""
+    notes = [Note(pitch=p + (b % 4 == 1) * 2 + (4 if 8 <= b < 12 else 0) - (7 if b > bars - 4 else 0), start=b * 4 + s, duration=.5, velocity=90)
+             for b in range(bars) for s, p in (LOW if b < 12 else HIGH)]
+    return Project(id="sheet", tempo=tempo, tracks=[Track(id="t1", name="Melody", program=81, notes=notes)])
+
+
+def lay(style, project=None):
+    p = project or song()
+    ids = iter(range(100, 999))
+    tracks = band(SHEETS[style], p, harmonize(p).chords, sections(p, p.bar_count), ROLES, lambda: f"t{next(ids)}")
+    return p, {t.name: t for t in tracks}
+
+
+def steps(track, bar):
+    return {round((n.start - bar * 4) * 4) for n in track.notes if bar * 4 - .1 <= n.start < bar * 4 + 3.9}
+
+
+@pytest.mark.parametrize("style", SHEETS)
+def test_every_row_is_one_bar_of_known_marks(style):
+    marks = {"drum": set(LOUD), "line": set("RO357>"), "chord": set("xo"), "arp": set("123456")}
+    for part in SHEETS[style].parts:
+        for rows in part.rows.values():
+            for row in rows:
+                assert len(row) == 16 and set(row) <= marks[part.kind] | set(".-"), (part.name, row)
+        assert part.rows["all"]
+        re.compile(part.sample)
+
+
+@pytest.mark.parametrize("style", SHEETS)
+def test_every_part_plays_in_every_section_and_stays_in_the_song(style):
+    p, t = lay(style)
+    assert sections(p, 24)[::4] == ["verse", "verse", "pre", "chorus", "chorus", "chorus"]  # 내려오며 끝나도 후렴
+    for name, track in t.items():
+        assert max(n.start + n.duration for n in track.notes) <= 96.01, name
+        if name not in ("Drum FX", "Clean Guitar"):  # 크래시는 구간 첫 박, 기타는 멜로디가 쉴 때만
+            assert all(any(b * 4 <= n.start + .1 < b * 4 + 16 for n in track.notes) for b in range(0, 24, 4)), name
+
+
+def test_genres_have_their_own_groove():
+    _, k = lay("kpop")
+    assert steps(k["Kick"], 14) == {0, 4, 8, 12} and steps(k["Kick"], 0) == {0, 10}  # 후렴은 박마다, 벌스는 투스텝
+    assert {n.pitch for n in k["Hats"].notes if round(n.start % 1, 1) == .5} == {46, 42}
+    _, h = lay("trap", song(142))
+    assert steps(h["Clap"], 13) == {8} and steps(h["Kick"], 12) <= steps(h["808"], 12)  # 3박 클랩, 808은 킥 자리
+    assert min(b.start - a.start for a, b in zip(h["Hats"].notes, h["Hats"].notes[1:])) < .2  # 롤
+    _, slow = lay("trap", song(71))
+    assert steps(slow["Clap"], 13) == {4, 12}  # 71로 적힌 트랩은 142와 같은 비트
+
+
+@pytest.mark.parametrize("style", SHEETS)
+def test_voicings_do_not_rub(style):
+    p, t = lay(style)
+    full = p.model_copy(update={"tracks": [*p.tracks, *t.values()]})
+    held = [n for x in t.values() if x.name in ("Electric Piano", "Pad", "House Piano", "Keys") for n in x.notes]
+    assert not [1 for a in held for b in held if b.pitch - a.pitch == 1 and min(a.start + a.duration, b.start + b.duration) - max(a.start, b.start) > .3]
+    assert review(full, {x.id for x in t.values()}, []).clash_beats < 12  # 도구는 여기서 멜로디와 부딪히는 음을 더 뺀다
+
+
+def test_tool_lays_new_genres_with_pack_sounds():
+    pack = [samples.SampleInfo(id=f"s{i}", name=n, kind=k, root=r, length=6, sustained=True, brightness=.3, drum=d)
+            for i, (n, k, r, d) in enumerate([("PAD Warm", "pad", 60, None), ("KEYS Soft", "keys", 60, None), ("808 Long", "bass", 24, None),
+                                              ("PLUCK A", "pluck", 72, None), ("Kick A", "drum", None, "kick")])]
+    parts = [{"role": r} for r in ROLES]
+    with samples.library(pack):
+        k = run_tool(song(), "arrange", {"style": "kpop", "parts": parts})
+        r = run_tool(song(84), "arrange", {"style": "rnb", "parts": [{"role": "keys", "program": 0}, {"role": "pad"}]})
+    t = {x.name: x for x in k.project.tracks}
+    assert "K-POP 밴드" in k.summary and k.project.chord_plan.color == "K-POP" and "sounds" not in k.data
+    assert t["Pad"].sample.name == "PAD Warm" and t["Pluck"].sample.name == "PLUCK A" and t["Bass"].sample is None  # 808은 K-POP 베이스가 아님
+    assert t["Kick"].drum_samples[36].name == "Kick A"
+    t = {x.name: x for x in r.project.tracks}
+    assert t["Electric Piano"].program == 0 and t["Electric Piano"].sample is None and t["Pad"].sample  # 말한 악기는 그대로
+    assert run_tool(song(), "arrange", {"style": "rnb", "parts": parts}).project.tracks[-1].sample is None  # 팩이 없어도 깔린다
+    waltz = song().model_copy(update={"time_signature": (3, 4)})
+    assert run_tool(waltz, "arrange", {"style": "kpop", "parts": parts}).project  # 4/4가 아니면 가까운 장르로

@@ -21,6 +21,6 @@ OPENAI_BASE_URL = (os.getenv("OPENAI_BASE_URL") or "").strip() or None
 # 추론 모델의 생각 정도 (minimal/low/medium/high). 비워 두면 모델 기본값
 OPENAI_REASONING_EFFORT = (os.getenv("OPENAI_REASONING_EFFORT") or "").strip() or None
 # 명령 하나에 LLM과 주고받는 최대 횟수 (무한 반복·비용 폭주 방지)
-AGENT_MAX_STEPS = int(os.getenv("AGENT_MAX_STEPS", "6"))
+AGENT_MAX_STEPS = int(os.getenv("AGENT_MAX_STEPS", "10"))
 # 프로젝트 저장 파일 (SQLite). 비워 두면 메모리에만 둔다 (서버를 다시 켜면 사라짐, 테스트용)
 DB_PATH = (os.getenv("COMPOSE_DB_PATH", str(Path(__file__).resolve().parent.parent / "data" / "compose.db"))).strip() or None

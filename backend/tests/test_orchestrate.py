@@ -402,7 +402,7 @@ def test_range_overlap_is_checked_per_phrase():
 def test_fix_loop_redoes_or_trims_chords_that_fail_the_check():
     """점검 → 고치기 → 다시 점검: 걸리면 반주를 다른 높이로 다시 깔고, 그래도 멜로디와 반음이면 그 화음 음만 뺀다 (같은 자리에 두 음은 남김).
     shortcut: 반주를 3음으로 덜어 낸 뒤(2026-12-04) 패드 곡은 다시 깔기만으로 통과해 빼기 경로는 저장소 샘플로 못 본다 (Agony에서 돎) — 빼기가 걸리는 샘플이 생기면 더할 것."""
-    parts = {"style": "pop", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "keys"}]}
+    parts = {"style": "soul", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "keys"}]}
     p = midi_bytes_to_project(make_samples.SAMPLES["lofi_melody.mid"](), name="m")
     r = run_tool(p, "arrange", parts)
     assert r.view["arrange"]["problems"] == []  # 반주가 베이스 리듬을 따른 뒤로는 고칠 것 없이 통과 (전엔 다시 깔아야 했음)
@@ -418,3 +418,29 @@ def test_fix_loop_redoes_or_trims_chords_that_fail_the_check():
     for n in chords.notes:
         per_bar.setdefault(int(n.start // 4), set()).add(n.pitch)
     assert min(len(v) for v in per_bar.values()) >= 2
+
+
+def test_genre_sets_its_loop():
+    """장르로 깔면 그 장르 진행으로 정해진다 (2026-12-23)."""
+    from app.models.project import Note, Project, Track
+    from app.tools import run_tool
+
+    tune = [Note(pitch=p, start=i * 2.0, duration=2, velocity=90) for i, p in enumerate([69, 72, 71, 74, 67, 71, 72, 69] * 2)]
+    p = Project(id="band", tempo=170, tracks=[Track(id="t1", name="Melody", program=80, notes=tune)])
+    parts = [{"role": r} for r in ("drums", "bass", "keys")]
+    assert run_tool(p, "arrange", {"style": "jpop", "parts": parts}).project.chord_plan.color == "J-POP"
+    assert run_tool(p, "arrange", {"style": "jazz", "parts": parts}).project.chord_plan.color == "재즈"
+    assert run_tool(p, "arrange", {"style": "pop", "parts": parts}).project.chord_plan is None  # 괜찮다고 한 장르는 그대로
+    mood = run_tool(p, "choose_chords", {"color": "어둡게"}).project
+    assert run_tool(mood, "arrange", {"style": "jazz", "parts": parts}).project.chord_plan.color == "어둡게"
+
+
+def test_jazz_piano_does_not_copy_the_walking_bass():
+    from app.models.project import Note, Project, Track
+    from app.tools import run_tool
+
+    tune = [Note(pitch=p, start=b + o, duration=.33, velocity=90) for b, p in enumerate([74, 70, 69, 74, 76, 70, 64, 67] * 4) for o in (0, .67)]
+    p = Project(id="swing", tempo=138, tracks=[Track(id="t1", name="Melody", program=73, notes=tune)])
+    out = run_tool(p, "arrange", {"style": "jazz", "parts": [{"role": r} for r in ("bass", "keys")]}).project
+    hits = {round(n.start, 2) for t in out.tracks if t.name == "Chords" for n in t.notes}
+    assert len(hits) < 3 * out.bar_count and any(abs(h % 1 - .67) < .02 for h in hits)

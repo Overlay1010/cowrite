@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from app.models.project import Project
 
-SECTION_KO = {"intro": "인트로", "verse": "벌스", "pre": "프리코러스", "chorus": "후렴", "outro": "아웃트로", "loop": "루프"}
+SECTION_KO = {"intro": "인트로", "verse": "벌스", "pre": "프리코러스", "chorus": "후렴", "bridge": "브리지", "outro": "아웃트로", "loop": "루프"}
 REST_MIN = 2.0  # 박. 이보다 길게 쉬어야 "멜로디가 쉬는 곳"
 CHANGE = 0.25  # 마디 에너지가 이만큼 뛰면 바뀌는 곳
 SPLIT = 0.15  # 프레이즈 평균 에너지가 이만큼 다르면 다른 구간
@@ -23,16 +23,17 @@ CLEAR = 0.1  # 후렴 · 인트로 · 아웃트로라고 부르려면 다른 구
 class Section:
     start: int  # 마디 (1부터, 끝 포함)
     end: int
-    label: str  # intro · verse · pre · chorus · outro · loop
+    label: str  # intro · verse · pre · chorus · bridge · outro · loop
     energy: float  # 0 ~ 1 (곡에서 가장 꽉 찬 마디가 1에 가까움)
     tracks: list[str] = field(default_factory=list)  # 이 구간에서 치는 트랙 이름
     entered: list[str] = field(default_factory=list)  # 앞 구간에 없다가 들어온 트랙
     left: list[str] = field(default_factory=list)  # 앞 구간에 있다가 빠진 트랙
     round: int = 0  # 몇 절 (2절이 있는 곡만)
+    last: bool = False  # 브리지 뒤 마지막 후렴
 
     @property
     def name(self) -> str:
-        return (f"{self.round}절 " if self.round else "") + SECTION_KO[self.label]
+        return ("마지막 " if self.last else f"{self.round}절 " if self.round else "") + SECTION_KO[self.label]
 
 
 @dataclass
@@ -151,8 +152,10 @@ def read_structure(project: Project, bars: int, lead_id: str | None) -> Structur
         sections.append(section)
     if form:
         verses = [p.start for p in form if p.kind == "verse"]
+        bridge = next((p.start for p in form if p.kind == "bridge"), None)
         for s, p in zip(sections, form):
-            s.label, s.round = p.kind, sum(v <= p.start for v in verses) if len(verses) > 1 else 0
+            s.label, s.last = p.kind, bridge is not None and p.kind == "chorus" and p.start > bridge
+            s.round = sum(v <= p.start for v in verses) if len(verses) > 1 and p.kind in ("verse", "pre", "chorus") and not s.last else 0
     elif sections:
         _label(sections)
     ends = list(range(phrase, bars + 1, phrase)) if phrase else []

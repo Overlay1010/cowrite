@@ -18,13 +18,16 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 from random import Random
+from statistics import median
 
+from app.generate.chords import lead_ids
 from app.generate.grooves import GROOVE_STYLES, Groove, candidates, groove_notes, has_style
 from app.models.project import Note, Project
 from app.models.sound import heard_program
 
 KICK, RIM, SNARE, CLAP, HAT, PEDAL, OPEN, CRASH, RIDE = 36, 37, 38, 39, 42, 44, 46, 49, 51
 TOMS = (50, 48, 45, 43)  # 높은 탐 → 낮은 탐 (필인)
+CLAP_FROM = 60  # 세기. 이보다 여린 스네어는 손뼉으로 바꾸지 않는다
 LEVELS = {"X": 112, "x": 92, "o": 66, "g": 42}  # 패턴 글자 → 세기 (강세 · 보통 · 약하게 · 고스트)
 JITTER = 6  # 세기를 이만큼 흔든다 (사람이 친 느낌)
 HIT = 0.2  # 박. 한 방 치는 소리의 길이 (16분음표보다 짧게 — 스윙으로 늦춘 햇이 다음 햇과 겹치지 않게)
@@ -119,7 +122,8 @@ PALETTES: dict[str, list[Palette]] = {
     "rock": [Palette(16), Palette(0), Palette(8)],
     "funk": [Palette(24, {KICK: "kick_punch", SNARE: "snare_big", HAT: "hat_crisp"}), Palette(28),
              Palette(26, {KICK: "kick_electro", SNARE: "snare_909", HAT: "hat_909"})],
-    "soul": [Palette(27), Palette(28, {KICK: "kick_soft", SNARE: "snare_boombap", HAT: "hat_crisp"}),
+    "soul": [Palette(0),  # 로파이 킷(27)은 2600Hz 위를 깎아 고른 하이햇이 13dB 작아졌다
+             Palette(28, {KICK: "kick_soft", SNARE: "snare_boombap", HAT: "hat_crisp"}),
              Palette(24, {KICK: "kick_punch", SNARE: "snare_soft", HAT: "hat_soft"})],
     "jazz": [Palette(32), Palette(32, {RIDE: "ride_jazz", KICK: "kick_soft"}), Palette(8, {RIDE: "ride_jazz"})],
     "latin": [Palette(0), Palette(8), Palette(32)],
@@ -233,10 +237,34 @@ def fill_bars(project: Project, start: float, end: float, fills: bool | None) ->
     return {k - 1: n for k, _, n in kept}, {k - 1: "새 구간 앞" if new else "멜로디가 쉬는 곳" for k, new, _ in kept}
 
 
-def _groove_plan(project: Project, start: float, end: float, style: str, density: str, fills: bool | None,
+def _sit(notes: list[Note], groove: Groove, project: Project) -> list[Note]:
+    """드러머 연주의 박을 멜로디에 맞춘다: 박 위는 박에, 반 박은 멜로디가 반 박을 치는 자리에 (멜로디에 반 박이 드물면 연주의 스윙 그대로).
+    베이스 · 반주 · 멜로디는 격자에 있는데 드럼만 반 박이 13~44ms 어긋나, 드러머 연주를 쓰는 다섯 장르만
+    "리듬이 멜로디랑 안 맞아서 다 이상하게 들려" (괜찮다고 한 팝 · 하우스 · 트랩 루프는 2~3ms, 2026-12-23)."""
+    swung = groove.features["swing"] >= SWUNG
+    lead = lead_ids(project)
+    sung = [n.start % 1 for t in project.tracks if t.id in lead for n in t.notes if 0.4 <= n.start % 1 <= 0.7]
+    own = groove.features["swing"] / 100 if swung else 0.5
+    half = median(sung) if len(sung) >= 4 else own
+    out = []
+    for n in notes:
+        beat, part = divmod(n.start + 0.125, 1)
+        part -= 0.125
+        if part < 0.125:
+            home, target = 0.0, 0.0
+        elif (0.4 <= part < 0.82) if swung else (0.375 <= part < 0.625):
+            home, target = own, half
+        else:
+            home = target = round(part * 4) / 4
+        out.append(n.model_copy(update={"start": round(max(0.0, beat + target + max(-PULL, min(PULL, (part - home) * LOOSE))), 4)}))
+    out.sort(key=lambda n: (n.pitch, n.start, -n.velocity))
+    return [n for i, n in enumerate(out) if not (i and out[i - 1].pitch == n.pitch and n.start - out[i - 1].start < 0.05)]
+
+
+def _groove_plan(project: Project, start: float, end: float, style: str, density: str | None, fills: bool | None,
                  swing: float | None, version: int) -> tuple[list[Note], DrumPlan] | None:
     """실제 연주 루프로. 맞는 루프가 없으면 None (손으로 쓴 패턴으로)."""
-    cands = candidates(style, project.tempo, density if density != "mid" else None, swing, seed=project.id)
+    cands = candidates(style, project.tempo, density, swing, seed=project.id)
     if not cands:
         return None
     groove = cands[(version - 1) % len(cands)]
@@ -246,10 +274,13 @@ def _groove_plan(project: Project, start: float, end: float, style: str, density
     # 필인을 녹음하지 않은 연주(붐뱁 15/22 · 소울 17/28 …)는 손으로 쓴 탐 넷 대신 같은 장르에서 가장 맞는 연주의 필인을 빌린다
     donor = next((g for g in cands if g.fill), None) if where and groove.fill is None else None
     played = replace(groove, fill=donor.fill) if donor else groove
-    notes, filled = groove_notes(played, start, end, fills=where, density=density, crash=CRASH, toms=TOMS)
-    if palette.back is not None:  # 뒷박을 클랩으로 (팝 소리 조합)
-        notes = [n.model_copy(update={"pitch": palette.back}) if n.pitch == SNARE else n for n in notes]
-    return _untangle(notes), DrumPlan(style, palette, 50.0, filled, density, (version - 1) % len(cands) + 1, groove=groove,
+    notes, filled = groove_notes(played, start, end, fills=where, density=density or "mid", crash=CRASH, toms=TOMS)
+    if swing is None:  # 스윙을 말했으면 그 연주의 흔들림 그대로
+        notes = _sit(notes, groove, project)
+    if palette.back is not None:  # 뒷박을 클랩으로 (팝 소리 조합). 여린 장식음 · 엇박은 스네어 그대로 — 다 바꾸니 클랩 158번 중 78번이 장식음이었다
+        notes = [n.model_copy(update={"pitch": palette.back}) if n.pitch == SNARE and n.velocity >= CLAP_FROM and abs(n.start % 2 - 1) < 0.2 else n
+                 for n in notes]
+    return _untangle(notes), DrumPlan(style, palette, 50.0, filled, density or "mid", (version - 1) % len(cands) + 1, groove=groove,
                                       fill_from=donor if filled else None, fill_why=why)
 
 
@@ -337,20 +368,24 @@ def with_crashes(notes: list[Note], plan: DrumPlan, start: float, end: float, bp
 # 요즘 힙합 · 전자 곡은 드러머가 아니라 프로듀서가 찍은 비트다 ("요즘 실제 연주자 말고 DJ로 전자드럼이 들어간 노래가 많은데", 2026-12-06).
 # 손으로 쓴 무늬 둘 대신, 샘플팩의 드럼 루프 중 소리별로 나뉜 것(Cymatics 149세트 중 104세트에 킥 + 스네어/클랩)에서
 # 소리마다 치는 자리를 읽어(브라우저 analyze.ts grooveOf) 그대로 깐다. 소리는 레인마다 내 원샷 (app/tools/samples.py auto_samples)
+SWUNG = 56  # 연주의 스윙 퍼센트가 이만큼이면 흔들리는 연주
+LOOSE = 0.3  # 드러머가 밀고 당긴 것을 이만큼 남긴다 (PULL박 안쪽)
+PULL = 0.025
 LOOP_STYLES = {"trap", "boombap", "lofi", "house", "pop"}  # 프로듀서 비트가 기본인 장르 (록 · 재즈 · 펑크 · 소울 · 라틴은 드러머 연주)
 LOOP_LANES = {"kick": KICK, "snare": SNARE, "clap": CLAP, "hat": HAT, "openhat": OPEN, "ride": RIDE, "crash": CRASH, "tom": 45, "perc": PERC}
 LOOP_TEMPO = 0.2  # 곡 템포와 이만큼(비율) 안쪽인 세트만. 두 배 · 절반 템포 세트는 박을 반 · 두 배로 (트랩 140 루프를 70 곡에)
 
 
 def loop_sets(library: tuple | list) -> dict[str, list]:
-    """세트 이름 → 그 세트의 나뉜 루프들 (킥과 스네어 · 클랩이 다 있는 세트만)."""
+    """세트 이름 → 그 세트의 나뉜 루프들 (킥 · 스네어나 클랩 · 햇이나 라이드가 다 있는 세트만)."""
     sets: dict[str, list] = {}
     for s in library:
         g = getattr(s, "groove", None)
         if s.kind == "loop" and g is not None and g.role and g.set and g.hits:
             sets.setdefault(g.set, []).append(s)
     return {k: v for k, v in sets.items()
-            if {"kick"} <= {x.groove.role for x in v} and {"snare", "clap"} & {x.groove.role for x in v}}
+            if {"kick"} <= {x.groove.role for x in v} and {"snare", "clap"} & {x.groove.role for x in v}
+            and {"hat", "openhat", "ride"} & {x.groove.role for x in v}}
 
 
 BACKBEAT = "backbeat"  # 느리고 스네어가 2 · 4박 — 붐뱁 · 로파이 어느 쪽인지는 리듬만으로 못 가른다
@@ -370,11 +405,13 @@ def loop_genre(stems: list) -> str | None:
     return "trap" if bpm >= 125 and half > back else BACKBEAT if bpm <= 100 and back >= 0.5 else None
 
 
-def half_time(stems: list, scale: float) -> bool:
-    """곡 템포로 옮겼을 때 스네어가 2 · 4박보다 3박에 많은가 (트랩 박자)."""
-    beats = [b / scale % 4 for x in stems if x.groove.role in ("snare", "clap") for b, _, _ in x.groove.hits]
-    near = lambda *spots: sum(any(abs(b - s) < 0.1 for s in spots) for b in beats)
-    return near(2.0) > near(1.0, 3.0)
+def backbeat(stems: list, scale: float) -> bool:
+    """곡 템포로 옮겼을 때 마디마다 2 · 4박을 거의 다 스네어가 치나. 아니면 하프타임(트랩 박자)이나 두 마디에 한 번 치는 느린 루프 —
+    172 BPM J-POP에 스네어가 두 마디에 한 번인 루프가 깔렸다 ([듣기82])."""
+    snares = [x.groove for x in stems if x.groove.role in ("snare", "clap")]
+    beats = [b / scale for g in snares for b, _, _ in g.hits]
+    spots = [s for s in range(round(max(g.beats for g in snares) / scale)) if s % 2]
+    return sum(any(abs(b - s) < 0.1 for b in beats) for s in spots) >= 0.75 * max(1, len(spots))
 
 
 def loop_drums(project: Project, start: float, end: float, style: str, version: int, library: tuple | list,
@@ -391,7 +428,7 @@ def loop_drums(project: Project, start: float, end: float, style: str, version: 
         same = genre == style or (genre == BACKBEAT and style in ("boombap", "lofi"))
         rank = 0 if same else 1 if genre is None else 2  # 같은 장르 → 장르 모름 → 다른 장르 (로파이 곡에 트랩 루프가 뽑히지 않게)
         # 트랩 박자 루프는 트랩에만: 팝 120의 첫 후보 8세트 중 6세트가 하프타임이었다 ("팝은 너무 트랩같은데??", 2026-12-20)
-        if off <= LOOP_TEMPO and (style == "trap" or not half_time(stems, scale)):
+        if off <= LOOP_TEMPO and (style == "trap" or backbeat(stems, scale)):
             fits.append((rank, round(off, 2), name, scale, stems))
     if not fits:
         return None
@@ -447,12 +484,12 @@ def _drum_notes(
     fills: bool | None, swing: float | None, version: int, rolls: bool | None, variation: bool, real: bool,
 ) -> tuple[list[Note], DrumPlan]:
     style = style or auto_style(project)
-    density = density or "mid"
     if (real and style in GROOVE_STYLES and has_style(style) and abs(project.beats_per_bar - 4) < 1e-6
             and rolls is not True and variation):
         made = _groove_plan(project, start, end, style, density, fills, swing, version)
         if made is not None:
             return made
+    density = density or "mid"
     variant = (version - 1) % 2
     palettes = PALETTES[style]
     palette = palettes[((version - 1) // 2) % len(palettes)]

@@ -4,7 +4,7 @@
 - 찾기: 스타일이 맞는 루프 중 곡 템포에 가깝고(템포가 멀면 밀고 당김이 어색해진다) 밀도 · 스윙이 말과 맞는 것.
   점수가 비슷한 후보는 곡마다 순서를 바꾼다 (늘 같은 연주만 나오지 않게, 같은 곡이면 늘 같게). "다른 버전" = 다음 후보
 - 깔기: 루프를 마디째 되풀이하고, 필인 자리(drums.fill_bars)에 같은 연주의 필인 마디(같은 드러머가 그 연주에서 친 것), 필인 뒤 첫 박에 크래시.
-  위치 · 세기는 연주 그대로 (격자에 맞추지 않는다 — 그게 사람의 밀고 당김이다)
+  세기는 연주 그대로, 위치는 멜로디에 맞춰 다듬는다 (drums._sit)
 - 4/4만 있다. 하우스 · 트랩은 데이터에 없어 손으로 쓴 패턴을 쓴다
 """
 
@@ -80,10 +80,24 @@ def _drops_backbeat(g: Groove) -> bool:
     return 0 < len(bars) < g.bars
 
 
+def _hollow(g: Groove, style: str) -> bool:
+    """되풀이하면 박을 못 잡는 연주: 루프 첫 박에 킥이 없거나, 첫 박 킥이 마디의 반도 안 되는 것 (재즈는 킥 · 스네어 없이 햇만 있는 것).
+    [듣기78] 록은 네 마디 내내 킥이 박 사이에만, 재즈는 햇만 있는 연주였다 ("리듬이 멜로디랑 안 맞아", 2026-12-23)."""
+    lanes = [(LANE_GROUPS.get(lane), _step(b)) for b, lane, _ in g.hits]
+    if g.features["time_per_bar"] < 2:  # 햇도 라이드도 없이 킥 · 스네어만 (느린 록 후보의 40%가 이것이었다)
+        return True
+    if style == "jazz":
+        return not any(k in ("kick", "snare") for k, _ in lanes)
+    if style == "latin" and sum(s % 4 != 0 for _, s in lanes) < 0.4 * len(lanes):  # 엇박이 없으면 라틴으로 안 들린다 (하나가 9%, 나머지는 52% 넘음)
+        return True
+    ones = {s for k, s in lanes if k == "kick" and s % 16 == 0}
+    return 0 not in ones or len(ones) * 2 < g.bars
+
+
 def candidates(style: str, tempo: float, density: str | None = None, swing: float | None = None,
                seed: str = "") -> list[Groove]:
     """맞는 순서대로. 점수가 TIE 안쪽인 무리끼리는 seed(곡)로 섞는다."""
-    pool = sorted((g for g in library() if style in g.styles and (style in ("jazz", "latin") or not _drops_backbeat(g))), key=lambda g: (_score(g, tempo, density, swing, style), g.id))
+    pool = sorted((g for g in library() if style in g.styles and not _hollow(g, style) and (style in ("jazz", "latin") or not _drops_backbeat(g))), key=lambda g: (_score(g, tempo, density, swing, style), g.id))
     out: list[Groove] = []
     while pool:
         best = _score(pool[0], tempo, density, swing, style)

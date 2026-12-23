@@ -51,6 +51,8 @@ from app.tools.tracks import DeleteTrackArgs, DuplicateTrackArgs, delete_track, 
 from app.tools.suggest import SuggestInstrumentsArgs, suggest_instruments
 from app.tools.arrange import ArrangeArgs, arrange
 from app.tools.form import AddSectionsArgs, add_sections
+from app.tools.sounds import ListSoundsArgs, SetSoundsArgs, list_sounds, set_sounds
+from app.tools.play import PlaySectionsArgs, ReadRhythmArgs, play_sections, read_rhythm
 
 TOOLS: dict[str, Tool] = {
     t.name: t
@@ -85,7 +87,7 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "suggest_chords",
-            "화음 트랙이 없는 멜로디에 붙일 코드 진행 후보를 색마다(기본 · 어둡게 · 밝게 · 세련되게) 계산해 마디별 코드와 멜로디와의 관계를 알려 준다. "
+            "화음 트랙이 없는 멜로디에 붙일 코드 진행 후보를 색마다(기본 · 어둡게 · 밝게 · 세련되게 · 애틋하게) 계산해 마디별 코드와 멜로디와의 관계를 알려 준다. "
             "사용자가 반주의 분위기 · 느낌을 말했을 때 먼저 부른다. 프로젝트는 바꾸지 않는다. 이미 화음 트랙이 있으면 suggest_reharmonization.",
             SuggestChordsArgs,
             suggest_chords,
@@ -150,6 +152,19 @@ TOOLS: dict[str, Tool] = {
             "음역에 어울리는 샘플을 골라 이유 · 다른 후보와 함께 알려 준다. \"내 샘플 · 샘플팩 · 내 소리로\"일 때 쓴다 (GM 악기는 set_instrument).",
             UseSampleArgs,
             use_sample,
+        ),
+        Tool(
+            "list_sounds",
+            "트랙과 드럼 소리(킥 · 스네어 · 클랩 · 하이햇 …)마다 지금 소리와 고를 수 있는 후보 — 내 샘플팩의 이름 · 길이 · 밝기, 기본 악기 — 를 본다. "
+            "set_sounds로 악기를 고르기 전에 부른다. 프로젝트는 바꾸지 않는다.",
+            ListSoundsArgs,
+            list_sounds,
+        ),
+        Tool(
+            "set_sounds",
+            "여러 트랙 · 드럼 소리의 악기를 한 번에 바꾼다. list_sounds에서 이 곡의 장르 · 분위기에 맞게 직접 고른 것을 그대로 넣는다. 음은 그대로.",
+            SetSoundsArgs,
+            set_sounds,
         ),
         Tool(
             "groove_from_loop",
@@ -255,12 +270,27 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             "add_sections",
-            "지금 곡을 벌스로 두고 뒤에 프리코러스 · 후렴 · 2절을 이어 붙인다 (송폼). 구간마다 코드 진행이 바뀌고 멜로디가 높아지며 후렴에서 풀린다. "
+            "지금 곡을 벌스로 두고 뒤에 프리코러스 · 후렴 · 2절 · 브리지 · 아웃트로를 이어 붙인다 (송폼). 구간마다 코드 진행이 바뀌고 멜로디가 높아지며 후렴에서 풀린다. "
             "드럼 · 베이스 · 화음 · 멜로디가 지금 트랙 · 소리 그대로 이어 친다 (새 트랙을 만들지 않음). 화음 트랙이 있어야 한다 — 없으면 arrange로 먼저 깐다. "
             "2절(second)은 벌스부터 후렴까지를 한 바퀴 더 하고 벌스 멜로디만 조금 바꾼다. "
+            "브리지(bridge)는 8마디 새 진행 뒤 마지막 후렴(앞 후렴 그대로), 아웃트로(outro)는 후렴 끝 반주를 한 번 더 하고 으뜸화음을 길게 끝낸다. "
             "\"다른 버전\"은 after_bar(결과에 나온 값)와 version + 1.",
             AddSectionsArgs,
             add_sections,
+        ),
+        Tool(
+            "read_rhythm",
+            "구간마다 코드 이름과, 멜로디 · 반주 · 베이스 · 킥 · 스네어 · 하이햇이 치는 자리를 16분음표 칸으로 읽는다 (x = 침, 드럼은 o = 여린 장식음 · + = 오픈햇). "
+            "play_sections로 리듬을 짜기 전에 부른다. 프로젝트는 바꾸지 않는다.",
+            ReadRhythmArgs,
+            read_rhythm,
+        ),
+        Tool(
+            "play_sections",
+            "구간마다 킥 · 스네어 · 하이햇 · 베이스의 리듬을 직접 짜서 바꾸고, 패드가 쉬는 마디 · 세기와 건반 높이를 정한다. 리듬은 마디마다 문자열 하나, "
+            "한 글자가 16분음표 한 칸(4/4면 16글자, 네 칸이 한 박). 코드 · 멜로디 · 트랙은 그대로 두고, 음 높이는 코드에 맞춰 알아서 붙는다.",
+            PlaySectionsArgs,
+            play_sections,
         ),
         Tool(
             "add_track",

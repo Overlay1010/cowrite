@@ -10,6 +10,14 @@
 - 2절(second): 벌스부터 후렴까지를 한 바퀴 더. 사람 곡 343곡(Lakh)은 2절의 마디 근음이 1절과 91% · 둘째 후렴의 멜로디가 첫 후렴과 100%(가운데값) 같고,
   세기는 그대로, 악기를 빼는 곡은 4%뿐. 2절 멜로디를 일부만 바꾼 곡은 마디의 38%를, 4 · 6 · 8째 마디를 가장 자주 바꾸고 치는 자리는 63% 같다
   → 연주는 그대로 되풀이하고 벌스 멜로디의 4 · 6 · 8째 마디만 같은 박자에 다른 음으로
+- 브리지(bridge): 사람 곡 90곡(Lakh, 후렴 뒤 브리지)은 8마디가 가장 잦고 대부분 후렴 둘 뒤 · 뒤에 후렴으로 돌아간다. 근음은 곡에 있던 것을
+  다른 순서로(후렴과 같은 마디 27%, 새 근음 없는 곡 46%), 코드는 후렴보다 덜 바뀌고(마디마다 71% 대 86%) 딸림화음(V)에서 끝나는 곡이 가장 많다.
+  촘촘함은 벌스와 후렴 사이(후렴의 0.9배), 세기 · 악기 수 · 멜로디 높이는 후렴과 같고, 브리지 뒤 후렴은 조 · 세기 모두 첫 후렴 그대로
+  → 8마디 새 진행 + 마지막 후렴(앞 후렴 그대로)
+- 밴드로 깐 곡(arrange의 BANDS): 새 구간은 그 밴드가 이어서 친다. 짧은 루프는 처음부터 후렴처럼 꽉 채워 깔리므로, 손대지 않은 연주면
+  앞을 그 밴드의 벌스 연주로 바꿔 놓고 잇는다 ("너무 일정하게 치는거같아 송폼상관없이", 2026-12-22)
+- 아웃트로(outro): 106곡은 대부분 후렴 뒤, 마지막 근음은 으뜸음 61%, 마지막 음을 4박 넘게 끄는 곡 62%, 멜로디 없는 곡 57%, 드럼은 후렴의 0.74배
+  → 후렴 끝 네 마디 반주를 한 번 더 (멜로디 쉼, 오픈햇 · 크래시 빼고), 마지막 마디는 으뜸화음을 한 번 길게
 """
 
 from __future__ import annotations
@@ -23,27 +31,37 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.arrange.review import review
 from app.generate.bass import bass_notes
-from app.generate.chords import chord_notes, parse_chord, song_end
+from app.generate.chords import chord_notes, parse_chord, place, song_end
 from app.generate.drums import auto_style
 from app.generate.check import SCALES
+from app.generate.jpop import BAR, FORM_KINDS, SHORT
 from app.generate.melody import copied, melody_notes, repitch
 from app.harmony import ChordSpan
 from app.harmony.analyze import KeyInfo, melody_ids, pc_name
-from app.harmony.harmonize import song_chords
+from app.harmony.harmonize import GENRE_COLOR, PALETTES, song_chords
 from app.harmony.reharm import INTERVALS
 from app.models.project import Note, Project, SongPart, Track
 from app.models.sound import heard_program, role_of
+from app.tools.arrange import BORROW, band_mark, continue_band
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.samples import current_library
 
-Kind = Literal["pre", "chorus"]
-Second = Literal["second"]
-KIND_KO = {"pre": "프리코러스", "chorus": "후렴"}
-BARS = {"pre": 4, "chorus": 8}
-UP = {"pre": 3, "chorus": 5}  # 멜로디 음역을 벌스보다 몇 반음 위로
-LOUDER = {"pre": 2, "chorus": 9}  # 멜로디 세기
-GAIN = {"bass": {"pre": 1.0, "chorus": 1.1}, "keys": {"pre": 1.0, "chorus": 1.14}, "pluck": {"pre": 1.0, "chorus": 1.14},
-        "pad": {"pre": 1.15, "chorus": 1.35}}
+Kind = Literal["pre", "chorus", "bridge"]  # 새 진행을 까는 구간
+Part = Literal["pre", "chorus", "second", "bridge", "outro"]
+ORDER = ("pre", "chorus", "second", "bridge", "outro")
+KIND_KO = {"pre": "프리코러스", "chorus": "후렴", "bridge": "브리지", "outro": "아웃트로"}
+BARS = {"pre": 4, "chorus": 8, "bridge": 8, "outro": 4}
+UP = {"pre": 3, "chorus": 5, "bridge": 5}  # 멜로디 음역을 벌스보다 몇 반음 위로 (브리지 높이는 후렴과 같다)
+LOUDER = {"pre": 2, "chorus": 9, "bridge": 6}  # 멜로디 세기
+GAIN = {"bass": {"pre": 1.0, "chorus": 1.1, "bridge": 1.05}, "keys": {"pre": 1.0, "chorus": 1.14, "bridge": 1.07},
+        "pluck": {"pre": 1.0, "chorus": 1.14, "bridge": 1.07}, "pad": {"pre": 1.15, "chorus": 1.35, "bridge": 1.25}}
+# 브리지 진행: (으뜸음에서 반음 수, 장단). 버금딸림 · 버금가온에서 시작해 딸림화음에서 끝나고, 두 마디 끄는 코드가 있다
+BRIDGES = {"major": [((5, ""), (0, ""), (9, "m"), (9, "m"), (5, ""), (0, ""), (7, ""), (7, "")),
+                     ((9, "m"), (9, "m"), (5, ""), (0, ""), (2, "m"), (2, "m"), (7, ""), (7, "")),
+                     ((2, "m"), (4, "m"), (5, ""), (5, ""), (9, "m"), (7, ""), (5, ""), (7, ""))],
+           "minor": [((8, ""), (3, ""), (5, "m"), (5, "m"), (8, ""), (10, ""), (7, ""), (7, "")),
+                     ((5, "m"), (5, "m"), (8, ""), (3, ""), (10, ""), (10, ""), (7, ""), (7, "")),
+                     ((8, ""), (10, ""), (0, "m"), (0, "m"), (5, "m"), (3, ""), (10, ""), (7, ""))]}
 PATTERN = {"pad": "pad", "keys": "stab", "pluck": "arpeggio"}
 HEIGHT = {"pad": "low", "keys": "mid", "pluck": "high"}  # 화음 트랙이 둘 넘으면 나눈다 (arrange.STACK과 같게)
 # 진행: 나란한 장조의 몇 번째 화음 (1 = C, 2 = Dm …). 마디에 하나
@@ -63,21 +81,22 @@ PUSH = 0.6  # 박. 이만큼 앞에서 다음 구간으로 넘어가는 음은 �
 class AddSectionsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    sections: list[Kind | Second] = Field(
-        default=["pre", "chorus"], min_length=1, max_length=3,
-        description="이어 붙일 구간, 순서대로. pre = 프리코러스 4마디, chorus = 후렴 8마디, second = 2절(벌스부터 후렴까지 한 바퀴 더, 맨 뒤에만). "
-        "말이 없으면 pre · chorus. 후렴까지 이은 곡에 2절만이면 [\"second\"]",
+    sections: list[Part] = Field(
+        default=["pre", "chorus"], min_length=1, max_length=5,
+        description="이어 붙일 구간, 이 순서대로: pre = 프리코러스 4마디, chorus = 후렴 8마디, second = 2절(벌스부터 후렴까지 한 바퀴 더), "
+        "bridge = 브리지 8마디 + 마지막 후렴, outro = 아웃트로 4마디(곡 끝맺기). 말이 없으면 pre · chorus. "
+        "후렴까지 이은 곡에 2절만이면 [\"second\"], 브리지만이면 [\"bridge\"]",
     )
     after_bar: Bar | None = Field(
         default=None, description="이 마디 뒤에 붙인다 (그 뒤에 있던 것은 새 구간으로 바뀐다). 말이 없으면 비워 둬 — 곡 끝. "
         "이미 붙인 구간을 \"다른 버전\"으로 바꿀 때만 앞 결과의 after_bar",
     )
     verse_end: Bar | None = Field(
-        default=None, description="second만 부를 때: 1절 벌스의 마지막 마디. add_sections로 이은 곡이면 비워 둬 — 다른 곳에서 만든 곡에서 사용자가 말했을 때만",
+        default=None, description="second · bridge · outro만 부를 때: 1절 벌스의 마지막 마디. add_sections로 이은 곡이면 비워 둬 — 다른 곳에서 만든 곡에서 사용자가 말했을 때만",
     )
     pre_progression: list[str] | None = Field(default=None, min_length=1, max_length=8, description="사용자가 말한 프리코러스 진행. 없으면 비워 둬")
     chorus_progression: list[str] | None = Field(default=None, min_length=1, max_length=8, description="사용자가 말한 후렴 진행. 없으면 비워 둬")
-    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin"] | None = Field(
+    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb"] | None = Field(
         default=None, description="장르. 곡을 그 장르로 깔았거나 말했을 때만",
     )
     version: int = Field(default=1, ge=1, le=99, description="버전 번호. 처음은 1, \"다른 버전\"이면 앞 결과의 버전 + 1")
@@ -96,19 +115,37 @@ def _until(project: Project, end: float) -> Project:
     return project.model_copy(update={"tracks": tracks, "chord_plan": None})
 
 
-def _chords(kind: Kind, key: KeyInfo, verse: list[int], version: int) -> list[str]:
-    """벌스와 같은 마디에 같은 근음이 덜 오는 진행부터. 버전마다 다음 진행."""
+def _band_spans(project: Project) -> list[ChordSpan]:
+    """밴드가 깔 때 따라간 코드"""
+    return [c for a, z, name in project.band.chords for c in place([name], a, z, z - a)] if project.band else []
+
+
+def _band_verse(song: Project, bars: int) -> Project:
+    """짧은 루프를 처음부터 꽉 채워 깐 그대로면 앞을 벌스 연주로 (멜로디 · 코드는 그대로). 고친 연주면 두기."""
+    band = song.band
+    if not band or song.form or bars >= SHORT or band.mark != band_mark(song, list(band.tracks.values())):
+        return song
+    return continue_band(song, ["verse"] * bars + ["pre"] * 4, _band_spans(song), 0.0, bars * BAR)
+
+
+def _chords(kind: Kind, key: KeyInfo, verse: list[int], version: int, style: str | None = None) -> list[str]:
+    """벌스와 같은 마디에 같은 근음이 덜 오는 진행부터. 버전마다 다음 진행. style의 장르가 7화음을 쓰면 7화음으로."""
     home = key.tonic if key.mode == "major" else (key.tonic + 3) % 12
-    options = [[((home + DEGREES[d][0]) % 12, DEGREES[d][1]) for d in p] for p in (PRES if kind == "pre" else CHORUSES[key.mode])]
+    if kind == "bridge":
+        options = [[((key.tonic + i) % 12, q) for i, q in p] for p in BRIDGES[key.mode]]
+    else:
+        options = [[((home + DEGREES[d][0]) % 12, DEGREES[d][1]) for d in p] for p in (PRES if kind == "pre" else CHORUSES[key.mode])]
     if kind == "pre":  # 벌스 마지막 코드로 다시 시작하면 바뀐 줄 모른다
         options.sort(key=lambda o: bool(verse) and o[0][0] == verse[-1])
     else:
         options.sort(key=lambda o: round(2 * sum(a[0] == b for a, b in zip(o, verse)) / len(o)))  # 절반 넘게 같은 것만 뒤로
-    return [pc_name(root, key.flats) + quality for root, quality in options[(version - 1) % len(options)]]
+    color = GENRE_COLOR.get(style or "")
+    rich = (PALETTES[color][key.mode].sevenths if color else None) or {}
+    return [pc_name(root, key.flats) + rich.get(((root - key.tonic) % 12, quality), quality) for root, quality in options[(version - 1) % len(options)]]
 
 
 def _verse_roots(project: Project, bars: int) -> list[int]:
-    """벌스 마지막 여덟 마디의 근음 (마디 첫 박)."""
+    """bars마디까지 마지막 여덟 마디의 근음 (마디 첫 박). 브리지는 앞 후렴의 근음과 견준다."""
     chords, bpb = song_chords(project).chords, project.beats_per_bar
     out = []
     for b in range(max(0, bars - 8), bars):
@@ -133,7 +170,7 @@ def _rate(kind: Kind, notes: list[Note], start: float, end: float, chords: list[
         return score - 5
     if kind == "pre":
         score += 1.5 * max(-1.0, min(1.0, (mean(last) - mean(first)) / 4)) + (notes[-1].pitch >= max(n.pitch for n in notes) - 2)
-    else:
+    elif kind == "chorus":
         score += (notes[0].start - start < 0.3) + max(-1.0, min(1.0, (mean(first) - median(n.pitch for n in before)) / 7))
     return score - (abs(notes[0].pitch - before[-1].pitch) > 12)
 
@@ -208,9 +245,9 @@ def _drums(track: Track, kind: Kind, verse_bars: int, start: float, bars: int, b
         out += [n.model_copy(update={"start": round(n.start - src + start + b * bpb, 4)}) for n in track.notes if src - 0.05 <= n.start < src + bpb - 0.05]
     of = lambda pitches: [n for n in track.notes if n.pitch in pitches]
     end = start + bars * bpb
-    if kind == "pre" and bpb == 4 and style in (*DRIVING, "trap"):
+    if kind in ("pre", "bridge") and bpb == 4 and style in (*DRIVING, "trap"):  # 브리지도 마지막 후렴으로 굴려 넘긴다
         kicks, snares = of(KICKS), of(SNARES)
-        if kicks and style in DRIVING:
+        if kicks and style in DRIVING and kind == "pre":
             loud = max(kicks, key=lambda n: n.velocity)
             beats = bars * 4
             out = [n for n in out if n.pitch not in KICKS] + [
@@ -284,6 +321,44 @@ def _second(song: Project, form: list[SongPart], tune: Track | None, style: str,
     return out, added, changed
 
 
+def _span(t: Track, a: float, z: float, to: float) -> list[Note]:
+    """a~z박에서 시작한 음을 to박으로 옮긴 것. z를 넘는 음은 z에서 끊는다."""
+    return [n.model_copy(update={"start": round(n.start - a + to, 4), "duration": round(min(n.duration, z - n.start), 4)})
+            for n in t.notes if a - 0.05 <= n.start < z - 0.05]
+
+
+def _repeat(song: Project, part: SongPart, at: int) -> tuple[Project, SongPart]:
+    """구간 하나를 그대로 at마디 뒤에 (브리지 뒤 마지막 후렴)."""
+    bpb = song.beats_per_bar
+    a, z = (part.start - 1) * bpb, part.end * bpb
+    out = song
+    for t in song.tracks:
+        out = _with(out, t.id, _span(t, a, z, at * bpb))
+    return out, SongPart(kind=part.kind, start=at + 1, end=at + part.end - part.start + 1)
+
+
+def _outro(song: Project, chorus: SongPart, tune: Track | None, at: int) -> Project:
+    """후렴 끝 네 마디 반주를 한 번 더 (멜로디는 쉬고 드럼은 오픈햇 · 크래시 빼고), 마지막 마디는 그 첫 박 화음을 한 마디 내내."""
+    bpb = song.beats_per_bar
+    a, z = (chorus.end - BARS["outro"]) * bpb, chorus.end * bpb
+    last, end = at * bpb + (BARS["outro"] - 1) * bpb, (at + BARS["outro"]) * bpb
+    out = song
+    for t in song.tracks:
+        if tune and t.id == tune.id:
+            continue
+        notes = [n for n in _span(t, a, z, at * bpb) if n.start < last - 0.05]
+        if t.is_drum:
+            notes = [n for n in notes if n.pitch not in (OPEN_HAT, *CRASHES)]
+            hits = [n for n in t.notes if n.pitch in (*KICKS, *CRASHES)]
+            ends = [min((n for n in hits if n.pitch in group), key=lambda n: n.start).model_copy(update={"start": last})
+                    for group in (KICKS, CRASHES) if any(n.pitch in group for n in hits)]
+        else:
+            down = [n for n in t.notes if z - bpb - 0.05 <= n.start < z - bpb + 0.3]  # 후렴 마지막 마디 첫 박 = 으뜸화음
+            ends = [n.model_copy(update={"start": last, "duration": end - last}) for n in down]
+        out = _with(out, t.id, notes + ends)
+    return out
+
+
 def _with(project: Project, track_id: str, notes: list[Note]) -> Project:
     return project.model_copy(update={"tracks": [
         t.model_copy(update={"notes": sorted([*t.notes, *notes], key=lambda n: (n.start, n.pitch))}) if t.id == track_id else t
@@ -298,61 +373,90 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
         raise ToolError("이어 붙이려면 벌스가 될 곡이 네 마디는 있어야 해요. 먼저 arrange로 곡을 깔아 주세요.", code="too_short")
     if len(set(args.sections)) < len(args.sections):
         raise ToolError("같은 구간을 두 번 넣을 수는 없어요. 되풀이는 copy_bars로 해 주세요.", code="invalid_args")
-    if "second" in args.sections[:-1]:
-        raise ToolError("2절(second)은 맨 뒤에만 넣을 수 있어요.", code="invalid_args")
-    kinds = [k for k in args.sections if k != "second"]
+    if [ORDER.index(k) for k in args.sections] != sorted(ORDER.index(k) for k in args.sections):
+        raise ToolError("구간은 pre → chorus → second → bridge → outro 순서로만 넣을 수 있어요.", code="invalid_args")
+    band = project.band if project.band and bpb == BAR and any(t.id in project.band.tracks.values() for t in project.tracks) else None
+    args = args.model_copy(update={"style": BORROW.get(args.style or "", args.style)})
+    kinds = [k for k in args.sections if k in ("pre", "chorus", "bridge")]  # 새 진행을 까는 구간
     form = [p for p in project.song_form if p.end <= bars]
     if not form or form[-1].end != bars:
         form = [SongPart(kind="verse", start=1, end=bars)]
-    if not kinds and all(p.kind != "chorus" for p in form):
+    later = [k for k in args.sections if k in ("second", "bridge", "outro")]
+    if later and "chorus" not in args.sections and all(p.kind != "chorus" for p in form):
         if not args.verse_end or args.verse_end >= bars:
-            raise ToolError("2절을 이으려면 1절에 후렴이 있어야 해요. 아직 후렴이 없으면 sections를 [\"pre\", \"chorus\", \"second\"]로 한 번에 부르고, "
+            raise ToolError(f"{KIND_KO.get(later[0], '2절')}을 이으려면 앞에 후렴이 있어야 해요. 아직 후렴이 없으면 sections 앞에 \"pre\", \"chorus\"를 함께 넣고, "
                             "이미 후렴까지 있는 곡이면 1절 벌스가 몇 마디까지인지 물어 verse_end에 넣어 주세요.", code="no_chorus")
         form = [SongPart(kind="verse", start=1, end=args.verse_end), SongPart(kind="chorus", start=args.verse_end + 1, end=bars)]
     verse = _until(project, bars * bpb)
-    pitched = [t for t in verse.tracks if not t.is_drum and t.notes]
-    tunes = melody_ids(verse) | {t.id for t in pitched if role_of(t) == "lead"}
+    if band and kinds and len(form) == 1:
+        verse = _band_verse(verse, bars)
+    thinner = verse.tracks != _until(project, bars * bpb).tracks
+    # 트랙 역할 · 음역 · 세기 · 드럼은 1절 벌스에서 읽는다 — 브리지를 따로 불러도 한 번에 부른 것과 같게
+    ref_bars = form[0].end if form[0].kind == "verse" else bars
+    ref = _until(project, ref_bars * bpb)
+    pitched = [t for t in ref.tracks if not t.is_drum and t.notes]
+    mine = set(band.tracks.values()) if band else set()
+    alone = ref.model_copy(update={"tracks": [t for t in ref.tracks if t.id not in mine]})  # 밴드의 높은 스트링 · 벨을 멜로디로 읽지 않게
+    tunes = (melody_ids(alone) | {t.id for t in pitched if role_of(t) == "lead"}) - mine
     harmony = [t for t in pitched if t.id not in tunes and role_of(t) in PATTERN]
     if kinds and not harmony:
         raise ToolError("화음을 치는 트랙(패드 · 건반)이 없어 구간마다 코드를 바꿀 수 없어요. 먼저 arrange로 반주를 깐 다음 다시 불러 주세요.", code="no_harmony")
     tune = max((t for t in pitched if t.id in tunes), key=lambda t: median(n.pitch for n in t.notes), default=None)
     basses = [t for t in pitched if t.id not in tunes and role_of(t) == "bass"]
-    drums = [t for t in verse.tracks if t.is_drum and t.notes]
-    key = song_chords(verse).key
-    roots = _verse_roots(verse, bars)
-    style = args.style or auto_style(verse)
-    said = {"pre": args.pre_progression, "chorus": args.chorus_progression}
+    drums = [t for t in ref.tracks if t.is_drum and t.notes]
+    key = song_chords(ref).key
+    style = args.style or auto_style(ref)
+    said = {"pre": args.pre_progression, "chorus": args.chorus_progression, "bridge": None}
 
     out, at, rows = verse, bars, []
-    for kind in kinds:
+    for kind in args.sections:
+        if kind == "second":
+            out, added, changed = _second(out, form, tune, style, args.version)
+            rows.append({"kind": "second", "name": "2절", "bars": [at + 1, added[-1].end], "after_bar": at, "changed": changed,
+                         "parts": [{"name": KIND_KO.get(p.kind, "벌스"), "bars": [p.start, p.end]} for p in added]})
+            form += added
+            at = added[-1].end
+            continue
+        if kind == "outro":
+            chorus = next(p for p in reversed(form) if p.kind == "chorus")
+            out = _outro(out, chorus, tune, at)
+            rows.append({"kind": "outro", "name": KIND_KO[kind], "bars": [at + 1, at + BARS[kind]], "after_bar": at, "from": [chorus.end - BARS[kind] + 1, chorus.end]})
+            form.append(SongPart(kind="outro", start=at + 1, end=at + BARS[kind]))
+            at += BARS[kind]
+            continue
         start, end = at * bpb, (at + BARS[kind]) * bpb
-        chords = said[kind] or _chords(kind, key, roots, args.version)
+        chords = said[kind] or _chords(kind, key, _verse_roots(out, at), args.version, band.style if band else None)
         try:
             for c in chords:
                 parse_chord(c)
         except ValueError as e:
             raise ToolError(f"모르는 코드 이름이에요: {e}. \"C · Am7 · F#m7b5\"처럼 적어 주세요.", code="unknown_chord") from None
-        for t in drums:
-            out = _with(out, t.id, _drums(t, kind, bars, start, BARS[kind], bpb, style))
+        for t in (t for t in drums if t.id not in mine):
+            out = _with(out, t.id, _drums(t, kind, ref_bars, start, BARS[kind], bpb, style))
         if tune:
             sung = _melody(out, next(t for t in out.tracks if t.id == tune.id), tune.notes, kind, start, end, chords, key, args)
             out = _with(out, tune.id, sung)
-        for t in basses:
+        if band:  # 뒤에 후렴이 오면 그 앞에서 멈췄다 들어간다
+            following = "chorus" if kind == "bridge" or args.sections[args.sections.index(kind) + 1:][:1] == ["chorus"] else None
+            plays = [FORM_KINDS.get(p.kind, "chorus") for p in form for _ in range(p.start, p.end + 1)]
+            plays += [FORM_KINDS.get(kind, "chorus")] * BARS[kind] + ["chorus"] * (4 if following else 0)
+            out = continue_band(out, plays, [*(c for c in _band_spans(project) if c.start < start), *place(chords, start, end, bpb)], start, end, GAIN["bass"][kind])
+        for t in (t for t in basses if t.id not in mine):
             made, _ = bass_notes(out, start, end, "root", heard_program(t), args.version, chords, 1, args.style, key=key)
             out = _with(out, t.id, _settle(made, t.notes, GAIN["bass"][kind]))
         floor = max((n.pitch for t in basses for n in t.notes), default=0)
-        for t in sorted(harmony, key=lambda t: role_of(t) != "pad"):
+        for t in sorted((t for t in harmony if t.id not in mine), key=lambda t: role_of(t) != "pad"):
             out = _harmony(out, t, kind, start, end, chords, floor, len(harmony) > 1, args)
         top = max((n.pitch for n in next(t for t in out.tracks if t.id == tune.id).notes if start - PUSH <= n.start < end), default=None) if tune else None
-        rows.append({"kind": kind, "name": KIND_KO[kind], "bars": [at + 1, at + BARS[kind]], "chords": chords, "top": top})
+        row = {"kind": kind, "name": KIND_KO[kind], "bars": [at + 1, at + BARS[kind]], "chords": chords, "top": top}
         form.append(SongPart(kind=kind, start=at + 1, end=at + BARS[kind]))
         at += BARS[kind]
-    if "second" in args.sections:
-        out, added, changed = _second(out, form, tune, style, args.version)
-        rows.append({"kind": "second", "name": "2절", "bars": [at + 1, added[-1].end], "after_bar": at, "changed": changed,
-                     "parts": [{"name": KIND_KO.get(p.kind, "벌스"), "bars": [p.start, p.end]} for p in added]})
-        form += added
-        at = added[-1].end
+        if kind == "bridge":  # 사람 곡은 브리지 뒤 후렴으로 돌아간다 (조 · 세기 모두 앞 후렴 그대로)
+            out, last = _repeat(out, next(p for p in reversed(form) if p.kind == "chorus"), at)
+            row.update(after_bar=row["bars"][0] - 1, last_chorus=[last.start, last.end])
+            form.append(last)
+            at = last.end
+        rows.append(row)
 
     # 오디오 루프: 리듬 루프만 이어 틀고, 음이 있는 루프는 바뀐 코드와 어긋나니 벌스까지만
     rhythm = {s.id for s in current_library() if s.kind == "loop" and s.root is None}
@@ -360,7 +464,7 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     tracks, rested = [], []
     for t in out.tracks:
         if t.audio and t.audio.sample.id in rhythm and t.audio.end >= bars * bpb - 0.1:
-            t = t.model_copy(update={"audio": t.audio.model_copy(update={"end": at * bpb})})
+            t = t.model_copy(update={"audio": t.audio.model_copy(update={"end": (at - ("outro" in args.sections)) * bpb})})  # 마지막 화음은 길게 울리게
         elif t.id not in played and (t.notes or t.audio) and not any(n.start >= bars * bpb for n in t.notes):
             rested.append(t.name)
         tracks.append(t)
@@ -370,14 +474,21 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     problems = review(fresh, played).problems
     name = lambda p: f"{pc_name(p, key.flats)}{p // 12 - 1}"
     low = max(n.pitch for n in tune.notes) if tune else None
-    lines = [f"{r['bars'][0]}~{r['bars'][1]}마디 {r['name']} {' – '.join(r['chords'])}" + (f" (멜로디 최고음 {name(r['top'])})" if r["top"] else "")
-             for r in rows if r["kind"] != "second"]
+    lines = []
     for r in rows:
+        span = f"{r['bars'][0]}~{r['bars'][1]}마디"
         if r["kind"] == "second":
-            lines.append(f"{r['bars'][0]}~{r['bars'][1]}마디 2절 (" + " → ".join(f"{p['bars'][0]}~{p['bars'][1]}마디 {p['name']}" for p in r["parts"])
+            lines.append(f"{span} 2절 (" + " → ".join(f"{p['bars'][0]}~{p['bars'][1]}마디 {p['name']}" for p in r["parts"])
                          + f"). 1절과 같은 연주 · 코드"
                          + (f", 벌스 멜로디는 {' · '.join(map(str, r['changed']))}째 마디만 다른 음" if r["changed"] else "") + f". 2절만 다른 버전은 sections [\"second\"] · after_bar {r['after_bar']}")
-    summary = f"1~{bars}마디는 그대로" + (" 벌스로 두고" if kinds else " 두고") + (f"(멜로디 최고음 {name(low)})" if low and kinds else "") + " 뒤에 이어 붙였어요: " + " → ".join(lines)
+        elif r["kind"] == "outro":
+            lines.append(f"{span} 아웃트로 ({r['from'][0]}~{r['from'][1]}마디 후렴 끝 반주를 한 번 더, 멜로디는 쉬고 마지막 마디는 으뜸화음을 길게)")
+        else:
+            lines.append(f"{span} {r['name']} {' – '.join(r['chords'])}" + (f" (멜로디 최고음 {name(r['top'])})" if r["top"] else ""))
+            if r["kind"] == "bridge":
+                lines.append(f"{r['last_chorus'][0]}~{r['last_chorus'][1]}마디 마지막 후렴 (앞 후렴 그대로). 브리지만 다른 버전은 sections [\"bridge\"] · after_bar {r['after_bar']}")
+    as_verse = any(k in ("pre", "chorus") for k in kinds)
+    summary = f"1~{bars}마디는 " + ("멜로디 · 코드는 그대로 두고 연주만 벌스답게 덜고" if thinner else "그대로 벌스로 두고" if as_verse else "그대로 두고") + (f"(멜로디 최고음 {name(low)})" if low and as_verse else "") + " 뒤에 이어 붙였어요: " + " → ".join(lines)
     if total > bars:
         summary += f" · 원래 {bars + 1}~{total}마디는 새 구간으로 바뀌었어요"
     if rested:
@@ -387,5 +498,7 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     summary += f" · 점검에서 걸린 것: {' / '.join(problems)}" if problems else ""
     return ToolResult(
         project=out, changed_notes=sum(len(t.notes) for t in fresh.tracks), changed_settings=True, summary=summary,
-        data={"after_bar": bars, "version": args.version, "key": key.name, "sections": rows},
+        data={"after_bar": bars, "version": args.version, "key": key.name, "sections": rows,
+              "next": "구간마다 다른 연주까지 이 밴드가 짰어요. read_rhythm · play_sections를 이어서 부르지 마 (사용자가 연주를 바꿔 달라고 했을 때만)." if band else
+              "드럼 · 베이스 · 패드는 아직 모든 구간이 벌스와 같은 연주예요. read_rhythm으로 읽고 play_sections로 구간마다 짜 주세요."},
     )

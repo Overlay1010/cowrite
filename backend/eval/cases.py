@@ -72,6 +72,8 @@ TRACK_IDS = ("t1", "t2", "t3", "t4", "t5")  # 답에서 트랙은 이름으로
 V_HATS = velocity("t1", SOFTER, SOFTER_OFFSET, pitches=HATS)
 O_LEAD_DOWN = octave("t5", -1)
 
+PLAY = Call("play_sections", {})  # 구간을 이은 뒤 연주까지 짜야 정답. 벌스와 후렴이 아직 같다고 알려 주면 한 번 더
+
 CASES: list[Case] = [
     # ---------- 조옮김 · 옥타브 ----------
     case("T01", "조옮김", "lofi_groove", "베이스 2키 올려줘", [Call("transpose", {"track_ids": ["t2"], "semitones": 2})]),
@@ -216,10 +218,16 @@ CASES: list[Case] = [
     case("J05", "악기 추천", "lofi_groove", "리드가 쉬는 구간이 어디야?", reads=["get_project_info"], reply_has=["9"], note="편집 없이 9~12마디라고 답"),
     case("J06", "악기 추천", "fl_style_loose", "후렴만 베이스 세게 해줘", note="한 구간짜리 루프 — 구간을 지어내지 말고 몇 마디인지 물어봄"),
     # 송폼 — 있는 후렴을 고치는 말(J04 · J06)과 새로 잇는 말을 가른다
-    case("W01", "만들기", "lofi_groove", "루프 말고 곡처럼 뒤에 프리코러스랑 후렴 이어서 만들어줘", [Call("add_sections", {"pre_progression": None, "chorus_progression": None})]),
+    case("W01", "만들기", "lofi_groove", "루프 말고 곡처럼 뒤에 프리코러스랑 후렴 이어서 만들어줘", [Call("add_sections", {"pre_progression": None, "chorus_progression": None}), PLAY],
+         alt=[[Call("add_sections", {"pre_progression": None, "chorus_progression": None}), PLAY, PLAY]], reads=["read_rhythm"]),
     case("W02", "만들기", "lofi_groove", "뒤에 후렴만 하나 만들어 붙여줘. F G Em Am 진행으로",
-         [Call("add_sections", {"sections": ["chorus"], "chorus_progression": ["F", "G", "Em", "Am"]})]),
-    case("W03", "만들기", "lofi_groove", "이 루프를 2절까지 있는 노래로 이어서 만들어줘", [Call("add_sections", {"sections": ["pre", "chorus", "second"]})]),
+         [Call("add_sections", {"sections": ["chorus"], "chorus_progression": ["F", "G", "Em", "Am"]}), PLAY],
+         alt=[[Call("add_sections", {"sections": ["chorus"], "chorus_progression": ["F", "G", "Em", "Am"]}), PLAY, PLAY]], reads=["read_rhythm"]),
+    case("W03", "만들기", "lofi_groove", "이 루프를 2절까지 있는 노래로 이어서 만들어줘", [Call("add_sections", {"sections": ["pre", "chorus", "second"]}), PLAY],
+         alt=[[Call("add_sections", {"sections": ["pre", "chorus", "second"]}), PLAY, PLAY]], reads=["read_rhythm"]),
+    case("W04", "만들기", "lofi_groove", "이 루프를 브리지랑 아웃트로까지 있는 한 곡으로 끝까지 만들어줘",
+         [Call("add_sections", {"sections": ["pre", "chorus", "second", "bridge", "outro"]}), PLAY],
+         alt=[[Call("add_sections", {"sections": ["pre", "chorus", "second", "bridge", "outro"]}), PLAY, PLAY]], reads=["read_rhythm"]),
     # 트랙째 지우기 (E02 "하이햇 전부 지워줘"처럼 소리만 말하면 음만 지우는 delete_notes)
     case("K05", "트랙", "lofi_groove", "Pad 트랙 지워줘", [Call("delete_track", {"track_ids": ["t4"]})]),
     case("K06", "트랙", "lofi_groove", "리드랑 패드 트랙 삭제해줘", [Call("delete_track", {"track_ids": ["t4", "t5"]})]),
@@ -406,4 +414,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 154 and len({c.id for c in CASES}) == 154
+assert len(CASES) == 155 and len({c.id for c in CASES}) == 155

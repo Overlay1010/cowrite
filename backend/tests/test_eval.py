@@ -56,7 +56,7 @@ def test_every_answer_is_reachable(case: Case):
     # 먼저 읽어야 하는 도구(예: 구간을 읽는 get_project_info)도 부른 것으로 친다
     steps = [ToolStep(name=tool, args={}, ok=True, summary="", changed_notes=0, changed_settings=False) for tool in case.reads]
     for call in case.expect:
-        args = concrete(call)
+        args = concrete(call) or ({"plays": [{"bars": [1, 4], "kick": ["x.....o...x....."]}]} if call.tool == "play_sections" else {})  # 리듬은 채점하지 않는다
         with library(PACK if case.samples else None):
             result = run_tool(project, call.tool, args)
         assert result.changed_notes > 0 or result.changed_settings, f"{case.id} {call} 은 바뀌는 게 없음"

@@ -232,6 +232,8 @@ def score(case: Case, steps: list[ToolStep], melodic: set[str], reply: str = "")
 
 def _score_edits(case: Case, steps: list[ToolStep], melodic: set[str]) -> Score:
     edits = edit_steps(steps)
+    if any(s.name in ("arrange", "generate_chords", "generate_bassline") for s in edits):
+        edits = [s for s in edits if s.name != "set_sounds"]  # 깐 뒤에 악기를 고르는 것은 늘 하는 일이라 따로 적지 않는다
     if case.expects_no_edit:
         if edits:
             return Score(False, False, "편집하면 안 되는데 함: " + ", ".join(s.name for s in edits))

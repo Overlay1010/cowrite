@@ -95,7 +95,7 @@ NOT_PLAYED = re.compile(
     r"\b(fx|impact|reverse|ambience|bongo|conga|djembe|jamblock|tambourine|timbale?|cowbell|chacha|jingle|gunshot)s?\b", re.I)
 NOT_PLAYED_COST = 60
 # 장르 취향. 차분한 장르는 어두운 소리부터, 808은 트랩 말고는 뒤로 (로파이 베이스 후보가 전부 808이었다)
-MELLOW = {"lofi", "jazz", "soul", "boombap"}
+MELLOW = {"lofi", "jazz", "soul", "boombap", "rnb"}
 MELLOW_BONUS = 30
 NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house"}
 GENRE_WORDS = {"lofi": re.compile(r"\blo-?fi\b|\bvinyl\b|\bdusty\b", re.I)}

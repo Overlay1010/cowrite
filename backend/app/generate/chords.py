@@ -388,6 +388,10 @@ def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tu
         if busy and q != 0:
             base = [(o, d) for o, d in base if o < 1e-6 or o >= bpb - 0.5 - 1e-6 or all(abs(o - x) > 0.13 for x in sung)]
         out += [(round(b * bpb + o, 4), d) for o, d in sorted(set(base)) if start - 1e-6 <= b * bpb + o < end - 1e-6]
+    if genre == "funk":  # 16분 자리는 킥이나 멜로디가 같이 칠 때만 (따로 치면 셋이 다 다른 리듬이 된다, [듣기78])
+        kicks = [n.start for t in project.tracks if t.is_drum for n in t.notes if n.pitch in (35, 36)]
+        if kicks:
+            out = [(o, d) for o, d in out if abs(o * 2 - round(o * 2)) < 0.1 or any(abs(o - x) < ON_BEAT for x in kicks + onsets)]
     return out
 
 
@@ -877,6 +881,8 @@ def chord_notes(
         if want and sum(h in set(bass) for h in want) >= COVERED * len(want):
             bass = None
             covered = True  # "다른 버전"도 베이스가 치는 그 장르 리듬(첫 리듬) — 버전은 보이싱만 바꾼다 (소울 2번 리듬으로 바꿨더니 62%)
+    if bass and comp and sum(abs(h - round(h)) < 0.01 for h in bass) >= 0.9 * (end - start):  # 워킹 베이스: 따라 치면 피아노도 네 박을 다 친다
+        bass = None
     along = bass if version == 1 and not answering else None
     if bass and version > 1 and not answering:  # 버전 2부터 장르 리듬 1번부터 (베이스를 따르는 게 버전 1을 차지)
         version -= 1
@@ -887,6 +893,8 @@ def chord_notes(
         varied = comp_grid(project, style, start, end) if comp and not along else None
         notes, chords = _stab(chords, voiced, start, end, bpb, 1 if covered else version, velocity, style, along, varied,
                               None if rooted else windows, [n for t in project.tracks if not t.is_drum for n in t.notes])  # 받친 근음은 맨 아래 그대로
+        if style == "jazz":
+            notes = _swung(project, notes)
     elif pattern == "arpeggio":
         lead = [t for t in project.tracks if t.id in melody_ids(project)]
         if played:
@@ -899,6 +907,8 @@ def chord_notes(
         for c, voicing in zip(chords, voiced):
             s, e = max(c.start, start), min(c.end, end)
             notes += [Note(pitch=p, start=round(s, 4), duration=round(e - s, 4), velocity=velocity) for p in voicing]
+    if program in DRIVEN and pattern != "arpeggio":
+        notes = power_chords(notes, chords)
     pitches = [n.pitch for n in notes]
     names = {"stab": STAB_NAMES, "arpeggio": ARP_NAMES}.get(pattern)
     rhythm = names[(version - 1) % len(names)] if names else ""
@@ -910,6 +920,15 @@ def chord_notes(
         rhythm = (GENRE_COMP_KO[style] + " " if style else "") + "건반: 마디마다 리듬과 화음 모양을 바꾸고, 멜로디가 쉬면 대답하듯 친다"
     feel = " · ".join(x for x in (rhythm, colors, eased, filled) if x)
     return notes, PadPlan(program, min(pitches), max(pitches), chords, feel)
+
+
+def _swung(project: Project, notes: list[Note]) -> list[Note]:
+    """반 박 음을 멜로디가 반 박을 치는 자리로 (스윙 멜로디면 0.67박쯤). 드럼은 drums._sit이 같은 자리로 맞춘다."""
+    lead = lead_ids(project)
+    sung = [n.start % 1 for t in project.tracks if t.id in lead for n in t.notes if 0.4 <= n.start % 1 <= 0.7]
+    late = median(sung) - 0.5 if len(sung) >= 4 else 0.0
+    return [n.model_copy(update={"start": round(n.start + late, 4), "duration": round(max(0.1, n.duration - late), 4)})
+            if abs(n.start % 1 - 0.5) < 0.01 else n for n in notes]
 
 
 def _bass_hits(project: Project, start: float, end: float) -> list[float] | None:
@@ -967,6 +986,34 @@ def _eased(chords: list[ChordSpan], voiced: list[list[int]]) -> tuple[list[Chord
         out.append(c)
     words = ([f"멜로디와 부딪히지 않게 sus4로 바꾼 코드 {sus}개"] if sus else []) + ([f"3음 · 7음을 뺀 코드 {thin}개"] if thin else [])
     return out, " · ".join(words)
+
+
+DRIVEN = {29, 30}  # 오버드라이브 · 디스토션 기타
+LOW_E = 40  # 기타 맨 아랫줄
+
+
+def power_chords(notes: list[Note], chords: list[ChordSpan]) -> list[Note]:
+    """찌그러뜨린 기타는 파워 코드로: 치는 자리 · 길이는 그대로, 음은 근음 · 5음 · 옥타브 (E2부터). 3음이 끼면 소리가 뭉개진다."""
+    hits: dict[float, list[Note]] = {}
+    for n in notes:
+        hits.setdefault(round(n.start, 3), []).append(n)
+    out: list[Note] = []
+    for hit in hits.values():
+        top = max(hit, key=lambda n: n.duration)
+        chord = _at(chords, top.start + top.duration / 2) or _at(chords, top.start)  # 당겨 친 음은 넘어간 코드로
+        if chord is None or chord.root is None:
+            out += hit
+            continue
+        steps = INTERVALS.get(chord.quality, (0, 4, 7))
+        fifth = 7 if 7 in steps else next((i for i in (6, 8) if i in steps), 7)
+        root = LOW_E + (chord.root - LOW_E) % 12
+        loud = max(n.velocity for n in hit)
+        out += [top.model_copy(update={"pitch": root + i, "velocity": loud}) for i in (0, fifth, 12)]
+    return sorted(out, key=lambda n: (n.start, n.pitch))
+
+
+def _at(chords: list[ChordSpan], beat: float) -> ChordSpan | None:
+    return next((c for c in chords if c.start - 1e-6 <= beat < c.end - 1e-6), None)
 
 
 def pad_notes(

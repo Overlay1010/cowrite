@@ -63,6 +63,10 @@ _CLAIM = re.compile(
     r"\bI(?:'ve| have)? (?:changed|raised|lowered|added|made|applied|set)\b",
     re.IGNORECASE,
 )
+NO_SOUNDS = (
+    "(시스템) 아직 악기를 고르지 않아서 임시 소리 그대로야. 방금 받은 sounds 후보에서 이 곡의 장르 · 분위기에 맞는 소리를 트랙과 드럼 lane마다 골라 "
+    "set_sounds를 부른 다음 다시 답해."
+)
 NOT_EDITED = (
     "(시스템) 아직 도구를 하나도 부르지 않아서 곡은 그대로야. 편집하려면 알맞은 도구를 불러. "
     "편집할 게 아니면 바꿨다 · 미리보기로 만들었다고 말하지 말고 다시 답해."
@@ -186,7 +190,7 @@ def run_agent(
     out = AgentResult(reply="", model=llm.model)
     emit = on_event or (lambda kind, data: None)
 
-    nudged = False
+    nudged = asked_sounds = unpicked = False
     for round_no in range(1, max_steps + 1):
         emit("thinking", {"round": round_no})
         reply = llm.complete(messages, tools)
@@ -200,6 +204,10 @@ def run_agent(
                 # 도구를 하나도 안 부르고 "바꿨어요"라고 답했다 — 곡은 그대로인데 사용자는 바뀐 줄 안다. 한 번만 다시 묻는다
                 nudged = True
                 messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": NOT_EDITED}]
+                continue
+            if unpicked and not asked_sounds:  # 편곡만 하고 악기를 안 골랐다. 한 번만 다시 묻는다
+                asked_sounds = True
+                messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": NO_SOUNDS}]
                 continue
             out.reply = track_names(plain(reply.text), draft) or "알겠어요."
             break
@@ -227,6 +235,8 @@ def run_agent(
                 content = {"ok": True, "summary": step.summary}
             else:
                 draft, step, content = _run_call(draft, call.name, call.arguments)
+            if step.ok and (call.name in ("set_sounds", START_OVER) or "sounds" in (content.get("data") or {})):
+                unpicked = call.name not in ("set_sounds", START_OVER)
             out.steps.append(step)
             emit("tool_done", step.model_dump())
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(content, ensure_ascii=False)})

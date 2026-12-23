@@ -158,11 +158,13 @@ LLM이 음표를 직접 하나하나 쓰게 하면 긴 곡에서 박자 · 음�
 짧은 루프가 아니라 처음부터 끝까지 있는 곡을 만든다. 멜로디 하나를 올리고 "한 곡으로 만들어줘"라고 하는 장면을 **포트폴리오 대표 시연**으로 쓴다.
 
 - [x] 2절 잇기: `add_sections`의 second (2026-12-21, devlog v0.4-1)
-- [ ] 송폼 이어서: 브리지 · 아웃트로
+- [x] 송폼 이어서: 브리지 · 아웃트로 `add_sections`의 bridge · outro (2026-12-22, devlog v0.4-2)
+- [ ] 구간마다 연주 짜기: LLM이 멜로디를 읽고 리듬을 직접 적는다 `read_rhythm` · `play_sections` (2026-12-23 만듦, devlog v0.4-4). 장르 밴드 여섯(J-POP · 펑크 · K-POP · 힙합 · 팝 · R&B, devlog v0.4-8~15), K-POP · R&B 들어 보기와 LLM 확인 남음
+- [ ] 메인 루프: 올린 미디(대개 8~16마디 루프)를 노래 멜로디가 아니라 곡 내내 도는 메인 루프로 다룬다 (2026-12-24 "메인 루프 먼저", 대선율보다 앞)
 - [ ] 대선율: 멜로디 3도 아래 · 옥타브 겹치기, 화음 사이 단음
 - [ ] 32마디 넘는 곡을 들어 보고 구간 세기 맞추기 (32마디 기준은 임시로 정한 값)
 - 반주 생성기 후보: Anticipatory Music Transformer (Stanford, 코드 · 가중치 Apache 2.0, 멜로디를 주면 반주를 채움). 규칙 기반과 같은 검사를 거치고 블라인드로 비교한다. PyTorch가 무겁고 CPU에서 느려서 배포 비용과 함께 정한다. 가중치가 비상업인 MIDI-GPT는 쓰지 않는다
-- 평가: 코드가 붙어 있는 곡의 멜로디만 떼어 넣고, 원래 코드와 얼마나 같은지(화성 기능 기준) · 멜로디와 부딪히는 음 수 · 블라인드 청취 평가
+- 평가: 멜로디만 떼어 넣고 원래 코드와 비교하기는 2026-11-13에 함 (eval.md "멜로디에 코드 붙이기"). 남은 것은 블라인드 청취 평가
 
 ## v0.5 · AI 보컬
 
@@ -171,7 +173,7 @@ LLM이 음표를 직접 하나하나 쓰게 하면 긴 곡에서 박자 · 음�
 - [ ] 감정 표현: 지금은 기계 같지는 않지만 신나거나 감정이 실리지 않는다. 절과 후렴의 세기 차이 · 힘
 - [ ] 가사 음절 ↔ 음표 맞추기 (한국어 음절 단위), 남거나 모자라면 고칠 방법 제안, 가사 포함 MIDI 내보내기
 - [ ] 앱에서 보컬 트랙으로 부르기 · 반주와 크기 맞추기
-- [ ] 학습에 쓴 자료 · 목소리 모델의 유료 서비스 사용 조건 확인 (배포 전에 꼭)
+- 학습에 쓴 자료(AI Hub)의 사용 조건은 된다고 보고 진행한다 — 포트폴리오가 먼저 (2026-12-22 결정). 출처 표기(자료 이름 + AI Hub)는 넣는다
 - 도구: `fit_lyrics`
 - 평가: 가사 음절 배치 정확도, 반주와 섞은 상태로 받아쓰기, 블라인드 청취 평가
 
@@ -213,7 +215,7 @@ LLM이 음표를 직접 하나하나 쓰게 하면 긴 곡에서 박자 · 음�
 | 편집 | transpose · shift_octave · quantize · adjust_velocity · swing · set_tempo · set_instrument · delete_notes · set_length · copy_bars · humanize · velocity_ramp · set_mix · duplicate_track · set_drum_sound | v0.1 ✅ |
 | 정보 | get_project_info · analyze_harmony | v0.1 ✅ · v0.2 ✅ |
 | 화성 | suggest_reharmonization · apply_chords | v0.2 ✅ |
-| 만들기 | generate_drums · generate_chords · generate_bassline · generate_melody · add_sections · suggest_chords · choose_chords | v0.3 |
+| 만들기 | generate_drums · generate_chords · generate_bassline · generate_melody · add_sections · read_rhythm · play_sections · list_sounds · set_sounds · suggest_chords · choose_chords | v0.3 |
 | 내 샘플 | use_sample | v0.3 ✅ |
 | 트랙 | add_track | v0.3 |
 | 편곡 | arrange | v0.3 ✅ |

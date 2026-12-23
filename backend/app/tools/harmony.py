@@ -3,7 +3,7 @@
 - analyze_harmony: 조성 · 코드 · 로마숫자 · 화성 기능을 읽는다
 - suggest_reharmonization: 색깔이 다른 대리코드 진행 3개 (멜로디와 센 부딪힘은 뺀 것)
 - apply_chords: 그 제안대로 건반 · 패드 · 베이스 음을 바꾼다 (편집 도구 — 미리보기로)
-- suggest_chords: 화음 트랙이 없는 멜로디에 붙일 코드 후보를 색(기본 · 어둡게 · 밝게 · 세련되게)마다 계산한다
+- suggest_chords: 화음 트랙이 없는 멜로디에 붙일 코드 후보를 색(기본 · 어둡게 · 밝게 · 세련되게 · 애틋하게)마다 계산한다
 - choose_chords: 그중 하나를 곡의 코드로 정한다 — 이어서 까는 베이스 · 패드 · 반주가 모두 이 코드를 따른다. 고르는 건 LLM
 
 계산은 app/harmony가 하고, 에이전트는 결과를 설명만 한다 (음 목록을 보고 코드를 짐작하지 않게).
@@ -224,6 +224,7 @@ COLOR_FEEL = {
     "어둡게": "단화음 중심 — 쓸쓸하고 가라앉은 느낌",
     "밝게": "장화음 중심 — 시원하고 벅찬 느낌",
     "세련되게": "7화음에 조성 밖 코드를 끼워 다음 코드로 끌어당기는, 재즈 · 시티팝 같은 느낌",
+    "애틋하게": "버금딸림 → 딸림에서 으뜸으로 안 가고 단화음으로 흐르는, J-POP 후렴에 흔한 진행 — 벅차면서 애틋한 느낌",
 }
 DEGREE = {0: "근음", 1: "b9", 2: "9음", 3: "단3음", 4: "장3음", 5: "11음", 6: "b5", 7: "5음", 8: "b13", 9: "6음", 10: "b7음", 11: "장7음"}
 MAX_REASONS = 6
@@ -236,7 +237,8 @@ class SuggestChordsArgs(BaseModel):
 class ChooseChordsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    color: Literal["기본", "어둡게", "밝게", "세련되게"] = Field(description="suggest_chords 후보의 color")
+    color: Literal["기본", "어둡게", "밝게", "세련되게", "애틋하게", "록", "펑크", "소울", "재즈", "라틴", "J-POP", "K-POP", "힙합", "R&B"] = Field(
+        description="suggest_chords 후보의 color, 또는 그 장르에서 되풀이하는 진행 (장르로 arrange · generate_하면 알아서 정해지니 진행만 장르로 바꿀 때만)")
 
 
 def _needs_tune(project: Project) -> None:

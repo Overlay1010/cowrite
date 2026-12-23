@@ -148,7 +148,7 @@ def to_anthropic(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
 class AnthropicChat:
     """Claude. 도구 설명 · 규칙은 명령마다 같아서 프롬프트 캐시를 건다 (두 번째 호출부터 그 부분은 싸고 빠름)."""
 
-    MAX_TOKENS = 2048  # 도구 호출 + 한두 문장 답이면 충분
+    MAX_TOKENS = 8192  # 생각하는 토큰도 여기 들어간다. play_sections는 구간마다 리듬을 적어 도구 호출 하나가 길다
 
     def __init__(self, model: str, api_key: str) -> None:
         import anthropic

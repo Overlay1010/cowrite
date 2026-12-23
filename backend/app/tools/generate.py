@@ -21,6 +21,7 @@ from app.generate.drums import (
 )
 from app.generate.check import check
 from app.generate.melody import melody_notes
+from app.harmony.harmonize import plan_genre
 from app.models.project import Note, Project, Track
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.drums import DRUM_SOUNDS
@@ -30,6 +31,8 @@ from app.tools.tracks import free_name, new_track_id
 
 NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 EPS = 1e-6
+NEXT_SOUNDS = ("아직 악기를 고르지 않았어요 — 지금 소리는 임시로 넣은 것이라 장르와 안 맞을 수 있어요. "
+               "답하기 전에 sounds의 후보에서 이 곡에 맞는 것을 트랙 · lane마다 골라 set_sounds를 부르세요.")
 TRIES = 8  # 다른 버전이 지금 음과 같게 나오면 버전을 올려 이만큼 더 해 본다
 PATTERN_KO = {"pad": "패드", "stab": "끊어 치기", "arpeggio": "아르페지오"}
 TRACK_NAMES = {"pad": "Pad", "stab": "Chords", "arpeggio": "Arp"}
@@ -188,8 +191,15 @@ def _make(
         project=out,
         changed_notes=len(notes),
         summary=f"새 트랙 {name}({new_id})에 {source}(코드 {len(plan.chords)}개)를 {what} 깔았어요 · {sound}{mine}" + _cross_check(out, new_id),
-        checks=checks,
+        checks=checks, data=_choose(out, new_id) if args.program is None else None,
     )
+
+
+def _choose(project: Project, track_id: str) -> dict:
+    """악기를 말하지 않고 새로 깐 트랙: 소리 후보와 다음 할 일 (arrange와 같게). 코드가 무작위로 넣은 채 끝났다 ([듣기81] 펑크 · 재즈)."""
+    from app.tools.sounds import sound_rows  # 서로 불러서 늦게
+
+    return {"sounds": sound_rows(project, [track_id]), "next": NEXT_SOUNDS}
 
 
 def generate_chords(project: Project, args: GenerateChordsArgs) -> ToolResult:
@@ -197,7 +207,8 @@ def generate_chords(project: Project, args: GenerateChordsArgs) -> ToolResult:
         return chord_notes(song, start, end, args.height, program, version, args.pattern, args.progression, args.bars_per_chord,
                            args.style)
 
-    return _make(project, args, make, TRACK_NAMES[args.pattern], f"{PATTERN_KO[args.pattern]}로")
+    return _make(project if args.progression else plan_genre(project, args.style), args, make, TRACK_NAMES[args.pattern],
+                 f"{PATTERN_KO[args.pattern]}로")
 
 
 def generate_bassline(project: Project, args: GenerateBasslineArgs) -> ToolResult:
@@ -209,7 +220,7 @@ def generate_bassline(project: Project, args: GenerateBasslineArgs) -> ToolResul
         return bass_notes(song, start, end, args.style, program, version, args.progression, args.bars_per_chord, args.genre)
 
     # 베이스는 지나가는 음이 있어 코드 밖 대신 음계 밖으로 검사한다 (코드 음이면 음계 밖이어도 된다)
-    return _make(project, args, make, "Bass", STYLE_KO[args.style], key_check=True)
+    return _make(project if args.progression else plan_genre(project, args.genre), args, make, "Bass", STYLE_KO[args.style], key_check=True)
 
 
 class GenerateMelodyArgs(_MakeArgs):

@@ -73,7 +73,9 @@ def test_modern_pop_palette_moves_the_backbeat_to_a_clap():
     _, drums = drums_of(eight_bars(), style="pop", version=1, real_groove=False)  # 팔레트 1: 일렉 킷 + 클랩 뒷박 (요즘 팝이 기본)
     assert drums.program == 24 and steps(drums, CLAP, 0) == [4, 12] and steps(drums, SNARE, 0) == []
     _, played = drums_of(eight_bars(), style="pop", version=1)  # 실제 연주도 스네어를 클랩으로
-    assert played.program == 24 and CLAP in {n.pitch for n in played.notes} and SNARE not in {n.pitch for n in played.notes}
+    claps = [n for n in played.notes if n.pitch == CLAP]
+    assert played.program == 24 and claps and all(n.velocity >= 60 and abs(n.start % 2 - 1) < 0.2 for n in claps)  # 장식음 · 엇박은 스네어
+    assert not [n for n in played.notes if n.pitch == SNARE and n.velocity >= 60 and abs(n.start % 2 - 1) < 0.2]
 
 
 def test_three_four_gets_a_three_beat_pattern():
@@ -238,6 +240,21 @@ def test_funk_plays_a_real_loop_with_human_timing_and_its_own_fills():
     assert all(n.start >= 0 and n.start < 32 for n in drums.notes)
     again = drums_of(eight_bars(), style="funk", fills=True)[1]
     assert again.notes == drums.notes  # 같은 곡 · 같은 버전이면 늘 같다
+
+
+def test_groove_sits_on_the_melody():
+    """드러머 연주의 반 박은 멜로디의 반 박에 온다. 첫 박 킥이 없는 연주 · 햇만 있는 재즈 연주는 안 고른다 ([듣기78])."""
+    from app.generate.grooves import candidates
+    for style, late in (("rock", 0.0), ("soul", 0.0), ("jazz", 0.0), ("jazz", 0.16)):
+        p = eight_bars()
+        lead = Track(id="mel", name="Melody", program=73, notes=[
+            Note(pitch=72, start=b + x, duration=0.4, velocity=90) for b in range(32) for x in (0, 0.5 + late)])
+        _, drums = drums_of(p.model_copy(update={"tracks": [lead]}), style=style, fills=False)
+        halves = [n.start % 1 for t in (drums if isinstance(drums, list) else [drums]) for n in getattr(t, "notes", [t]) if 0.4 < n.start % 1 < 0.7]
+        assert halves and sum(abs(x - 0.5 - late) for x in halves) / len(halves) < 0.03, (style, late)
+    kick_on_one = lambda g: len({round(b * 4) for b, lane, _ in g.hits if lane in (35, 36) and round(b * 4) % 16 == 0})
+    assert all(kick_on_one(g) * 2 >= g.bars for s in ("rock", "funk", "latin") for g in candidates(s, 120))
+    assert all(any(lane in (36, 37, 38) for _, lane, _ in g.hits) for g in candidates("jazz", 120))
 
 
 def test_groove_follows_the_song_tempo():

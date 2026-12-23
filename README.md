@@ -20,7 +20,7 @@
 | **말로 편집** | 조옮김 · 옥타브 · 퀀타이즈 · 세기 · 스윙 · 템포 · 음 지우기 · 음 길이(스타카토 · 레가토) · 마디 복사 · 반복 · 사람이 친 느낌(휴머나이즈) · 점점 세게/여리게 · 트랙 볼륨 · 팬 · 악기 · 드럼 킷 · 드럼 소리 하나씩 바꾸기 · 트랙 복제 · 코드에서 탑노트 · 베이스 라인 뽑기 |
 | **오디오 → MIDI** | WAV · FLAC · OGG · MP3 · AIFF를 열면 음을 읽어 MIDI 트랙으로 바꿔 연다 ([Basic Pitch](https://github.com/spotify/basic-pitch) 구조에 샘플팩 스타일 합성 루프로 직접 이어서 학습한 모델, 1분짜리가 약 2초). 템포는 파일 이름("98 BPM")에서, 없으면 열 때 묻고 모르면 소리로 짐작한다(샘플팩 루프 90곡 중 77곡). 음이 대부분 박에 붙어 있으면 16분 격자에 맞춘다. 여러 악기가 섞인 루프도 조성 · 코드는 미디로 읽은 것만큼 맞힌다(조성 88곡 중 69곡 · 미디로는 66곡, 박마다 코드 근음 중간 75%). 설계와 한계는 [docs/audio-to-midi.md](docs/audio-to-midi.md) |
 | **화성** | 조성 · 코드 분석(코드 띠: 코드 이름 · 로마숫자 · 화성 기능 색), "무슨 키야? · 9~12마디 코드 뭐야? · 여기 코드 뭐야?" · 리하모니 제안 3가지(가볍게 · 재지하게 · 색다르게, 멜로디와 세게 부딪히는 코드는 뺌) · 제안 카드를 눌러 코드 띠에서 비교 · "이걸로 바꾸기"로 건반 · 패드 · 베이스를 새 코드로(미리보기) |
-| **만들기** | "재즈바 같은 코드로" — 멜로디에 맞는 코드를 네 가지 색(기본 · 어둡게 · 밝게 · 세련되게)으로 계산해 LLM이 분위기에 맞는 것을 고르고 까닭을 말한다 · "이 코드에 베이스라인 만들어줘" — 드럼의 킥과 반주 리듬에 맞춰 코드 근음부터 이어 주는 음까지 깐다 · "패드 하나 깔아줘" — 곡의 코드를 읽어 새 트랙에 패드를 깐다 (곡 편성에 맞는 소리, 베이스와 멜로디 사이 음역, 코드끼리 덜 움직이게 이음) · "펑키한 드럼 깔아줘" — 실제 드러머 연주(Groove MIDI)에서 곡 템포에 맞는 루프를 찾아 깐다 (사람의 밀고 당김 · 같은 연주의 필인 그대로) · "트랩 느낌 멜로디 하나 지어줘" — 실제 곡의 멜로디 통계(Lakh MIDI)로 8마디씩 묻고 답하는 새 멜로디를 짓는다 (Lakh 멜로디와 똑같은 8음 조각이 나오면 다시 만듦) · "드럼이랑 베이스, 패드 깔아줘 · 재즈풍으로 반주 전부" — 여러 파트를 계획표대로 한 번에 깔고 트랙끼리 점검해 계획 카드로 보여 준다 (멜로디만 있는 `samples/lofi_melody.mid`로 해 볼 수 있다) |
+| **만들기** | "재즈바 같은 코드로" — 멜로디에 맞는 코드를 다섯 가지 색(기본 · 어둡게 · 밝게 · 세련되게 · 애틋하게)으로 계산해 LLM이 분위기에 맞는 것을 고르고 까닭을 말한다 · "이 코드에 베이스라인 만들어줘" — 드럼의 킥과 반주 리듬에 맞춰 코드 근음부터 이어 주는 음까지 깐다 · "패드 하나 깔아줘" — 곡의 코드를 읽어 새 트랙에 패드를 깐다 (곡 편성에 맞는 소리, 베이스와 멜로디 사이 음역, 코드끼리 덜 움직이게 이음) · "펑키한 드럼 깔아줘" — 실제 드러머 연주(Groove MIDI)에서 곡 템포에 맞는 루프를 찾아 멜로디 박자에 맞춰 깐다 (세기 · 같은 연주의 필인은 그대로) · "트랩 느낌 멜로디 하나 지어줘" — 실제 곡의 멜로디 통계(Lakh MIDI)로 8마디씩 묻고 답하는 새 멜로디를 짓는다 (Lakh 멜로디와 똑같은 8음 조각이 나오면 다시 만듦) · "드럼이랑 베이스, 패드 깔아줘 · 재즈풍으로 반주 전부" — 여러 파트를 계획표대로 한 번에 깔고 트랙끼리 점검해 계획 카드로 보여 준다 (멜로디만 있는 `samples/lofi_melody.mid`로 해 볼 수 있다) |
 | **내 샘플** | 원샷 WAV 폴더를 넣으면 종류(베이스 · 패드 · 건반 · 플럭 · 리드 · 벨)와 녹음된 음, 드럼이면 역할(킥 · 스네어 · 햇 …)을 알아내 트랙 · 드럼 레인마다 어울리는 샘플을 추천한다. 트랙 악기 메뉴 · 드럼 레인 메뉴에서 고르거나 "패드를 더 어두운 내 샘플로", "킥만 내 샘플로"라고 말한다. 루프는 리듬을 하이햇 MIDI로 옮기거나 오디오 트랙으로 그대로 깐다. 파일은 브라우저에만 저장(서버에 안 올림) |
 | **화면에서 직접** | 피아노롤 편집(더블클릭 추가 · 끌어 옮기기 · 길이 · 지우기 · 여러 개 고르기 · 격자에 붙이기 · 정박에 맞추기 Q) · 가로 · 세로 확대 · 축소(Ctrl+휠) · 벨로시티 편집 · 드럼 소리별 크기 · 악기 128종 · 드럼 킷 9가지 · 레인별 드럼 소리 40가지 · 볼륨 · 팬 |
 | **듣기** | 실제 악기 샘플 재생(오르간 · 패드 · 스트링은 길게 눌러도 끊기지 않게 녹음 가운데를 이어 붙임) · 바뀐 소리/원래 소리 비교 · 구간 반복 · 음소거 · 솔로 · 단축키 19개(? 키로 목록) |
@@ -77,7 +77,7 @@ cowrite/
 │   ├── app/
 │   │   ├── models/         Project · Track · Note (시간 단위 = 박) · 트랙이 내는 소리와 역할 읽기
 │   │   ├── midi_io/        MIDI ↔ Project 변환 (DAW별 드럼 인식, 한글 트랙 이름) · 오디오 → 음표
-│   │   ├── tools/          도구 35개 — 편집 · 만들기 · 분석 · 제안 (순수 함수 + 인자 검증 · JSON Schema)
+│   │   ├── tools/          도구 39개 — 편집 · 만들기 · 분석 · 제안 (순수 함수 + 인자 검증 · JSON Schema)
 │   │   ├── harmony/        조성 · 코드 분석 · 대리코드 제안 · 제안대로 보이싱 바꾸기
 │   │   ├── generate/       드럼 · 베이스 · 화음 · 멜로디 만들기 · 만든 음 검사 · 실제 드러머 연주 루프
 │   │   ├── arrange/        곡 읽기(역할 · 음역 · 구간) · 편곡 점검 · 악기 추천
@@ -86,7 +86,7 @@ cowrite/
 │   │   └── api/            REST · SSE(에이전트 진행 상황) · 음원 변환(ffmpeg)
 │   ├── eval/               평가 (명령 · 대화 · 채점 · 결과 기록)
 │   ├── train/              오디오 → 음표 모델 학습 코드
-│   └── tests/              pytest 743개
+│   └── tests/              pytest 822개
 ├── frontend/               React · TypeScript · Vite · zustand
 │   └── src/
 │       ├── audio/          catalog(악기 · 드럼 목록) · engine(늦게 불러오기) · player · instruments(Tone.js) · render(음원)
@@ -131,7 +131,7 @@ npm run dev
 
 ```powershell
 cd backend
-pytest                                            # 743개
+pytest                                            # 822개
 compose_venv\Scripts\python -m eval.run           # 실제 LLM으로 169개 (API 비용 발생, 요금 제한에 걸리면 --workers 1)
 compose_venv\Scripts\python -m eval.run --models claude-haiku-5-5,claude-sonnet-5-5 --repeat 3
 compose_venv\Scripts\python -m eval.harmony       # 화성 분석 엔진 (LLM 없음 · 무료)
@@ -189,7 +189,7 @@ v0.1의 제한: 템포 · 박자 변화가 있으면 첫 값만 쓴다 (화면�
 | 멜로디 악기 (General MIDI 128개 — 고음질 세트에 없는 악기도) | [FluidR3 GM](https://github.com/gleitz/midi-js-soundfonts) by Frank Wen, 재생할 때 gleitz.github.io에서 불러옴 | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | 멜로디 악기 · 고를 수 있는 세트 | [Musyng Kite](http://www.synthfont.com/SoundFonts/Musyng.sfpack) · [FatBoy](https://fatboy.site) ([midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts)에서 mp3로 바꾼 것), 화면 위 "소리"에서 고르면 재생할 때 gleitz.github.io에서 불러옴 | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) — 이 소리로 만든 음원을 배포하면 같은 조건이 붙을 수 있어 음원 내보내기 메뉴에 알린다 |
 | 내 샘플 | 사용자가 넣은 파일. 그 브라우저(IndexedDB)에만 저장되고 서버 · 저장소에는 올라가지 않는다. 곡에는 샘플 이름만 남고, 샘플이 없는 곳에서는 트랙 악기로 들린다 | 사용자 샘플의 라이선스를 따름 |
-| 드럼 (킷 9가지 · 소리 40가지) | [Sonic Pi](https://github.com/sonic-pi-net/sonic-pi/tree/dev/etc/samples) 샘플 (원본 freesound.org), `frontend/public/samples/drums/`에 포함 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 드럼 (킷 9가지 · 소리 40가지, 클랩 둘은 직접 합성) | [Sonic Pi](https://github.com/sonic-pi-net/sonic-pi/tree/dev/etc/samples) 샘플 (원본 freesound.org), `frontend/public/samples/drums/`에 포함 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 
 샘플을 못 불러오면(오프라인 등) 그 트랙만 Tone.js 신스 소리로 재생하고 화면에 알려 준다.
 

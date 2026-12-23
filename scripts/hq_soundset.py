@@ -39,6 +39,7 @@ PROGRAMS = {
     19: "organ",  # 처치 오르간 (파이프 오르간 녹음 — 해먼드 계열 16~18은 FluidR3 그대로)
     20: "harmonium",  # 리드 오르간
     24: "guitar-nylon", 25: "guitar-acoustic", 26: "guitar-electric", 27: "guitar-electric",
+    29: "guitar-electric", 30: "guitar-electric",  # 오버드라이브 · 디스토션은 같은 녹음을 앰프처럼 찌그러뜨린다 (audio/mix.ts) — dB는 27과 같게
     33: "bass-electric", 34: "bass-electric",  # 핑거 · 피크 베이스 (어쿠스틱 베이스 32는 콘트라베이스가 활로 켠 녹음이라 FluidR3)
     40: "violin", 42: "cello", 43: "contrabass", 46: "harp",
     56: "trumpet", 57: "trombone", 58: "tuba", 60: "french-horn",

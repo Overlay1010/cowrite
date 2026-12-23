@@ -3,6 +3,7 @@ import type { Project } from '../api/types'
 import { createVoice, playEvents, type Voice } from './instruments'
 import { useSamples } from '../samples/library'
 import { createMaster, once } from './master'
+import { trackFx, type TrackFx } from './mix'
 
 // Project를 Tone.js Transport에 올려 재생한다.
 // 시간은 백엔드처럼 박 단위로 다루고, Transport의 틱(1박 = PPQ틱)으로 바꿔 예약한다.
@@ -16,6 +17,8 @@ interface Channel {
   panner: Tone.Panner
   /** 음소거 · 솔로 전용 (페이더 값과 섞이지 않게 따로 둔다) */
   volume: Tone.Volume
+  /** 믹싱 처리 (mix.ts, 없으면 null) */
+  fx: TrackFx | null
 }
 
 /** MIDI 볼륨(0~127) → 데시벨. 100이 0dB, GM 권장 곡선(40·log10) */
@@ -40,6 +43,7 @@ function load(project: Project, muted: Record<string, boolean>) {
     c.fader.dispose()
     c.panner.dispose()
     c.volume.dispose()
+    c.fx?.dispose()
   }
   channels = new Map()
   master ??= createMaster()
@@ -55,8 +59,11 @@ function load(project: Project, muted: Record<string, boolean>) {
     volume.mute = !!muted[track.id]
     const panner = new Tone.Panner(panValue(track.pan)).connect(volume)
     const fader = new Tone.Volume(faderDb(track.volume)).connect(panner)
-    voice.output.connect(fader)
-    channels.set(track.id, { name: track.name, voice, fader, panner, volume })
+    const fx = trackFx(track, project, fader)
+    if (fx) panner.channelCount = 2 // Tone.Panner는 한 채널로 합쳐 받아서, 넓힌 패드가 다시 가운데로 모였다
+    voice.output.connect(fx?.input ?? fader)
+    channels.set(track.id, { name: track.name, voice, fader, panner, volume, fx })
+    for (const beat of fx?.duckAt ?? []) t.schedule(once((time) => fx!.duck(time)), ticks(beat))
 
     for (const n of playEvents(track, bpb)) {
       t.schedule(
@@ -89,7 +96,7 @@ export async function play(project: Project, muted: Record<string, boolean>, fro
   await useSamples.getState().load() // 내 샘플 이름표를 읽은 뒤에 트랙 소리를 정한다
   if (request !== playRequest) return []
   if (project !== loaded) load(project, muted)
-  await Promise.all([...channels.values()].map((c) => c.voice.ready))
+  await Promise.all([...channels.values()].flatMap((c) => [c.voice.ready, c.fx?.ready]))
   if (request !== playRequest) return [] // 기다리는 사이 정지했거나 다른 파일을 열었음
   transport().start(undefined, ticks(fromBeats))
   return [...channels.values()].filter((c) => c.voice.fallback).map((c) => c.name)

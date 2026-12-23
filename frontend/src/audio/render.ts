@@ -1,8 +1,9 @@
 import * as Tone from 'tone'
-import type { Project } from '../api/types'
+import type { Project, Track } from '../api/types'
 import { createVoice, playEvents } from './instruments'
 import { useSamples } from '../samples/library'
 import { createMaster, once } from './master'
+import { trackFx } from './mix'
 
 // 음원 내보내기: 재생과 같은 악기 · 볼륨 · 팬 · 효과로 곡을 오프라인(실시간보다 빠르게)으로 녹음한다.
 // 결과는 WAV. 다른 형식(MP3 등)은 이 WAV를 서버에서 ffmpeg로 바꾼다 (api/client.ts convertAudio).
@@ -11,6 +12,8 @@ const SAMPLE_RATE = 44100
 const TAIL_SECONDS = 2.5 // 마지막 음 뒤 울림(잔향 · 릴리스)까지
 
 const faderDb = (volume: number) => (volume <= 0 ? -Infinity : 40 * Math.log10(volume / 100))
+
+const TRIES = 3 // 악기 소리를 다시 불러오는 횟수 (늦게 온 파일은 브라우저가 갖고 있어 다음 번엔 바로 열린다)
 
 /** silenced: 음소거 · 솔로로 안 들리는 트랙 (들리는 그대로 내보낸다) */
 export async function renderMix(project: Project, silenced: Record<string, boolean> = {}): Promise<AudioBuffer> {
@@ -21,6 +24,19 @@ export async function renderMix(project: Project, silenced: Record<string, boole
   const seconds = (endBeats * 60) / project.tempo + TAIL_SECONDS
   await useSamples.getState().load()
 
+  // 악기 녹음을 못 불러오면 합성음으로 대신 나는데, 재생과 달리 아무 말 없이 그대로 내보냈다 — 재즈 베이스가 합성음으로 바뀌어
+  // 5dB 커지고 찢어졌다 ([듣기82]). 다시 불러오고, 그래도 안 되면 틀린 소리로 내보내지 않는다
+  let missing: string[] = []
+  for (let i = 0; i < TRIES; i++) {
+    missing = []
+    const buffer = await renderOnce(project, tracks, seconds, bpb, missing)
+    if (!missing.length) return buffer
+  }
+  throw new Error(`악기 소리를 불러오지 못했어요: ${missing.join(' · ')}. 인터넷 연결을 확인하고 다시 해 주세요.`)
+}
+
+/** 한 번 녹음한다. 악기를 못 불러온 트랙 이름을 missing에 담고, 있으면 소리 없이 끝낸다 */
+async function renderOnce(project: Project, tracks: Track[], seconds: number, bpb: number, missing: string[]): Promise<AudioBuffer> {
   const rendered = await Tone.Offline(async ({ transport }) => {
     transport.bpm.value = project.tempo
     transport.timeSignature = [project.time_signature[0], project.time_signature[1]]
@@ -30,15 +46,19 @@ export async function renderMix(project: Project, silenced: Record<string, boole
       const voice = createVoice(track, project.tempo)
       const panner = new Tone.Panner(Math.max(-1, Math.min(1, track.pan / 64))).connect(master)
       const fader = new Tone.Volume(faderDb(track.volume)).connect(panner)
-      voice.output.connect(fader)
+      const fx = trackFx(track, project, fader)
+      if (fx) panner.channelCount = 2 // Tone.Panner는 한 채널로 합쳐 받아서, 넓힌 패드가 다시 가운데로 모였다
+      voice.output.connect(fx?.input ?? fader)
       for (const n of playEvents(track, bpb)) {
         transport.schedule(once((time) => voice.play(n.pitch, ticks(n.duration), time, n.velocity, n.start)), ticks(n.start))
       }
-      return voice
+      for (const beat of fx?.duckAt ?? []) transport.schedule(once((time) => fx!.duck(time)), ticks(beat))
+      return { track, voice, ready: [voice.ready, fx?.ready] }
     })
     // 샘플 · 잔향을 다 불러온 뒤 시작 (Offline은 이 함수가 끝날 때까지 기다린다)
-    await Promise.all(voices.map((v) => v.ready))
-    transport.start(0)
+    await Promise.all(voices.flatMap((v) => v.ready))
+    missing.push(...voices.filter((v) => v.voice.fallback).map((v) => v.track.name))
+    if (!missing.length) transport.start(0) // 여기서 던지면 Tone이 오프라인 공간에 갇힌다
   }, seconds, 2, SAMPLE_RATE)
 
   const buffer = rendered.get()

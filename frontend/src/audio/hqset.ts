@@ -40,6 +40,8 @@ export const HQ_PROGRAMS: Record<number, { source: string; db: number }> = {
   25: { source: 'guitar-acoustic', db: -16 },
   26: { source: 'guitar-electric', db: -10.5 },
   27: { source: 'guitar-electric', db: -13 },
+  29: { source: 'guitar-electric', db: -13 },
+  30: { source: 'guitar-electric', db: -13 },
   33: { source: 'bass-electric', db: -15 },
   34: { source: 'bass-electric', db: -15 },
   40: { source: 'violin', db: -15.5 },

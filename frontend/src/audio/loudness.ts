@@ -71,8 +71,8 @@ const channelsOf = (buffer: AudioBuffer) =>
   Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c))
 
 /** 한 번 친 소리: 채널들 → 가장 큰 400ms 창의 크기 (LUFS). 소리가 없으면 -Infinity */
-export function peakLoudness(channels: Float32Array[], rate: number): number {
-  const n = Math.min(channels[0]?.length ?? 0, Math.round(MAX_S * rate))
+export function peakLoudness(channels: Float32Array[], rate: number, seconds = MAX_S): number {
+  const n = Math.min(channels[0]?.length ?? 0, Math.round(seconds * rate))
   const win = Math.round(WINDOW_S * rate)
   // 끝에 창 하나만큼 조용한 꼬리를 붙여 짧은 소리도 창 하나를 채운다
   const best = Math.max(0, ...blocks(weightedSums(channels, rate, n, win), win, Math.round(HOP_S * rate)))
@@ -92,6 +92,6 @@ export function integratedLoudness(channels: Float32Array[], rate: number): numb
 }
 
 /** AudioBuffer(브라우저가 읽은 샘플) — 한 번 친 소리의 크기 */
-export const bufferLoudness = (buffer: AudioBuffer) => peakLoudness(channelsOf(buffer), buffer.sampleRate)
+export const bufferLoudness = (buffer: AudioBuffer, seconds?: number) => peakLoudness(channelsOf(buffer), buffer.sampleRate, seconds)
 /** AudioBuffer — 루프 전체의 크기 */
 export const bufferIntegratedLoudness = (buffer: AudioBuffer) => integratedLoudness(channelsOf(buffer), buffer.sampleRate)

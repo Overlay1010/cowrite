@@ -201,10 +201,10 @@ def _with_neighbors(pick: Pick, track: Track, project: Project, samples: dict[st
 
 
 def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
-              project: Project | None = None, genre: str | None = None) -> list[Pick]:
-    """이 트랙에 어울리는 순서. 같은 점수면 이름 순 (결과가 매번 같게).
+              project: Project | None = None, genre: str | None = None, role: Role | None = None) -> list[Pick]:
+    """이 트랙에 어울리는 순서. role은 이미 정해진 역할 (없으면 트랙을 보고). 같은 점수면 이름 순 (결과가 매번 같게).
     project를 주면 다른 트랙까지 보고, 점수가 비슷한 후보는 곡마다 순서를 바꾼다 (같은 곡이면 늘 같다)."""
-    role = role_of(track)
+    role = role or role_of(track)
     if role is None:
         return []
     picks = [p for s in samples if (p := score(s, role, track, tempo, prefer, genre))]

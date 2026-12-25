@@ -22,6 +22,7 @@ import hashlib
 import json
 import re
 from dataclasses import replace
+from collections.abc import Callable
 from functools import partial
 from typing import Literal
 
@@ -37,10 +38,11 @@ from app.generate.sheets import SHEETS
 from app.harmony import ChordSpan
 from app.harmony.analyze import is_line, melody_ids
 from app.harmony.harmonize import plan_genre, song_chords
-from app.models.project import BandPlan, Project, SampleRef
+from app.models.project import BandPlan, Project, SampleRef, Track
 from app.models.sound import role_of
 from app.tools.base import Bar, ToolError, ToolResult
-from app.tools.loops import TrackUse, leading, pushed, settle
+from app.tools.loops import LAYER_KO, TrackUse, layers, leading, pushed, settle
+from app.tools.instrument import display_name
 from app.tools.loops import level as loop_level
 from app.tools.samples import auto_samples, current_library, recommend
 from app.tools.sounds import sound_rows
@@ -385,6 +387,34 @@ BAND_NOTE = ("이 밴드는 소리 · 크기 · 좌우 자리까지 정해서 �
 
 
 LOOP_TRACK = "Main Loop"
+LAYER_ROLE = {"top": "lead", "mid": "keys", "low": "pad"}  # 올린 루프를 나눈 층이 맡는 역할
+LAYER_DB = {"mid": -4, "low": 3}  # 얼굴이 묻히지 않게 — 사람 루프 334개의 스템 크기(화음 -6, 패드 -9dB)에 맞춘 값
+
+
+def _split(track: Track, style: str, new_id: Callable[[], str]) -> list[Track]:
+    """올린 루프를 층마다 다른 악기로 (loops.layers). 원래 트랙은 곡의 얼굴인 맨 위 층이 되고, 소리는 그 장르의 메인 루프 · 건반 · 패드."""
+    voice, parts = riff.VOICES[style], {p.role: p for p in SHEETS[style].parts}
+    out = []
+    for name, notes in layers(track).items():
+        program, pan = (voice.program, voice.pan) if name == "top" else (parts[LAYER_ROLE[name]].program, {"mid": -14, "low": 0}[name])
+        t = track.model_copy(update={"notes": notes, "program": program, "program_set": True, "pan": track.pan or pan})
+        if out:
+            t = t.model_copy(update={"id": new_id(), "name": f"{track.name} · {LAYER_KO[name]}"})
+        trim = LAYER_DB[name] if out else 0  # 40·log10 페이더 (frontend player.ts)
+        out.append(t.model_copy(update={"volume": min(127, round(loop_level(t) * 10 ** (trim / 40)))}))
+    return out
+
+
+def _pack_layers(project: Project, made: dict[str, str], style: str) -> Project:
+    """나눈 층(트랙 id → 층)의 소리를 샘플팩에서"""
+    wish = {"top": riff.VOICES[style].sample, **{k: next(p.sample for p in SHEETS[style].parts if p.role == LAYER_ROLE[k]) for k in ("mid", "low")}}
+    for i, name in made.items():
+        t = next(t for t in project.tracks if t.id == i)
+        pool = [s for s in current_library() if wish[name] and re.search(wish[name], s.name, re.I)]
+        if picks := recommend(t, project.tempo, pool, None, project, style, LAYER_ROLE[name]):  # type: ignore[arg-type]
+            t = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
+            project = project.model_copy(update={"tracks": [t if x.id == i else x for x in project.tracks]})
+    return project
 
 
 def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs) -> Project:
@@ -393,12 +423,17 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs) -> Project:
     wish = {p.name: p.sample for p in SHEETS[args.style].parts if p.sample and p.role not in said}  # type: ignore[index]
     if "arp" not in said and riff.VOICES[args.style].sample:  # type: ignore[index]
         wish[LOOP_TRACK] = riff.VOICES[args.style].sample  # type: ignore[index]
+    only = {p.name for p in SHEETS[args.style].parts if p.pack}  # type: ignore[index]
     out, _ = auto_samples(project, [t.id for t in project.tracks if t.id in ids and t.is_drum], args.style)
+    color = {p.name for p in SHEETS[args.style].parts if p.role == "color"}  # type: ignore[index]
+    plain = out.model_copy(update={"tracks": [t for t in out.tracks if t.name not in color]})  # 색깔 소리가 다른 파트의 소리를 바꾸지 않게
     tracks = []
     for t in out.tracks:
         pool = [s for s in current_library() if re.search(wish[t.name], s.name, re.I)] if t.id in ids and t.name in wish else []
-        if picks := recommend(t, out.tempo, pool, None, out, args.style):
+        if picks := recommend(t, out.tempo, pool, None, out if t.name in color else plain, args.style):
             t = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
+        elif t.id in ids and t.name in only:
+            continue
         tracks.append(t)
     return out.model_copy(update={"tracks": tracks})
 
@@ -414,10 +449,10 @@ def continue_band(project: Project, kinds: list[str], chords: list[ChordSpan], s
     plan = project.band
     assert plan is not None
     others = project.model_copy(update={"tracks": [t for t in project.tracks if t.id not in plan.tracks.values()]})
-    made = {t.name: t for t in BANDS[plan.style][1](others, chords, kinds, [r for r in ROLES if r != "melody"], lambda: "x")}
+    made = {t.name: t for t in BANDS[plan.style][1](others, chords, kinds, [*(r for r in ROLES if r != "melody"), "color"], lambda: "x")}
     if plan.riff:
         made[LOOP_TRACK] = riff.play(plan.style, plan.riff if loop else [], others, chords, kinds, "x")
-    mine = {i: made[name] for name, i in plan.tracks.items() if name in made}
+    mine = {i: made.get(name, Track(id=i, name=name)) for name, i in plan.tracks.items()}  # 이 구간들에서 쉬는 파트는 비운다
     inside = lambda n: start - 0.05 <= n.start < end - 0.05
     here, rest = [], {}
     for t in project.tracks:
@@ -514,13 +549,24 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
             done.append({"part": part, "ids": [t.id for t in tracks]})
     if not new:
         return None
-    if len(project.tracks) + len(new) > MAX_TRACKS:
+    if whole and args.style in SHEETS and (len(set(kinds)) == 1 or bars >= LONG):  # 구간이 있는 짧은 곡에서는 넣고 빼지 않게 두지 않는다
+        new += [t for t in band(project, chords, kinds, ["color"], lambda: next(free)) if t.notes]
+    alone = {g.track_id for g in args.given or [] if g.one_player}
+    cut = {t.id: _split(t, args.style, lambda: next(free)) for t in loops if t.id not in alone} if whole and args.style in SHEETS else {}
+    cut = {i: made for i, made in cut.items() if made}
+    if len(project.tracks) + len(new) + sum(len(made) - 1 for made in cut.values()) > MAX_TRACKS:
         raise ToolError(f"트랙이 {MAX_TRACKS}개를 넘어요. 쓰지 않는 트랙을 지우고 다시 해 주세요.", code="too_many_tracks")
     quiet = {t.id: loop_level(t) for t in loops if whole and loop_level(t) != t.volume}
-    out = project.model_copy(update={"tracks": [*(t.model_copy(update={"volume": quiet[t.id]}) if t.id in quiet else t for t in project.tracks), *new]})
+    quiet = {i: v for i, v in quiet.items() if i not in cut}
+    old = [x for t in project.tracks for x in cut.get(t.id, [t.model_copy(update={"volume": quiet[t.id]}) if t.id in quiet else t])]
+    out = project.model_copy(update={"tracks": [*old, *new]})
     ids = {t.id for t in new}
     if args.style in SHEETS:
         out = _pack_sounds(out, ids, args)
+        new = [t for t in new if any(x.id == t.id for x in out.tracks)]
+        ids = {t.id for t in new}
+        out = _pack_layers(out, {x.id: name for i, made in cut.items() for x, name in zip(made, layers(next(t for t in loops if t.id == i)))}, args.style)
+    shown = {t.id: f"'{t.sample.name}'" if t.sample else display_name(t.program) for t in out.tracks}
     out, report, fixed = _drop_rubs(out, done, list(ids), [], review(out, ids, []))
     laid = {t.name: t.id for t in new}
     if project.band and project.band.style == args.style:
@@ -535,6 +581,8 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         summary=f"{title}로 깔았어요: {', '.join(t.name for t in new)} · {describe(kinds)}"
                 + (f" · 메인 루프({LOOP_TRACK})를 새로 지었어요" if tune else "")
                 + "".join(f" · 화음이 겹쳐 큰 '{t.name}' 볼륨을 {t.volume} → {quiet[t.id]}로 낮췄어요" for t in loops if t.id in quiet)
+                + "".join(f" · 올린 루프 '{made[0].name}'에 여러 악기의 음이 합쳐져 있어 {len(made)}악기로 나눴어요 ("
+                          + ", ".join(f"{LAYER_KO[k]} {shown[x.id]}" for x, k in zip(made, layers(next(t for t in loops if t.id == i)))) + ")" for i, made in cut.items())
                 + (f" · 메인 루프가 치는 자리라 {' · '.join(skipped)}는 뺐어요" if skipped else "") + f"{f' · {fixed}' if fixed else ''}. {tail}",
         data={"parts": [{k: v for k, v in r.items() if k != "tracks"} for r in rows], "sections": describe(kinds), "review": _review_for_llm(report), "note": BAND_NOTE},
         view={"arrange": {"style": title, "progression": args.progression, "parts": rows,

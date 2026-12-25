@@ -32,6 +32,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from itertools import product
 from math import ceil
@@ -54,7 +55,7 @@ from app.harmony.analyze import KeyInfo, melody_ids, pc_name
 from app.harmony.harmonize import GENRE_COLOR, PALETTES, song_chords
 from app.harmony.reharm import INTERVALS
 from app.harmony.voicing import apply_progression
-from app.models.project import Note, Project, SongPart, Track
+from app.models.project import Note, Project, SampleRef, SongPart, Track
 from app.models.sound import heard_program, role_of
 from app.tools.arrange import BORROW, band_mark, continue_band
 from app.tools.base import Bar, ToolError, ToolResult
@@ -345,7 +346,9 @@ def _thick(notes: list[Note]) -> list[Note]:
 
 
 def _dress(song: Project, loops: set[str], turn: str, a: float, z: float) -> Project:
-    """a~z박의 메인 루프를 덜거나 겹치거나 뺀다."""
+    """a~z박의 메인 루프를 덜거나 겹치거나 뺀다. 여러 악기로 나눈 루프는 얼굴(맨 앞 트랙)만 덜고 겹친다."""
+    if turn != "rest":
+        loops = {next(t.id for t in song.tracks if t.id in loops)} if loops else loops
     change = {"thin": _thin, "lift": _thick, "rest": lambda notes: []}.get(turn)
     if not change:
         return song
@@ -368,10 +371,10 @@ def _gap(song: Project, loops: set[str], a: float, z: float) -> Project:
 
 
 def _swap(song: Project, loops: set[str], spots: list[tuple[float, float]], program: int) -> tuple[Project, str | None]:
-    """spots의 메인 루프를 다른 악기 트랙으로 옮긴다. 그 악기가 못 내는 높이는 옥타브를 옮긴다. (곡, 옮긴 트랙 id)"""
+    """spots의 메인 루프(나눈 루프는 얼굴인 맨 앞 트랙)를 다른 악기 트랙으로 옮긴다. 그 악기가 못 내는 높이는 옥타브를 옮긴다. (곡, 옮긴 트랙 id)"""
     inside = lambda n: any(a - .05 <= n.start < z - .05 for a, z in spots)  # noqa: E731
     main = next(t for t in song.tracks if t.id in loops)
-    moved = [n for t in song.tracks if t.id in loops for n in t.notes if inside(n)]
+    moved = [n for n in main.notes if inside(n)]
     name = f"{main.name} · {display_name(program)}"
     old = next((t for t in song.tracks if t.name == name and t.id not in loops), None)
     if not moved or not old and len(song.tracks) >= MAX_TRACKS:
@@ -393,10 +396,39 @@ def _swap(song: Project, loops: set[str], spots: list[tuple[float, float]], prog
     for t in song.tracks:
         if t.id == new.id:
             continue
-        tracks.append(t.model_copy(update={"notes": [n for n in t.notes if not inside(n)]}) if t.id in loops else t)
+        tracks.append(t.model_copy(update={"notes": [n for n in t.notes if not inside(n)]}) if t.id == main.id else t)
         if t.id == main.id:
             tracks.append(new)
     return song.model_copy(update={"tracks": tracks}), new.id
+
+
+SWELL = re.compile(r"\b(vocal|vox|voice|piano|pad|strings?|guitar)\b.*\brev(erse|ersed)?\b|\brev(erse|ersed)?\b.*\b(vocal|vox|voice|piano|pad|strings?|guitar)\b", re.I)
+SWELL_BEATS = (3.0, 10.0)  # 이 길이 안에서 끝나는 소리만 (프리는 네 마디)
+SWELL_TRACK = "Swell"
+COLORS = ("Counter", "Vox")  # 연주표의 색깔 소리 (app/generate/sheets.py)
+
+
+def _swells(song: Project, form: list[SongPart], key: KeyInfo) -> tuple[Project, str | None]:
+    """후렴 첫 박에 딱 끝나게 거꾸로 커지는 소리를 깐다. 샘플팩에 음 높이가 읽힌 것이 있을 때만, 조의 5음에 맞춰 — 으뜸음은 후렴 앞 딸림화음의 3음과 반음으로 붙는다. (곡, 트랙 id)"""
+    old = next((t for t in song.tracks if t.name == SWELL_TRACK), None)
+    spots = []
+    for s in current_library():
+        if s.root is None or s.kind in ("loop", "drum", "chord") or not SWELL.search(s.name) or (old and old.sample and old.sample.id != s.id):
+            continue
+        pitch = min((p for p in range(s.root - 6, s.root + 7) if (p - key.tonic) % 12 == 7), key=lambda p: (abs(p - s.root), p))
+        beats = s.length / 2 ** ((pitch - s.root) / 12) * song.tempo / 60  # 높이면 빨리 끝난다
+        if SWELL_BEATS[0] <= beats <= SWELL_BEATS[1]:
+            spots.append((s, pitch, beats))
+    if not spots or not old and len(song.tracks) >= MAX_TRACKS:
+        return song, None
+    s, pitch, beats = Random(f"{song.id}:swell").choice(spots)
+    have = [n.start + n.duration for n in old.notes] if old else []
+    ends = [(p.start - 1) * song.beats_per_bar for p in form if p.kind == "chorus"]
+    notes = [Note(pitch=pitch, start=round(e - beats, 4), duration=round(beats, 4), velocity=112) for e in ends if e >= beats and all(abs(e - x) > .5 for x in have)]
+    if old:
+        return _with(song, old.id, notes), old.id
+    new = Track(id=new_track_id(song), name=SWELL_TRACK, program=54, program_set=True, use="chords", volume=120, sample=SampleRef(id=s.id, name=s.name, leveled=True), notes=notes)
+    return song.model_copy(update={"tracks": [*song.tracks, new]}), new.id
 
 
 def _drum(song: Project, ids: set[str], turn: str, a: float, z: float) -> Project:
@@ -516,7 +548,11 @@ def _fresh(song: Project, tune: Track, start: float, bars: int, style: str, vers
     return notes, changed
 
 
-def _second(song: Project, form: list[SongPart], tune: Track | None, style: str, version: int) -> tuple[Project, list[SongPart], list[int]]:
+def _without(song: Project, ids: set[str]) -> Project:
+    return song.model_copy(update={"tracks": [t for t in song.tracks if t.id not in ids]}) if ids else song
+
+
+def _second(song: Project, form: list[SongPart], tune: Track | None, style: str, version: int, color: set[str]) -> tuple[Project, list[SongPart], list[int]]:
     """마지막 벌스부터 끝까지를 한 바퀴 더."""
     bpb = song.beats_per_bar
     first = max(i for i, p in enumerate(form) if p.kind == "verse")
@@ -529,7 +565,7 @@ def _second(song: Project, form: list[SongPart], tune: Track | None, style: str,
         out = _with(out, t.id, [n.model_copy(update={"start": round(n.start + shift * bpb, 4)}) for n in t.notes if n.start >= a - 0.05])
     changed: list[int] = []
     if tune:
-        line, changed = _fresh(out, next(t for t in out.tracks if t.id == tune.id), z, added[0].end - added[0].start + 1, style, version)
+        line, changed = _fresh(_without(out, color), next(t for t in out.tracks if t.id == tune.id), z, added[0].end - added[0].start + 1, style, version)
         out = out.model_copy(update={"tracks": [t.model_copy(update={"notes": line}) if t.id == tune.id else t for t in out.tracks]})
     return out, added, changed
 
@@ -629,6 +665,7 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     ref = _until(project, ref_bars * bpb)
     pitched = [t for t in ref.tracks if not t.is_drum and t.notes]
     mine = set(band.tracks.values()) if band else set()
+    color = {band.tracks[n] for n in COLORS if n in band.tracks} if band else set()  # 멜로디 · 코드를 고를 때는 보지 않는다
     alone = ref.model_copy(update={"tracks": [t for t in ref.tracks if t.id not in mine]})  # 밴드의 높은 스트링 · 벨을 멜로디로 읽지 않게
     loops = {t.id for t in pitched if t.use == "loop"}
     tunes = (melody_ids(alone) | {t.id for t in pitched if t.use is None and role_of(t) == "lead"}) - mine - loops
@@ -658,7 +695,7 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     out, at, rows = verse, bars, []
     for kind in args.sections:
         if kind == "second":
-            out, added, changed = _second(out, form, tune, style, args.version)
+            out, added, changed = _second(out, form, tune, style, args.version, color)
             shift = (added[0].start - next(p.start for p in reversed(form) if p.kind == "verse")) * bpb
             heard += [replace(c, start=c.start + shift, end=c.end + shift) for c in heard if c.start >= added[0].start * bpb - bpb - shift - 1e-6]
             for p in added:
@@ -700,7 +737,7 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
         for t in (t for t in drums if t.id not in mine):
             out = _with(out, t.id, _drums(t, kind, ref_bars, start, BARS[kind], bpb, style))
         if tune:
-            sung = _melody(out, next(t for t in out.tracks if t.id == tune.id), tune.notes, kind, start, end, chords, per, key, args)
+            sung = _melody(_without(out, color), next(t for t in out.tracks if t.id == tune.id), tune.notes, kind, start, end, chords, per, key, args)
             out = _with(out, tune.id, sung)
         following = "chorus" if kind == "bridge" or args.sections[args.sections.index(kind) + 1:][:1] == ["chorus"] else None
         placed = place(chords, start, end, bpb * per)
@@ -756,9 +793,15 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
         program = said_to if said_to is not None else 0 if family == 3 else SWAP.get(band.style if band else style, 25)
         out, other = _swap(out, loops, [(a, z) for slot, _, a, z in dressed if slot in swaps], program)
 
+    swell = None
+    if color & {t.id for t in out.tracks}:  # 색깔 소리까지 깐 밴드
+        out, swell = _swells(out, form, key)
+
+    out = out.model_copy(update={"tracks": [t for t in out.tracks if t.notes or t.audio or t.id not in color]})  # 노래가 한 번도 안 쉰 곡
+
     # 오디오 루프: 리듬 루프만 이어 틀고, 음이 있는 루프는 바뀐 코드와 어긋나니 벌스까지만
     rhythm = {s.id for s in current_library() if s.kind == "loop" and s.root is None}
-    played = {t.id for t in [*drums, *basses, *harmony, *([tune] if tune else [])]} | loops | ({other} if other else set())
+    played = {t.id for t in [*drums, *basses, *harmony, *([tune] if tune else [])]} | loops | {i for i in (other, swell) if i}
     tracks, rested = [], []
     for t in out.tracks:
         if t.audio and t.audio.sample.id in rhythm and t.audio.end >= bars * bpb - 0.1:
@@ -769,6 +812,10 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
     out = out.model_copy(update={"tracks": tracks, "form": form})
 
     fresh = out.model_copy(update={"tracks": [t.model_copy(update={"notes": [n for n in t.notes if n.start >= bars * bpb - 0.05]}) for t in out.tracks]})
+    if len(loops) > 1:  # 나눈 루프의 층끼리는 원래 한 트랙이라 서로 부딪힌다고 세지 않는다
+        first = next(t.id for t in fresh.tracks if t.id in loops)
+        together = [n for t in fresh.tracks if t.id in loops for n in t.notes]
+        fresh = fresh.model_copy(update={"tracks": [t.model_copy(update={"notes": together}) if t.id == first else t for t in fresh.tracks if t.id == first or t.id not in loops]})
     problems = review(fresh, played).problems
     how = lambda k: LOOP_KO[turns[k]] + ("" if turns[k] == "rest" else (f" · {display_name(program)}로" if other and k in swaps else "") + (" · 끝 두 박 비움" if k in gaps else ""))
     name = lambda p: f"{pc_name(p, key.flats)}{p // 12 - 1}"
@@ -800,6 +847,8 @@ def add_sections(project: Project, args: AddSectionsArgs) -> ToolResult:
                  for k, ko in SLOT_KO.items() if beats and any(s == k for s, *_ in dressed) and (drummed[k] != "play" or k in stops)]
     if told_beat:
         summary += " · 드럼: " + ", ".join(told_beat)
+    if swell:
+        summary += f" · 후렴마다 앞에 거꾸로 커지는 소리({SWELL_TRACK})로 넘겨요"
     if seen:
         summary = " · ".join(seen) + " · " + summary
     if total > bars:

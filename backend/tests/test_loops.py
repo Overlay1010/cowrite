@@ -4,9 +4,9 @@ import pytest
 
 from app.agent.prompt import project_summary
 from app.models.project import Note, Project, Track
-from app.tools import run_tool
+from app.tools import run_tool, samples
 from app.tools.base import ToolError
-from app.tools.loops import candidates, guess_use, repeats
+from app.tools.loops import candidates, guess_use, layers, repeats
 
 ALL = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
 WHOLE = ["pre", "chorus", "second", "bridge", "outro"]
@@ -150,3 +150,66 @@ def test_thick_loop_is_turned_down_unless_volume_was_set():
     assert by(r.project)["Track 1"].volume < 100 and "낮췄어요" in r.summary
     mine = up(riff().tracks[0].notes, volume=110)
     assert by(run_tool(mine, "arrange", ask).project)["Track 1"].volume == 110
+
+
+def packed_loop(bars=8, **more):
+    """루프 팩 MIDI처럼 낮은 음 · 화음 · 빠른 윗가락이 한 트랙에 합쳐진 것"""
+    out = []
+    for b in range(bars):
+        c = CHORDS[b % 4]
+        out += [Note(pitch=c[0] - 24, start=b * 4, duration=3.5, velocity=80)]
+        out += [Note(pitch=p, start=b * 4, duration=3.5, velocity=80) for p in c]
+        out += [Note(pitch=c[i % 3] + 24, start=b * 4 + .5 + i * .5, duration=.4, velocity=84) for i in range(6)]
+    return up(out, **more)
+
+
+def test_loop_with_several_players_gets_several_sounds():
+    p = packed_loop()
+    parts = layers(p.tracks[0])
+    assert {k: len(v) for k, v in parts.items()} == {"top": 48, "mid": 24, "low": 8}
+    assert "낮은 음이 한 트랙에 합쳐져 있음" in project_summary(p)
+    # 한 악기로 친 것 · 악기를 정해 둔 것은 나누지 않는다
+    assert not layers(riff().tracks[0]) and not layers(packed_loop(name="Sad Piano").tracks[0]) and not layers(packed_loop(program_set=True).tracks[0])
+    laid = run_tool(p, "arrange", {"style": "trap", "parts": ALL})
+    t = by(laid.project)
+    mine = [t["Track 1"], t["Track 1 · 화음"], t["Track 1 · 낮은 음"]]
+    assert "3악기로 나눴어요" in laid.summary and mine[0].id == "t1" and len({x.program for x in mine}) == 3 and all(x.use == "loop" for x in mine)
+    assert mine[1].volume < mine[0].volume  # 화음이 얼굴을 묻지 않게
+    assert sorted((n.start, n.pitch) for x in mine for n in x.notes) == sorted((n.start, n.pitch) for n in p.tracks[0].notes)  # 음은 하나도 안 빠진다
+    again = run_tool(laid.project, "arrange", {"style": "trap", "parts": ALL}).project
+    assert sum(x.use == "loop" for x in again.tracks) == 3
+    one = run_tool(p, "arrange", {"style": "trap", "parts": ALL, "given": [{"track_id": "t1", "use": "loop", "one_player": True}]})
+    assert "Track 1 · 화음" not in by(one.project) and "나눴어요" not in one.summary
+
+
+def test_layers_go_through_the_song_together():
+    p = packed_loop()
+    laid = run_tool(p, "arrange", {"style": "trap", "parts": ALL}).project
+    r = run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap"})
+    t = by(r.project)
+    face, chords = t["Track 1"], t["Track 1 · 화음"]
+    guitar = next(x for n, x in t.items() if n == "Track 1 · 나일론 기타")
+    assert not bars(face, 20, 24) and bars(guitar, 20, 24) and min(n.pitch for n in guitar.notes) > 70  # 다른 악기로 바뀌는 것은 얼굴만
+    assert all(bars(chords, a, a + 4) for a in range(0, 60, 4))
+    assert bars(chords, 48, 56) == bars(chords, 12, 20) and len(bars(face, 48, 56)) > len(bars(face, 12, 20))  # 겹치는 것도 얼굴만
+
+
+VOICE_PACK = [samples.SampleInfo(id=f"v{i}", name=n, kind="lead", root=60, length=s, brightness=.5)
+              for i, (n, s) in enumerate((("Vocal One Shot 1 - C", 1.0), ("Vocal Reverse FX 2 - C", 3.0), ("FX - Feedback Reverse", 3.0)))]
+
+
+def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
+    with samples.library(VOICE_PACK):
+        r = whole(packed_loop())
+        sung = whole(song())
+    t = by(r.project)
+    for name in ("Counter", "Vox"):
+        assert not bars(t[name], 0, 12) and bars(t[name], 12, 20) and not bars(t[name], 40, 48), name  # 벌스 · 프리 · 브리지는 쉰다
+        assert t[name].use == "chords"
+    swell = t["Swell"]
+    assert swell.sample.name.startswith("Vocal Reverse") and [round(n.start + n.duration, 2) for n in swell.notes] == [48, 128, 192]  # 후렴 첫 박에 끝난다
+    vox, tune = by(sung.project)["Vox"], by(sung.project)["Track 1"]
+    assert vox.notes and not [1 for v in vox.notes for n in tune.notes if min(v.start + v.duration, n.start + n.duration) - max(v.start, n.start) > .1]  # 노래가 쉴 때만
+    plain = whole(song())
+    assert "Vox" not in by(plain.project) and "Swell" not in by(plain.project)  # 샘플팩에 없으면 안 깐다
+    assert by(plain.project)["Track 1"].notes == tune.notes  # 색깔 소리가 멜로디를 바꾸지 않는다

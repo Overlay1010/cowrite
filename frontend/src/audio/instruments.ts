@@ -284,12 +284,15 @@ const SAMPLE_RELEASE = 0.12 // 초
  * 분석 때 맞춘 크기(meta.gain)는 귀에 들리는 높이를 따지지 않아서다. 리드는 기본 악기만큼, 나머지는 샘플팩 가운데값 그대로 (2026-12-21).
  * 베이스는 낮은 음을 작게 듣는 잣대라 샘플마다 키우게 되어 예전 크기 그대로.
  */
-const MY_SAMPLE_LUFS = { lead: -30, other: -25 }
+const MY_SAMPLE_LUFS = { lead: -30, other: -25, reversed: -23 }
+
+const REVERSED = /\brev(erse|ersed)?\b/i // 거꾸로 돌린 소리는 맨 끝이 가장 커서 끝까지 잰다 (앞 3초만 재면 긴 것일수록 12dB쯤 커진다)
 
 function mySampleGain(meta: SampleMeta, buffer: AudioBuffer): number {
-  const heard = meta.kind === 'bass' ? -Infinity : bufferLoudness(buffer)
+  const reversed = REVERSED.test(meta.name)
+  const heard = meta.kind === 'bass' ? -Infinity : bufferLoudness(buffer, reversed ? buffer.duration : undefined)
   if (!Number.isFinite(heard)) return meta.gain
-  const target = meta.kind === 'lead' ? MY_SAMPLE_LUFS.lead : MY_SAMPLE_LUFS.other
+  const target = reversed ? MY_SAMPLE_LUFS.reversed : meta.kind === 'lead' ? MY_SAMPLE_LUFS.lead : MY_SAMPLE_LUFS.other
   return Math.min(4, Math.max(0.02, Math.pow(10, (target - heard) / 20))) // 한계는 분석(samples/analyze.ts)과 같게
 }
 

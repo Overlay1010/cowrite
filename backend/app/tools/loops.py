@@ -3,11 +3,15 @@
 "힙합이나 어떤 노래든 메인 루프같은게 있잖아?" · "올린 루프가 메인이 무조건 되는건아니야" (2026-12-24) → 곡마다 가린다.
 사용자가 말했거나 LLM이 정하면 그대로(given), 없으면 여기서 음 모양으로 짐작하고 어떻게 봤는지 답에 알린다.
 LLM이 정할 근거(되풀이 · 마디당 음 · 화음인지)도 여기서 재서 곡 정보에 넣는다.
+
+올린 루프 나누기(layers): 루프 팩의 MIDI는 악기 넷다섯의 음이 한 트랙에 합쳐져 있다 (Cymatics에서 스템이 있는 205개 모두). 그대로 두면 피아노 하나가
+베이스 · 화음 · 윗가락을 다 친다 — "악기구성이나 이런 퀄리티였어" (2026-12-26). 사람 루프 334개는 베이스 · 타악기 말고도 4겹(가운데값)이다.
 """
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import replace
 from math import log10
 
@@ -25,6 +29,9 @@ NAMES = ((r"vocal|vox|melod|보컬|노래|멜로디|허밍", "tune"), (r"loop|ri
 SAME = 0.75  # 두 마디의 (16분 칸, 음)이 이만큼 겹치면 되풀이
 SUNG = (55, 79, 19)  # 노래 멜로디로 볼 가운데 높이(부터 · 까지)와 가장 넓은 폭
 BREATH = 1.5  # 박. 노래는 숨 쉬는 자리가 있다
+LOW = 52  # 이 아래는 낮은 음 (sound.role_of의 베이스와 같게)
+ONE_PLAYER = re.compile(r"piano|guitar|gtr|rhodes|organ|피아노|기타|건반|오르간", re.I)
+LAYER_KO = {"top": "윗가락", "mid": "화음", "low": "낮은 음"}
 BLOCK = 1.5  # 마디에 이만큼 이하로 누르기만 하는 화음은 받쳐 주는 코드
 
 
@@ -33,6 +40,44 @@ class TrackUse(BaseModel):
 
     track_id: str
     use: Use = Field(description="loop = 메인 루프(곡의 얼굴이 되어 도는 리프 · 루프), tune = 노래 · 보컬 멜로디, chords = 받쳐 주는 코드")
+    one_player: bool = Field(default=False, description="loop만. 한 사람이 한 악기로 친 연주(피아노 · 기타 곡)라 여러 악기로 나누면 안 되면 true")
+
+
+def _apart(high: list[Note], low: list[Note]) -> float:
+    """서로 다른 때에 치는 비율"""
+    a, b = ({round(n.start * 4) for n in x} for x in (high, low))
+    return 1 - len(a & b) / len(a | b)
+
+
+def _full(notes: list[Note]) -> bool:
+    return len(notes) >= 6 and len({n.pitch for n in notes}) >= 3
+
+
+def _single(notes: list[Note]) -> float:
+    """혼자 치는 음의 비율 (치는 횟수로 세면 드문드문 나오는 화음이 묻힌다)"""
+    hits = Counter(round(n.start * 4) for n in notes)
+    return sum(k == 1 for k in hits.values()) / len(notes)
+
+
+def layers(track: Track) -> dict[str, list[Note]]:
+    """여러 악기의 음이 합쳐진 루프를 윗가락(top) · 화음(mid) · 낮은 음(low)으로. 나눌 수 없으면 빈 dict.
+    윗가락: 아래와 3반음 넘게 떨어져 거의 한 음씩, 다른 때에 치는 음들. 악기를 정해 둔 트랙과 이름이 한 악기인 트랙은 나누지 않는다."""
+    if track.is_drum or track.program or track.program_set or track.sample or ONE_PLAYER.search(track.name):
+        return {}
+    pitches = sorted({n.pitch for n in track.notes})
+    best = None
+    for a, b in zip(pitches, pitches[1:]):
+        high, below = [n for n in track.notes if n.pitch >= b], [n for n in track.notes if n.pitch < b]
+        if b - a < 3 or not _full(high) or not _full(below) or _single(high) < .8 or (apart := _apart(high, below)) < .4:
+            continue
+        if best is None or apart + min(b - a, 12) / 12 > best[0]:
+            best = apart + min(b - a, 12) / 12, high, below
+    top, rest = best[1:] if best else ([], track.notes)
+    low, mid = [n for n in rest if n.pitch < LOW], [n for n in rest if n.pitch >= LOW]
+    if len(low) < 2 or not _full(mid):
+        low, mid = [], rest
+    out = {k: v for k, v in (("top", top), ("mid", mid), ("low", low)) if v}
+    return out if len(out) > 1 else {}
 
 
 def repeats(project: Project, track: Track) -> int | None:
@@ -82,6 +127,8 @@ def shape(project: Project, track: Track) -> str:
     kind = "한 줄" if is_line(track) else "화음이 섞임"
     turn = f"{period}마디마다 되풀이" if period else "되풀이 없음"
     sure = "" if not is_line(track) or any(re.search(p, track.name, re.I) for p, _ in NAMES) else " (한 줄이라 확실하지 않음)"
+    parts = layers(track)
+    kind += f"({' · '.join(LAYER_KO[k] for k in parts)}이 한 트랙에 합쳐져 있음)" if parts else ""
     return f"{kind}, 마디에 {strokes(project, track):.0f}번 침, {turn} → 짐작: {USE_KO[guess_use(project, track)]}{sure}"
 
 
@@ -129,4 +176,4 @@ def leading(project: Project) -> list[Note]:
     return [n for t in project.tracks if t.use in ("loop", "chords") and not (project.band and t.id in project.band.tracks.values()) for n in t.notes]
 
 
-__all__ = ["TrackUse", "USE_KO", "candidates", "guess_use", "leading", "level", "pushed", "repeats", "settle", "shape", "strokes"]
+__all__ = ["LAYER_KO", "TrackUse", "USE_KO", "candidates", "guess_use", "layers", "leading", "level", "pushed", "repeats", "settle", "shape", "strokes"]

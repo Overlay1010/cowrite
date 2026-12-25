@@ -79,7 +79,9 @@ class _Band:
     def __init__(self, project: Project, chords: list[ChordSpan], kinds: list[str]):
         self.chords, self.kinds, self.n = [c for c in chords if c.root is not None], kinds, len(kinds)
         self.seed = project.id
-        lead = melody_ids(project) or {t.id for t in project.tracks if not t.is_drum}
+        lead = melody_ids(project)
+        self.sung = bool(lead)  # 노래가 있는 곡인가 (올린 루프만 있으면 아님)
+        lead = lead or {t.id for t in project.tracks if not t.is_drum}
         self.tune = [n for t in project.tracks if t.id in lead for n in t.notes]
         self.start = [b == 0 or kinds[b] != kinds[b - 1] for b in range(self.n)]  # 구간의 첫 마디
         run = 0

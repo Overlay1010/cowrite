@@ -1,6 +1,7 @@
 # 드럼 샘플
 
-[Sonic Pi](https://github.com/sonic-pi-net/sonic-pi/tree/dev/etc/samples)의 드럼 샘플 (원본: freesound.org). `clap_808` · `clap_909`만 직접 합성했다(`scripts/make_claps.py`).
+[Sonic Pi](https://github.com/sonic-pi-net/sonic-pi/tree/dev/etc/samples)의 드럼 샘플 (원본: freesound.org). `clap_808` · `clap_909`만 직접 합성했다.
+소리 파일은 저장소에 없다. `backend\compose_venv\Scripts\python scripts\get_drums.py`가 이 폴더에 채운다.
 라이선스: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) — 출처 표기 없이 자유롭게 쓰고 배포할 수 있다.
 
 General MIDI 드럼 번호와의 대응은 `src/audio/instruments.ts`의 `DRUM_SAMPLES`(스탠다드 킷)와 `KIT_SAMPLES`(파워 · 일렉트로닉 · TR-808 킷)에 있다.

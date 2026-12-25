@@ -83,7 +83,7 @@ const toms = (file: string, rates: number[], gain = 1): DrumSample[] => rates.ma
 
 /**
  * 드럼 소리 목록 (백엔드 app/tools/drums.py DRUM_SOUNDS와 같은 id · 이름, 테스트가 확인).
- * 샘플은 클랩 둘(scripts/make_claps.py로 직접 합성 — 전에는 손가락 스냅을 클랩이라고 썼다) 말고는 모두 Sonic Pi CC0. 고른 기준: 길이 · 밝기(스펙트럼 중심) · 저역 비율을 재서 비교 (docs/devlog.md v0.1-16 · 19).
+ * 샘플은 클랩 둘(scripts/get_drums.py로 직접 합성 — 전에는 손가락 스냅을 클랩이라고 썼다) 말고는 모두 Sonic Pi CC0. 고른 기준: 길이 · 밝기(스펙트럼 중심) · 저역 비율을 재서 비교 (docs/devlog.md v0.1-16 · 19).
  * 세 번째 값(크기)은 역할마다 같은 크기로 들리게 잰 값: 세기 127로 한 번 친 소리의 400ms 창 최대 K-가중 크기를 어쿠스틱 스네어 기준으로
  * ROLE_DB에 맞췄다 (키우는 쪽은 +6dB까지, 2026-11-17).
  * 같은 역할인데 스플래시가 스네어보다 4dB, 열린 햇이 3dB 커서 록에서 햇 트랙이 스네어보다 컸다. 드럼 전체 크기는 master.ts

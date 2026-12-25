@@ -20,7 +20,7 @@ from app.generate.drums import (
     KIT_STYLES, LOOP_STYLES, PART_NAMES, PARTS, SWING_GRID, DrumPlan, auto_style, drum_notes, loop_drums, perc_notes, track_part,
 )
 from app.generate.check import check
-from app.generate.melody import melody_notes
+from app.generate.melody import MelodyPlan, melody_notes
 from app.harmony.harmonize import plan_genre
 from app.models.project import Note, Project, Track
 from app.tools.base import Bar, ToolError, ToolResult
@@ -183,7 +183,8 @@ def _make(
         )
     new_id = new_track_id(project)
     name = args.name or free_name(project, default_name)
-    track = Track(id=new_id, name=name, program=plan.program, program_set=True, notes=notes)
+    use = "tune" if isinstance(plan, MelodyPlan) else None if 32 <= plan.program <= 39 else "chords"
+    track = Track(id=new_id, name=name, program=plan.program, program_set=True, use=use, notes=notes)
     # 악기를 말했으면(program) 그 악기로 — 내 샘플로 덮지 않는다
     out, mine = auto_samples(project.model_copy(update={"tracks": [*project.tracks, track]}), [new_id] if args.program is None else [],
                              getattr(args, "genre", None) or getattr(args, "style", None))

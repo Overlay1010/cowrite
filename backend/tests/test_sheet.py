@@ -63,7 +63,7 @@ def test_genres_have_their_own_groove():
     assert steps(h["Clap"], 13) == {8} and steps(h["Kick"], 12) <= steps(h["808"], 12)  # 3박 클랩, 808은 킥 자리
     assert min(b.start - a.start for a, b in zip(h["Hats"].notes, h["Hats"].notes[1:])) < .2  # 롤
     _, slow = lay("trap", song(71))
-    assert steps(slow["Clap"], 13) == {4, 12}  # 71로 적힌 트랩은 142와 같은 비트
+    assert steps(slow["Clap"], 12) == {4, 12}  # 71로 적힌 트랩은 142와 같은 비트
 
 
 @pytest.mark.parametrize("style", SHEETS)
@@ -85,7 +85,7 @@ def test_tool_lays_new_genres_with_pack_sounds():
         r = run_tool(song(84), "arrange", {"style": "rnb", "parts": [{"role": "keys", "program": 0}, {"role": "pad"}]})
     t = {x.name: x for x in k.project.tracks}
     assert "K-POP 밴드" in k.summary and k.project.chord_plan.color == "K-POP" and "sounds" not in k.data
-    assert t["Pad"].sample.name == "PAD Warm" and t["Pluck"].sample.name == "PLUCK A" and t["Bass"].sample is None  # 808은 K-POP 베이스가 아님
+    assert t["Pad"].sample.name == "PAD Warm" and t["Main Loop"].sample.name == "PLUCK A" and t["Bass"].sample is None  # 808은 K-POP 베이스가 아님
     assert t["Kick"].drum_samples[36].name == "Kick A"
     t = {x.name: x for x in r.project.tracks}
     assert t["Electric Piano"].program == 0 and t["Electric Piano"].sample is None and t["Pad"].sample  # 말한 악기는 그대로

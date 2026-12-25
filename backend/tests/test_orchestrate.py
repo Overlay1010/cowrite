@@ -93,7 +93,7 @@ def test_runs_drums_before_bass_whatever_the_order():
 def test_parts_keep_their_bars_and_existing_tracks_stay():
     song = lofi("Lead", "Drums")
     r = run_tool(song, "arrange", {"parts": [{"role": "pad"}, {"role": "bass", "bars": [5, 16]}]})
-    assert by_name(r.project, "Drums") == by_name(song, "Drums") and by_name(r.project, "Lead") == by_name(song, "Lead")
+    assert by_name(r.project, "Drums") == by_name(song, "Drums") and by_name(r.project, "Lead").notes == by_name(song, "Lead").notes
     bass = by_name(r.project, "Bass")
     assert min(n.start for n in bass.notes) >= 16 - 1e-6
     assert min(n.start for n in by_name(r.project, "Pad").notes) < 4

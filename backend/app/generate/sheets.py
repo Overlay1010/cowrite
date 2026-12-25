@@ -1,7 +1,9 @@
 """장르별 연주표 (읽는 쪽: app/generate/sheet.py, 글자의 뜻도 거기).
 
 K-POP · 힙합 · 팝 · R&B 먼저 — "팝이나 트랩 하우스가 요즘 노래아니야?? rnb도 있고" (2026-12-23).
-네 마디(A B A C)로 돌고, 모든 파트가 처음부터 끝까지 친다 (짧은 곡에서 넣고 빼지 않기). 구간은 무늬와 세기로 나눈다.
+구간 안에서는 네 마디나 여덟 마디로 돌고, 드럼은 벌스 · 프리 · 후렴이 서로 다르다 — "드럼도 그럴거 아니야 지금 약간 계속 똑같은것만 치는데" (2026-12-24):
+무늬 수(16마디에 1.3가지)는 사람 곡(1.4)과 같았는데 힙합은 모든 구간이 같은 네 마디였다. 사람 곡 169곡은 절반이 벌스와 후렴의 킥이 다르다.
+pre 줄은 프리(앞 네 마디)와 브리지(여덟 마디)가 같이 쓴다: 앞은 비우고 뒤로 갈수록 채운다. 모든 파트가 처음부터 끝까지 친다 (짧은 곡에서 넣고 빼지 않기). 구간은 무늬와 세기로 나눈다.
 볼륨은 파트마다 음원으로 뽑아 재고 맞췄다 (멜로디보다 건반 2 · 패드와 하이햇 5dB쯤 작게, 샘플팩 소리로).
 """
 
@@ -15,14 +17,17 @@ KPOP = Sheet("K-POP 밴드", kit=26, swing=.03, parts=(
     Part("Kick", "drums", "drum", low=KICK, volume=106, velocity=112, rows={
         "all": ("X...X...X...X...",) * 3 + ("X...X...X...X..o",),
         "verse": ("X.........x.....", "X......x..x.....", "X.........x.....", "X......x..x..x.."),
+        "pre": ("X...............", "X.......X.......", "X...............", "X.......X.......") + ("X...X...X...X...",) * 4,
         "stop": ("X...X...X.......",), "fill": ("X...X...X.......",)}),
     Part("Clap", "drums", "drum", low=CLAP, volume=100, velocity=104, rows={
-        "all": ("....x.......x...",), "fill": ("....x.......x.xx",), "stop": ("....x...x.......",)}),
+        "all": ("....x.......x...", "....x.......x...", "....x.......x...", "....x.......x..x"), "verse": ("....x.......x...",),
+        "pre": ("............x...", "....x.......x...") * 2 + ("....x.......x...", "....x...x...x...", "....x.......x...", "x.x.x.x.x.x.xxxx"),
+        "fill": ("....x.......x.xx", "....x..x....xxxx"), "stop": ("....x...x.......",)}),
     Part("Rim", "drums", "drum", low=RIM, volume=74, velocity=84, rows={
         "all": (".......o..o....o", ".......o..o..o..")}),
     Part("Hats", "drums", "drum", low=HAT, volume=106, velocity=92, rows={
         "all": ("xo+oxo+oxo+oxo+o",),
-        "verse": ("..x..ox...xo.ox.", "..x..ox...xo.o+."),
+        "verse": ("..x..ox...xo.ox.", "..x..ox...xo.o+."), "pre": ("..x...x...x...x.",) * 4 + ("..x.x.x...x.x.x.", "xoxoxoxoxoxoxoxo") * 2,
         "stop": ("xo+oxo+ox.......",)}),
     Part("Bass", "bass", "line", program=38, low=28, volume=96, velocity=102, sample=NOT_808, gate=.85, rows={
         "all": ("R.R-..R-.RR-..O.", "R.R-..R-.R5-.7O.", "R.R-..R-.RR-..O.", "R.R-..R-.R5-.7.>"),
@@ -40,18 +45,33 @@ KPOP = Sheet("K-POP 밴드", kit=26, swing=.03, parts=(
 # 힙합: 트랩. 킥 자리에 붙는 808, 3박 클랩, 8분 햇에 잘게 구르는 롤 (70처럼 느린 템포로 적힌 곡은 half로 두 줄씩)
 HIPHOP = Sheet("힙합 밴드", kit=25, half=True, parts=(
     Part("Kick", "drums", "drum", low=KICK, volume=104, velocity=112, rows={
-        "all": ("X.....x...x.....", "X..x......x.....", "X.....x...x.....", "X..x..x......x.."),
-        "fill": ("X..x............",), "stop": ("X..x............",)}),
-    Part("Clap", "drums", "drum", low=CLAP, volume=104, velocity=106, rows={"all": ("........x.......",)}),
+        "all": ("X.....x...x..x..", "X..x......x.....", "X.....x...x..x..", "X..x..x...x...x.",
+                "X.....x...x..x..", "X..x......x.....", "X.....x...x..x..", "X..x..x......x.x"),
+        "verse": ("X.........x.....", "X.....x.........", "X.........x.....", "X..x......x.....",
+                  "X.........x.....", "X.....x.........", "X.........x..x..", "X..x..x......x.."),
+        "pre": ("X...............", "X.........x.....", "X...............", "X.....x.........",
+                "X.....x...x.....", "X..x......x.....", "X.....x...x.....", "X..x..x...x....."),
+        "fill": ("X..x............", "X..x..x........."), "stop": ("X..x............",)}),
+    Part("Clap", "drums", "drum", low=CLAP, volume=104, velocity=106, rows={
+        "all": ("........x.......", "........x.......", "........x.......", "........x..x...."), "verse": ("........x.......",), "pre": ("........x.......",)}),
     Part("Snare", "drums", "drum", low=SNARE, volume=86, velocity=92, rows={
-        "all": ("........x.......", "........x......o"), "fill": ("........x..o.oxx",)}),
+        "all": ("........x.......", "........x......o", "........x.......", "........x.....oo"), "verse": ("........o.......", "........o......g"),
+        "pre": ("........o.......", "........x......o", "........x...o...", "........x.x.xxxx"),
+        "fill": ("........x..o.oxx", "........x.oox.xx", "........x.....rr")}),
     Part("Hats", "drums", "drum", low=HAT, volume=108, velocity=90, rows={
         "all": ("x.x.x.x.x.xrx.x.", "x.x.x.t.x.x.xrr.", "x.x.x.x.x.xrx.+.", "x.xrx.x.t.t.rrrr"),
-        "verse": ("x.x.x.x.x.x.x.x.", "x.x.x.t.x.x.x.x.", "x.x.x.x.x.x.x.x.", "x.x.x.x.x.x.rrrr")}),
+        "verse": ("x.x.x.x.x.x.x.x.", "x.x.x.t.x.x.x.x.", "x.x.x.x.x.x.x.x.", "x.x.x.x.x.x.rrrr"),
+        "pre": ("x...x...x...x...", "x...x...x...x.x.", "x.x.x.x.x.x.x.x.", "x.x.x.x.rrrr....",
+                "x.x.x.x.x.x.x.x.", "x.x.x.t.x.x.x.x.", "x.x.x.x.x.xrx.x.", "x.x.x.x.rrrr....")}),
     Part("Rim", "drums", "drum", low=RIM, volume=70, velocity=80, rows={"all": ("...o......o.....", "......o.......o.")}),
     Part("808", "bass", "line", program=38, low=28, volume=104, velocity=108, gate=.96, sample=r"808.*long|long.*808", rows={
-        "all": ("R-----R---R-----", "R--R------R---O-", "R-----R---R-----", "R--R--R------5-O"),
-        "fill": ("R--R------------",), "stop": ("R--R------------",)}),
+        "all": ("R-----R---R--R--", "R--R------R---O-", "R-----R---R--R--", "R--R--R---R---O-",
+                "R-----R---R--R--", "R--R------R---O-", "R-----R---R--R--", "R--R--R------5-O"),
+        "verse": ("R---------R-----", "R-----R-------O-", "R---------R-----", "R--R------R---O-",
+                  "R---------R-----", "R-----R-------O-", "R---------R--R--", "R--R--R------5-O"),
+        "pre": ("R---------------", "R---------R-----", "R---------------", "R-----R---------",
+                "R-----R---R-----", "R--R------R---O-", "R-----R---R-----", "R--R--R---R-----"),
+        "fill": ("R--R------------", "R--R--R---------"), "stop": ("R--R------------",)}),
     Part("Dark Keys", "keys", "chord", program=4, low=53, voice=("1", "3", "5"), volume=64, velocity=78, gate=.95, sample=r"\bkeys\b", rows={
         "all": ("x-------..x-----", "x---------------")}),
     Part("Bell", "arp", "arp", program=11, low=72, voice=("1", "3", "5"), volume=66, velocity=76, gate=1.0, pan=22, sample=r"\bbell\b", rows={
@@ -63,13 +83,15 @@ HIPHOP = Sheet("힙합 밴드", kit=25, half=True, parts=(
 # 요즘 팝: 복고풍 그루브(베이스가 옥타브로 튕기고 뮤트 기타가 사이를 채움) + 신스
 POP = Sheet("팝 밴드", kit=24, parts=(
     Part("Kick", "drums", "drum", low=KICK, volume=106, velocity=110, rows={
-        "all": ("X...X...X...X...",), "verse": ("X.....x.x.......", "X.....x.x..x...."),
+        "all": ("X...X...X...X...",) * 3 + ("X...X...X...X.x.",), "verse": ("X.....x.x.......", "X.....x.x..x...."),
+        "pre": ("X...............", "X.......X.......", "X...............", "X.......X.......") + ("X.......X.......", "X.......X.x.....") * 2,
         "fill": ("X...X...X.......",), "stop": ("X...X...X.......",)}),
     Part("Clap", "drums", "drum", low=CLAP, volume=92, velocity=100, rows={"all": ("....x.......x...",), "stop": ("....x...x.......",)}),
     Part("Snare", "drums", "drum", low=SNARE, volume=94, velocity=98, rows={
-        "all": ("....x..g.g..x...", "....x..g.g..x..g"), "fill": ("....x..g.g..xoxx",), "stop": ("....x...x.......",)}),
+        "all": ("....x..g.g..x...", "....x..g.g..x..g"), "pre": ("............x...", "....x.......x...") * 2 + ("....x.......x...", "....x..g....x.oo") * 2,
+        "fill": ("....x..g.g..xoxx", "....x..x.x..xxxx"), "stop": ("....x...x.......",)}),
     Part("Hats", "drums", "drum", low=HAT, volume=122, velocity=88, rows={
-        "all": ("xoxoxoxoxoxoxo+.",), "verse": ("x.o.x.o.x.o.x.oo", "x.o.x.o.x.o.x.+."), "stop": ("xoxoxoxox.......",)}),
+        "all": ("xoxoxoxoxoxoxo+.",), "verse": ("x.o.x.o.x.o.x.oo", "x.o.x.o.x.o.x.+."), "pre": ("x...x...x...x...",) * 4 + ("x.o.x.o.x.o.x.o.", "x.o.x.o.x.o.x.oo") * 2, "stop": ("xoxoxoxox.......",)}),
     Part("Bass", "bass", "line", program=33, low=28, volume=111, velocity=102, gate=.8, rows={
         "all": ("R.O.R.O.R.ORR.O7", "R.O.R.O.R.OR5.7>"),
         "verse": ("R--...R.R-..O.7.", "R--...R.R-.O5.7>"),
@@ -86,11 +108,14 @@ POP = Sheet("팝 밴드", kit=24, parts=(
 RNB = Sheet("R&B 밴드", kit=24, swing=.045, sounds={SNARE: "snare_soft", KICK: "kick_soft"}, parts=(
     Part("Kick", "drums", "drum", low=KICK, volume=104, velocity=108, rows={
         "all": ("X......x..x.....", "X.....x...x..x..", "X......x..x.....", "X..x...x..x....."),
-        "verse": ("X.........x.....", "X......x..x....."), "stop": ("X......x........",)}),
+        "verse": ("X.........x.....", "X......x..x....."),
+        "pre": ("X...............", "X.........x.....", "X...............", "X......x........", "X......x..x.....", "X.....x...x.....", "X......x..x.....", "X..x...x..x....."), "stop": ("X......x........",)}),
     Part("Snare", "drums", "drum", low=SNARE, volume=110, velocity=100, late=.02, rows={
-        "all": ("....x..g....x...", "....x....g..x..g"), "fill": ("....x..g....x.oo",), "stop": ("....x...........",)}),
+        "all": ("....x..g....x...", "....x....g..x..g"), "pre": ("............x...", "....x.......x...") * 2 + ("....x.......x...", "....x....g..x..g") * 2,
+        "fill": ("....x..g....x.oo", "....x..g..o.x.xx"), "stop": ("....x...........",)}),
     Part("Hats", "drums", "drum", low=HAT, volume=115, velocity=84, rows={
-        "all": ("x.oox.o.x.ooxro.", "x.o.x.oox.t.x.+."), "verse": ("x.o.x.o.x.o.x.oo", "x.o.x.o.x.o.xro.")}),
+        "all": ("x.oox.o.x.ooxro.", "x.o.x.oox.t.x.+."), "verse": ("x.o.x.o.x.o.x.oo", "x.o.x.o.x.o.xro."),
+        "pre": ("x...x...x...x...",) * 4 + ("x.o.x.o.x.o.x.o.", "x.o.x.o.x.o.xro.") * 2}),
     Part("Rim", "drums", "drum", low=RIM, volume=70, velocity=78, rows={"all": ("...o......o.....", "......o...o...o.")}),
     Part("Bass", "bass", "line", program=33, low=28, volume=112, velocity=98, gate=.95, late=.01, rows={
         "all": ("R-----.R--5-7-..", "R-----R-..5--O-.", "R-----.R--5-7-..", "R--O--.R--5-7-.>"),

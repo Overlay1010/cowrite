@@ -487,7 +487,7 @@ def melody_ids(project: Project) -> set[str]:
     한 줄 순차 진행이라 멜로디로 읽혔다 (lofi_groove에 베이스를 깔고 패드를 깔면 패드가 원래 베이스 높이로 내려옴)."""
     pitched = [t for t in project.tracks if not t.is_drum and t.notes]
     lowest = min(pitched, key=lambda t: sum(n.pitch for n in t.notes) / len(t.notes)).id if pitched else None
-    return {t.id for t in pitched if not 32 <= heard_program(t) <= 39 and _is_melody(t, lowest)}
+    return {t.id for t in pitched if (t.use == "tune" if t.use else not 32 <= heard_program(t) <= 39 and _is_melody(t, lowest))}
 
 
 SHORT = 1.0  # 박. 화음 트랙 안의 윗선율로 볼 음의 길이 (이보다 짧게 지나가는 음)

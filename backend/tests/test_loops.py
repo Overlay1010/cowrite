@@ -1,0 +1,152 @@
+"""메인 루프: 올린 것이 무엇인지 가리고, 구간마다 그대로 · 새 코드로 · 쉼 (2026-12-24)."""
+
+import pytest
+
+from app.agent.prompt import project_summary
+from app.models.project import Note, Project, Track
+from app.tools import run_tool
+from app.tools.base import ToolError
+from app.tools.loops import candidates, guess_use, repeats
+
+ALL = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
+WHOLE = ["pre", "chorus", "second", "bridge", "outro"]
+CHORDS = [(57, 60, 64), (53, 57, 60), (60, 64, 67), (55, 59, 62)]
+
+
+def up(notes, name="Track 1", **more):
+    return Project(id="lp", tempo=140, tracks=[Track(id="t1", name=name, notes=notes, **more)])
+
+
+def riff(bars=8):
+    """화음과 윗소리가 섞인 루프"""
+    out = []
+    for b in range(bars):
+        c = CHORDS[b % 4]
+        out += [Note(pitch=p, start=b * 4, duration=1.5, velocity=80) for p in c]
+        out += [Note(pitch=c[i % 3] + 12, start=b * 4 + x, duration=.5, velocity=84) for i, x in enumerate((1.5, 2, 2.5, 3.5))]
+    return up(out)
+
+
+def song(bars=8):
+    """숨 쉬는 자리가 있는 노래"""
+    line = [(69, 72, 71), (69, 67, 65), (67, 72, 76), (74, 71, 67)]
+    return up([Note(pitch=line[(b + b // 4) % 4][i], start=b * 4 + i * .75, duration=.7, velocity=88) for b in range(bars) for i in range(3)])
+
+
+def bars(t, a, z):
+    return sorted((round(n.start - a * 4, 2), n.pitch) for n in t.notes if a * 4 - .05 <= n.start < z * 4 - .05)
+
+
+def by(p):
+    return {t.name: t for t in p.tracks}
+
+
+def whole(p, **loop):
+    laid = run_tool(p, "arrange", {"style": "trap", "parts": ALL}).project
+    return run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap", **({"loop": loop} if loop else {})})
+
+
+def test_guess_from_the_notes():
+    block = up([Note(pitch=p, start=b * 4, duration=4) for b in range(8) for p in CHORDS[b % 4]])
+    assert [guess_use(p, p.tracks[0]) for p in (riff(), song(), block)] == ["loop", "tune", "chords"]
+    short = up([Note(pitch=60 + i * 3, start=b * 4 + i, duration=.5) for b in range(8) for i in range(4)])
+    assert repeats(short, short.tracks[0]) == 1 and guess_use(short, short.tracks[0]) == "loop"
+    assert "짐작: 메인 루프" in project_summary(riff()) and "확실하지 않음" in project_summary(song())
+
+
+def test_uploaded_loop_changes_instead_of_dropping_out():
+    r = whole(riff())
+    tracks = by(r.project)
+    t, guitar = tracks["Track 1"], next(x for n, x in tracks.items() if n.startswith("Track 1 · "))
+    first, starts = bars(t, 0, 8), lambda x, a, z: {s for s, _ in bars(x, a, z)}
+    for a in range(0, 60, 4):
+        assert bars(t, a, a + 4) or bars(guitar, a, a + 4)  # 통째로 비는 네 마디가 없다
+    pre = bars(t, 8, 12)
+    assert starts(t, 8, 12) <= starts(t, 0, 4) and pre != first[:len(pre)] and max(starts(t, 8, 12)) < 14  # 프리: 새 코드로
+    assert bars(t, 12, 20) == [x for x in first if not 14 <= x[0] < 16]  # 후렴: 네 마디 끝 두 박만 비었다 다시
+    assert bars(t, 32, 40) == first and bars(t, 24, 28) == bars(t, 4, 8)
+    assert guitar.program == 24 and guitar.use == "loop" and not bars(t, 20, 24) and not bars(t, 40, 48)  # 2절 앞 절반 · 브리지: 다른 악기로
+    assert bars(guitar, 20, 24) == [x for x in bars(t, 0, 4) if x[0] < 14] and starts(guitar, 40, 48) <= starts(t, 0, 8)
+    assert not bars(guitar, 0, 20) and not bars(guitar, 24, 40) and not bars(guitar, 48, 60)
+    assert 0 < len(bars(t, 28, 32)) < len(pre)  # 2절 프리: 1절과 다르게, 덜어서
+    assert set(first) < set(bars(t, 48, 56))  # 마지막 후렴: 옥타브를 겹쳐
+    assert "Main Loop" not in tracks and "Dark Keys" not in tracks  # 얼굴이 둘이 되지 않게
+    chorus = next(x for x in r.data["sections"] if x["kind"] == "chorus")
+    assert chorus["loop"] == "play" and len(chorus["chords"]) == 16 and chorus["chords"][:8] == chorus["chords"][8:]  # 반 마디마다 바뀌는 루프
+    assert "메인 루프 쉼" not in r.summary and "끝 두 박 비움" in r.summary and "loop_note" not in r.data
+
+
+def test_llm_chooses_each_turn():
+    r = whole(riff(), pre="play", chorus="rest", verse2="rest", pre2="thin", chorus2="play", bridge="rest", last="play", outro="rest", swap=[], gap=[])
+    t = by(r.project)["Track 1"]
+    assert bars(t, 8, 11) == bars(t, 0, 3) and max(s for s, _ in bars(t, 8, 12)) < 14
+    assert not bars(t, 12, 24) and bars(t, 24, 28) == bars(t, 4, 8) and not bars(t, 40, 48) and not bars(t, 56, 59)
+    assert 0 < len(bars(t, 28, 32)) < len(bars(t, 8, 12))
+    assert [s for s, _ in bars(t, 32, 40)] == [s for s, _ in bars(t, 0, 8)] == [s for s, _ in bars(t, 48, 56)]  # 1절에서 쉰 후렴도 2절에서는 친다
+    assert "after_bar 8" in r.data["loop_note"] and len([x for x in r.project.tracks if x.use == "loop"]) == 1  # 통째로 쉬는 곳이 넷
+
+
+def test_swapped_sound_is_one_track_and_stays_in_its_range():
+    r = whole(riff(), swap=["chorus", "last"], swap_to=73)  # 플루트
+    flute = [x for x in r.project.tracks if x.use == "loop" and x.id != "t1"]
+    assert len(flute) == 1 and flute[0].program == 73 and min(n.pitch for n in flute[0].notes) >= 55
+    assert bars(flute[0], 12, 20) and bars(flute[0], 48, 56) and not bars(flute[0], 32, 40)
+    again = run_tool(r.project, "add_sections", {"sections": ["bridge"], "after_bar": 40, "style": "trap", "loop": {"swap": ["bridge"], "swap_to": 73}})
+    assert len([x for x in again.project.tracks if x.use == "loop"]) == 2  # 다시 불러도 같은 트랙
+
+
+def test_said_progression_moves_the_loop():
+    laid = run_tool(riff(), "arrange", {"style": "trap", "parts": ALL}).project
+    r = run_tool(laid, "add_sections", {"sections": ["chorus"], "style": "trap", "chorus_progression": ["Dm", "Bb", "F", "C"]})
+    row = r.data["sections"][0]
+    assert row["loop"] == "vary" and row["chords"][:4] == ["Dm", "Bb", "F", "C"]
+    t = by(r.project)["Track 1"]
+    low = [p % 12 for s, p in bars(t, 8, 9) if s == 0]
+    assert set(low) <= {2, 5, 9} and [s for s, _ in bars(t, 8, 9)] == [s for s, _ in bars(t, 0, 1)]
+
+
+def test_what_was_said_wins_and_is_told():
+    r = run_tool(song(), "arrange", {"style": "trap", "parts": ALL, "given": [{"track_id": "t1", "use": "loop"}]})
+    assert "메인 루프로 봤어요" in r.summary and r.data["given"] and "Main Loop" not in by(r.project)
+    r = run_tool(song(), "arrange", {"style": "trap", "parts": ALL})
+    assert "노래 멜로디로 봤어요" in r.summary and "Main Loop" in by(r.project) and not candidates(r.project)
+    with pytest.raises(ToolError):
+        run_tool(song(), "arrange", {"parts": ALL, "given": [{"track_id": "t9", "use": "loop"}]})
+
+
+@pytest.mark.parametrize("style", ["trap", "pop", "kpop", "rnb"])
+def test_app_writes_one_hook_for_the_song(style):
+    p = run_tool(song(), "arrange", {"style": style, "parts": ALL, "progression": ["Am", "F", "C", "G"]}).project
+    q = run_tool(p, "add_sections", {"sections": WHOLE, "style": style}).project
+    hook, tune = by(q)["Main Loop"], by(q)["Track 1"]
+    rhythm = lambda a, z: {round(s * 8) for s, _ in bars(hook, a, z)}
+    assert rhythm(0, 2) and rhythm(0, 2) == rhythm(12, 14) == rhythm(48, 50) == rhythm(8, 10)
+    other = next(x for n, x in by(q).items() if n.startswith("Main Loop · "))
+    assert bars(other, 20, 24) and bars(other, 40, 48) and not bars(hook, 20, 24) and 0 < len(bars(hook, 28, 32)) < len(bars(hook, 8, 12)) and set(bars(hook, 12, 20)) < set(bars(hook, 48, 56))
+    assert len({n.pitch for n in hook.notes}) >= 3
+    rub = sum(max(0, min(a.start + a.duration, b.start + b.duration) - max(a.start, b.start)) for a in hook.notes for b in tune.notes if (a.pitch - b.pitch) % 12 in (1, 11))
+    assert rub < 1
+
+
+def test_only_asked_parts_get_a_hook():
+    assert "Main Loop" not in by(run_tool(song(), "arrange", {"style": "trap", "parts": ALL[:2]}).project)
+
+
+def test_band_follows_a_loop_that_comes_in_early():
+    """루프가 4박째에 다음 코드로 먼저 넘어가면 808 · 패드도 거기서 바뀐다 (마디선까지 기다려 반음으로 부딪혔다)."""
+    notes = []
+    for b in range(0, 8, 2):
+        for low, start, held in ((50, b * 4, 3), (51, b * 4 + 3, 5)):  # Dm은 세 박, Eb은 한 박 먼저
+            notes += [Note(pitch=p, start=start, duration=held) for p in (low, low + (3 if low == 50 else 4), low + 7)]
+        notes += [Note(pitch=74, start=b * 4 + x, duration=.4) for x in (1, 1.5, 2)] + [Note(pitch=79, start=b * 4 + 4 + x, duration=.4) for x in (0, .5, 1, 2)]
+    q = run_tool(up(notes), "arrange", {"style": "trap", "parts": ALL, "given": [{"track_id": "t1", "use": "loop"}]}).project
+    early = [n for t in ("808", "Pad") for n in by(q)[t].notes if n.start < 4 - .05 and n.start + n.duration > 3.2]
+    assert early and all(n.pitch % 12 in (3, 10) and n.start >= 2.9 for n in early)
+
+
+def test_thick_loop_is_turned_down_unless_volume_was_set():
+    ask = {"style": "trap", "parts": ALL, "given": [{"track_id": "t1", "use": "loop"}]}
+    r = run_tool(riff(), "arrange", ask)
+    assert by(r.project)["Track 1"].volume < 100 and "낮췄어요" in r.summary
+    mine = up(riff().tracks[0].notes, volume=110)
+    assert by(run_tool(mine, "arrange", ask).project)["Track 1"].volume == 110

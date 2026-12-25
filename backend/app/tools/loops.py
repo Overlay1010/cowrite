@@ -1,0 +1,132 @@
+"""올린 트랙이 곡에서 무엇인지: 메인 루프(loop) · 노래 멜로디(tune) · 받쳐 주는 코드(chords).
+
+"힙합이나 어떤 노래든 메인 루프같은게 있잖아?" · "올린 루프가 메인이 무조건 되는건아니야" (2026-12-24) → 곡마다 가린다.
+사용자가 말했거나 LLM이 정하면 그대로(given), 없으면 여기서 음 모양으로 짐작하고 어떻게 봤는지 답에 알린다.
+LLM이 정할 근거(되풀이 · 마디당 음 · 화음인지)도 여기서 재서 곡 정보에 넣는다.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+from math import log10
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.harmony import ChordSpan
+from app.harmony.analyze import is_line
+from app.harmony.reharm import INTERVALS
+from app.models.project import Note, Project, Track, Use
+from app.models.sound import role_of
+from app.tools.base import ToolError
+
+USE_KO = {"loop": "메인 루프", "tune": "노래 멜로디", "chords": "받쳐 주는 코드"}
+NAMES = ((r"vocal|vox|melod|보컬|노래|멜로디|허밍", "tune"), (r"loop|riff|hook|루프|리프", "loop"), (r"chord|pad|코드|화음|패드", "chords"))
+SAME = 0.75  # 두 마디의 (16분 칸, 음)이 이만큼 겹치면 되풀이
+SUNG = (55, 79, 19)  # 노래 멜로디로 볼 가운데 높이(부터 · 까지)와 가장 넓은 폭
+BREATH = 1.5  # 박. 노래는 숨 쉬는 자리가 있다
+BLOCK = 1.5  # 마디에 이만큼 이하로 누르기만 하는 화음은 받쳐 주는 코드
+
+
+class TrackUse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    track_id: str
+    use: Use = Field(description="loop = 메인 루프(곡의 얼굴이 되어 도는 리프 · 루프), tune = 노래 · 보컬 멜로디, chords = 받쳐 주는 코드")
+
+
+def repeats(project: Project, track: Track) -> int | None:
+    """몇 마디마다 되풀이하나 (1 · 2 · 4 · 8). 되풀이하지 않으면 None."""
+    bpb = project.beats_per_bar
+    bars: list[set] = [set() for _ in range(project.bar_count)]
+    for n in track.notes:
+        b = min(len(bars) - 1, int((n.start + 0.1) // bpb))
+        bars[b].add((round((n.start - b * bpb) * 4), n.pitch))
+    for period in (1, 2, 4, 8):
+        pairs = [(a, b) for a, b in zip(bars, bars[period:]) if a or b]
+        if pairs and sum(2 * len(a & b) / (len(a) + len(b)) >= SAME for a, b in pairs) >= SAME * len(pairs):
+            return period
+    return None
+
+
+def strokes(project: Project, track: Track) -> float:
+    """마디마다 치는 횟수 (같이 누른 음은 한 번)"""
+    return len({round(n.start * 4) for n in track.notes}) / max(1, project.bar_count)
+
+
+def guess_use(project: Project, track: Track) -> Use:
+    for pattern, use in NAMES:
+        if re.search(pattern, track.name, re.I):
+            return use  # type: ignore[return-value]
+    if not is_line(track):
+        return "chords" if strokes(project, track) <= BLOCK else "loop"
+    # 이름을 가린 사람 곡(Lakh 1,200개 파일)에서 보컬 멜로디의 73%를 노래로 보지만 한 줄 반주도 54%를 노래로 본다 — 음 모양만으로는
+    # 못 가른다. 그래서 shape가 "확실하지 않음"이라고 알리고, LLM이 부탁한 말을 보고 정한다
+    pitches, starts = sorted(n.pitch for n in track.notes), sorted(n.start for n in track.notes)
+    sung = SUNG[0] <= pitches[len(pitches) // 2] <= SUNG[1] and pitches[-1] - pitches[0] <= SUNG[2]
+    breath = any(b - a >= BREATH for a, b in zip(starts, starts[1:]))
+    return "tune" if sung and breath and (repeats(project, track) or 9) > 2 else "loop"
+
+
+def candidates(project: Project) -> list[Track]:
+    """무엇인지 아직 안 정한 트랙: 드럼 · 베이스 · 앱이 깐 밴드 말고."""
+    band = set(project.band.tracks.values()) if project.band else set()
+    return [t for t in project.tracks if not t.is_drum and t.notes and t.use is None and t.id not in band and role_of(t) != "bass"]
+
+
+def shape(project: Project, track: Track) -> str:
+    """LLM이 보고 정할 근거 한 줄"""
+    if track.use:
+        return f"정한 것: {USE_KO[track.use]}"
+    period = repeats(project, track)
+    kind = "한 줄" if is_line(track) else "화음이 섞임"
+    turn = f"{period}마디마다 되풀이" if period else "되풀이 없음"
+    sure = "" if not is_line(track) or any(re.search(p, track.name, re.I) for p, _ in NAMES) else " (한 줄이라 확실하지 않음)"
+    return f"{kind}, 마디에 {strokes(project, track):.0f}번 침, {turn} → 짐작: {USE_KO[guess_use(project, track)]}{sure}"
+
+
+def settle(project: Project, given: list[TrackUse] | None, guess: bool) -> tuple[Project, list[str]]:
+    """트랙에 쓰임을 적는다: 말한 것(given) 먼저, guess면 남은 것도 짐작해서. (곡, 이번에 정한 것의 말)"""
+    known = {t.id: t for t in project.tracks}
+    use: dict[str, Use] = {}
+    for g in given or []:
+        if g.track_id not in known or known[g.track_id].is_drum:
+            raise ToolError(f"given의 {g.track_id}는 음이 있는 트랙이 아니에요. 트랙 id를 확인해 주세요.", code="track_not_found")
+        use[g.track_id] = g.use
+    if guess:
+        use |= {t.id: guess_use(project, t) for t in candidates(project) if t.id not in use}
+    fresh = {i: u for i, u in use.items() if known[i].use != u}
+    out = project.model_copy(update={"tracks": [t.model_copy(update={"use": use[t.id]}) if t.id in use else t for t in project.tracks]})
+    return out, [f"'{known[i].name}' 트랙은 {USE_KO[u]}로 봤어요" for i, u in fresh.items()]
+
+
+def pushed(chords: list[ChordSpan], notes: list[Note]) -> list[ChordSpan]:
+    """루프가 다음 코드를 한 박 안쪽으로 먼저 치고 넘어가는 자리에서는 코드도 거기서 바뀐다. 마디선에서 바뀐다고 보면 루프는 이미 Eb인데
+    밴드는 D에 머물러 반음으로 부딪혔다 (Cymatics Astroworld: 8마디에 808 17박 · 패드 24박)."""
+    out = [replace(c) for c in chords]
+    for a, b in zip(out, out[1:]):
+        if a.root is None or b.root is None or a.root == b.root or abs(a.end - b.start) > 1e-6:
+            continue
+        tones = lambda c: {(c.root + i) % 12 for i in INTERVALS.get(c.quality, (0, 4, 7))}  # noqa: E731
+        held = [n for n in notes if b.start - 1.05 <= n.start <= b.start - .2 and n.start + n.duration >= b.start + .5]
+        new = [n for n in held if n.pitch % 12 in tones(b) - tones(a)]
+        if new and all(n.pitch % 12 in tones(b) for n in held) and min(n.start for n in new) > a.start + .5:
+            a.end = b.start = round(min(n.start for n in new) * 4) / 4
+    return out
+
+
+def level(track: Track) -> int:
+    """화음이 섞인 루프의 볼륨: 겹쳐 울리는 음 수만큼 낮춘다 (노래보다 2dB쯤 크게). 여섯 음을 겹친 루프가 드럼보다 3dB, 노래 자리보다 7dB 컸다.
+    볼륨을 바꾼 트랙(100이 아님)은 그대로."""
+    edges = sorted({x for n in track.notes for x in (n.start, n.start + n.duration)})
+    heard = sum(b - a for a, b in zip(edges, edges[1:]) if any(n.start < b - 1e-6 and n.start + n.duration > a + 1e-6 for n in track.notes))
+    voices = sum(n.duration for n in track.notes) / heard if heard else 1.0
+    return track.volume if track.volume != 100 else min(100, round(100 * 10 ** ((2 - 10 * log10(max(1.0, voices))) / 40)))
+
+
+def leading(project: Project) -> list[Note]:
+    """코드를 이끄는 트랙(메인 루프 · 받쳐 주는 코드)의 음"""
+    return [n for t in project.tracks if t.use in ("loop", "chords") and not (project.band and t.id in project.band.tracks.values()) for n in t.notes]
+
+
+__all__ = ["TrackUse", "USE_KO", "candidates", "guess_use", "leading", "level", "pushed", "repeats", "settle", "shape", "strokes"]

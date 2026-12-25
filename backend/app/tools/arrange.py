@@ -30,16 +30,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.arrange.build import LONG, develop, levels, spans
 from app.arrange.read import read_song
 from app.arrange.review import CLASH_LIMIT, OVERLAP, review as run
-from app.generate import funk, jpop, sheet
+from app.generate import funk, jpop, riff, sheet
 from app.generate.chords import GENRE_COMP, follow
 from app.generate.jpop import SHORT, describe, sections
 from app.generate.sheets import SHEETS
 from app.harmony import ChordSpan
-from app.harmony.analyze import melody_ids
-from app.harmony.harmonize import plan_genre
+from app.harmony.analyze import is_line, melody_ids
+from app.harmony.harmonize import plan_genre, song_chords
 from app.models.project import BandPlan, Project, SampleRef
 from app.models.sound import role_of
 from app.tools.base import Bar, ToolError, ToolResult
+from app.tools.loops import TrackUse, leading, pushed, settle
+from app.tools.loops import level as loop_level
 from app.tools.samples import auto_samples, current_library, recommend
 from app.tools.sounds import sound_rows
 from app.tools.tracks import MAX_TRACKS
@@ -111,6 +113,9 @@ class ArrangeArgs(BaseModel):
         default=None, min_length=1, max_length=16, description='사용자가 말한 코드 진행. 없으면 비워 둬 — 곡의 코드를 따른다')
     bars_per_chord: Literal[0.5, 1, 2, 4] = Field(default=1, description="progression에서 한 코드의 마디 수")
     lift: list[LiftPlan] | None = Field(default=None, max_length=4, description="더 꽉 차게 · 덜어 내게 할 구간. 말이 없으면 비워 둬")
+    given: list[TrackUse] | None = Field(
+        default=None, max_length=8, description="곡에 이미 있는 트랙이 무엇인지 (드럼 · 베이스 말고). 사용자가 한 말이 먼저, 없으면 곡 정보의 음 모양을 보고 정한다. "
+        "메인 루프가 없는 곡이면 밴드(kpop · trap · pop · rnb)가 메인 루프를 새로 짓는다")
 
 
 def review(project: Project, new_ids: set[str], wanted: list):  # noqa: ANN201
@@ -379,10 +384,15 @@ BAND_NOTE = ("이 밴드는 소리 · 크기 · 좌우 자리까지 정해서 �
              "답에는 편성과 구간을 한두 문장으로")
 
 
+LOOP_TRACK = "Main Loop"
+
+
 def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs) -> Project:
     """요즘 장르는 소리가 장르를 정한다(808 · 신스): 샘플팩이 있으면 연주표에 적은 이름 모양 안에서 고른다. 악기를 말한 파트는 그대로."""
     said = {p.role for p in args.parts if p.program is not None}
     wish = {p.name: p.sample for p in SHEETS[args.style].parts if p.sample and p.role not in said}  # type: ignore[index]
+    if "arp" not in said and riff.VOICES[args.style].sample:  # type: ignore[index]
+        wish[LOOP_TRACK] = riff.VOICES[args.style].sample  # type: ignore[index]
     out, _ = auto_samples(project, [t.id for t in project.tracks if t.id in ids and t.is_drum], args.style)
     tracks = []
     for t in out.tracks:
@@ -399,12 +409,14 @@ def band_mark(project: Project, ids: list[str]) -> str:
     return hashlib.sha1(json.dumps(notes).encode()).hexdigest()[:12]
 
 
-def continue_band(project: Project, kinds: list[str], chords: list[ChordSpan], start: float, end: float, gain: float = 1.0) -> Project:
-    """곡을 깐 밴드가 start~end박을 kinds(곡 처음부터 마디마다)대로 친다. 그 자리에 있던 밴드 연주는 바뀐다. 지운 트랙은 다시 만들지 않는다."""
+def continue_band(project: Project, kinds: list[str], chords: list[ChordSpan], start: float, end: float, gain: float = 1.0, loop: bool = True) -> Project:
+    """곡을 깐 밴드가 start~end박을 kinds(곡 처음부터 마디마다)대로 친다. loop가 False면 앱이 지은 메인 루프는 쉰다. 그 자리에 있던 밴드 연주는 바뀐다. 지운 트랙은 다시 만들지 않는다."""
     plan = project.band
     assert plan is not None
     others = project.model_copy(update={"tracks": [t for t in project.tracks if t.id not in plan.tracks.values()]})
     made = {t.name: t for t in BANDS[plan.style][1](others, chords, kinds, [r for r in ROLES if r != "melody"], lambda: "x")}
+    if plan.riff:
+        made[LOOP_TRACK] = riff.play(plan.style, plan.riff if loop else [], others, chords, kinds, "x")
     mine = {i: made[name] for name, i in plan.tracks.items() if name in made}
     inside = lambda n: start - 0.05 <= n.start < end - 0.05
     here, rest = [], {}
@@ -469,6 +481,7 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         return None
     if not any(c.root is not None for c in chords):
         return None
+    chords = pushed(chords, leading(project))
     kinds = sections(project, bars)
     if bars >= SHORT and set(kinds) == {"chorus"} and (level := levels(project, bars)):  # 높낮이가 고른 긴 곡: 앞은 덜고 뒤로 갈수록 채운다
         kinds = ["verse" if x < 2 else "pre" if x < 3 else "chorus" for x in level]
@@ -477,9 +490,17 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
             kinds[b] = "chorus" if lf.energy == "higher" else "verse"
     used = {t.id for t in project.tracks}
     free = (f"t{i}" for i in range(1, 999) if f"t{i}" not in used)
-    rows, new, done = [], [], []
+    rows, new, done, tune, skipped = [], [], [], [], []
+    loops = [t for t in project.tracks if t.use == "loop"]
+    whole = {"drums", "bass"} <= {p.role for p in args.parts}
     for part in sorted(args.parts, key=lambda p: ROLES.index(p.role)):
+        if loops and whole and part.program is None and (part.role == "arp" or part.role == "keys" and args.style in SHEETS and not all(is_line(t) for t in loops)):
+            skipped.append(ROLE_KO[part.role])  # 올린 루프가 이미 그 자리에서 친다 — 얼굴 둘이 다투지 않게
+            continue
         tracks = band(project, chords, kinds, [part.role], lambda: next(free))
+        if part.role == "arp" and args.style in SHEETS and part.program is None and not loops:
+            tune = riff.compose(args.style, project, chords, kinds, song_chords(project).key)  # type: ignore[arg-type]
+            tracks = [*(tracks if args.style == "pop" else []), riff.play(args.style, tune, project, chords, kinds, next(free))]  # 팝의 커팅 기타는 가락이 아니라 그루브
         if part.program is not None and part.role != "drums" and part.program not in {t.program for t in tracks if t.name != solo.get(part.role)}:
             kept = solo.get(part.role)  # 악기를 말한 파트는 그 악기로
             tracks = [t.model_copy(update={"program": part.program}) for t in tracks if not kept or t.name == kept]
@@ -495,7 +516,8 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         return None
     if len(project.tracks) + len(new) > MAX_TRACKS:
         raise ToolError(f"트랙이 {MAX_TRACKS}개를 넘어요. 쓰지 않는 트랙을 지우고 다시 해 주세요.", code="too_many_tracks")
-    out = project.model_copy(update={"tracks": [*project.tracks, *new]})
+    quiet = {t.id: loop_level(t) for t in loops if whole and loop_level(t) != t.volume}
+    out = project.model_copy(update={"tracks": [*(t.model_copy(update={"volume": quiet[t.id]}) if t.id in quiet else t for t in project.tracks), *new]})
     ids = {t.id for t in new}
     if args.style in SHEETS:
         out = _pack_sounds(out, ids, args)
@@ -503,14 +525,17 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
     laid = {t.name: t.id for t in new}
     if project.band and project.band.style == args.style:
         laid = {**project.band.tracks, **laid}
-    out = out.model_copy(update={"band": BandPlan(style=args.style, tracks=laid, mark=band_mark(out, list(laid.values())),  # type: ignore[arg-type]
+    out = out.model_copy(update={"band": BandPlan(style=args.style, tracks=laid, riff=tune or (project.band.riff if project.band else []), mark=band_mark(out, list(laid.values())),  # type: ignore[arg-type]
                                                   chords=[(c.start, c.end, c.name) for c in chords if c.root is not None])})
     # 밴드는 일부러 겹쳐 친다(기타 둘 · 스트링과 호른) — 음역 겹침은 문제로 세지 않는다
     report = replace(report, overlaps=[], problems=[x for x in report.problems if x not in report.overlaps])
     tail = "점검: 크게 부딪히는 곳 없음" if not report.problems else "점검에서 걸린 것: " + " / ".join(report.problems)
     return ToolResult(
         project=out, changed_notes=sum(len(t.notes) for t in new), changed_settings=True,
-        summary=f"{title}로 깔았어요: {', '.join(t.name for t in new)} · {describe(kinds)}{f' · {fixed}' if fixed else ''}. {tail}",
+        summary=f"{title}로 깔았어요: {', '.join(t.name for t in new)} · {describe(kinds)}"
+                + (f" · 메인 루프({LOOP_TRACK})를 새로 지었어요" if tune else "")
+                + "".join(f" · 화음이 겹쳐 큰 '{t.name}' 볼륨을 {t.volume} → {quiet[t.id]}로 낮췄어요" for t in loops if t.id in quiet)
+                + (f" · 메인 루프가 치는 자리라 {' · '.join(skipped)}는 뺐어요" if skipped else "") + f"{f' · {fixed}' if fixed else ''}. {tail}",
         data={"parts": [{k: v for k, v in r.items() if k != "tracks"} for r in rows], "sections": describe(kinds), "review": _review_for_llm(report), "note": BAND_NOTE},
         view={"arrange": {"style": title, "progression": args.progression, "parts": rows,
                           "lift": [{"bars": list(lf.bars), "energy": lf.energy} for lf in args.lift or []],
@@ -519,6 +544,15 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
 
 
 def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
+    song, seen = settle(project, args.given, guess=True)
+    done = _arrange(song, args)
+    if not seen:
+        return done
+    data = {**(done.data or {}), "given": seen, "tell": "올린 트랙을 무엇으로 봤는지 답에 한 문장으로 말하고, 다르면 말해 달라고 해 줘"}
+    return done.model_copy(update={"summary": f"{done.summary} · {' · '.join(seen)}", "data": data})
+
+
+def _arrange(project: Project, args: ArrangeArgs) -> ToolResult:
     for lf in args.lift or []:
         if lf.bars[0] > lf.bars[1]:
             raise ToolError("lift의 bars는 [시작, 끝] 순서여야 해요.", code="invalid_args")

@@ -31,7 +31,7 @@ def test_the_same_band_plays_the_whole_song(style):
     r = run_tool(p, "add_sections", {"sections": WHOLE, "style": style})
     q, sec = r.project, by(r.project)
     assert [x.kind for x in q.song_form] == ["verse", "pre", "chorus"] * 2 + ["bridge", "chorus", "outro"] and q.bar_count == 60
-    assert [(t.id, t.name, t.program, t.sample) for t in q.tracks] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
+    assert [(t.id, t.name, t.program, t.sample) for t in q.tracks if not t.name.startswith("Main Loop · ")] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
     assert "부르지 마" in r.data["next"] and "벌스답게 덜고" in r.summary
     low = "808" if style == "trap" else "Bass"
     for name in ("Kick", low):
@@ -39,7 +39,7 @@ def test_the_same_band_plays_the_whole_song(style):
             assert all(bar(sec[name], x, x + 1) for x in range(a, b)), (name, a)
     beats = lambda name, a, b: {round((n.start % 4) * 4) for n in bar(sec[name], a, b)}
     assert any(beats(n, 0, 8) != beats(n, 12, 20) or len(bar(sec[n], 0, 8)) != len(bar(sec[n], 12, 20)) for n in ("Kick", "Hats", low))
-    for t in q.tracks:
+    for t in (t for t in q.tracks if t.name not in ("Main Loop", "Hats", "Drum FX")):  # 이 셋은 마지막 후렴에서 더 채운다
         first, last = bar(t, 12, 20), bar(t, 48, 56)
         assert [n.pitch for n in first] == [n.pitch for n in last] and all(abs(x.start + 144 - y.start) < .01 for x, y in zip(first, last)), t.name  # 마지막 후렴은 앞 후렴 그대로
     assert bar(sec["Melody"], 12, 20) and bar(sec["Melody"], 0, 8) == by(p)["Melody"].notes
@@ -73,7 +73,7 @@ def test_what_was_said_about_a_part_wins():
 def test_new_melody_comes_with_the_band():
     r = run_tool(Project(id="new", tempo=124), "arrange", {"style": "kpop", "progression": ["F", "G", "Em", "Am"], "parts": [{"role": "melody", "bars": [1, 8]}, *ALL]})
     t = by(r.project)
-    assert "K-POP 밴드" in r.summary and {"House Piano", "Pluck", "Kick"} <= set(t) and r.project.band.style == "kpop"
+    assert "K-POP 밴드" in r.summary and {"House Piano", "Main Loop", "Kick"} <= set(t) and r.project.band.style == "kpop"
     assert {x["role"] for x in r.data["parts"]} == {"melody", "drums", "bass", "keys", "arp", "pad"}
 
 
@@ -81,3 +81,27 @@ def test_flat_long_song_still_grows():
     """멜로디 높낮이가 고른 긴 곡도 앞은 덜고 뒤로 갈수록 채운다"""
     t = by(loop(bars=32))
     assert len(bar(t["Kick"], 0, 8)) < len(bar(t["Kick"], 24, 32))
+
+
+def test_every_section_has_its_own_drums():
+    """"드럼도 그럴거 아니야 지금 약간 계속 똑같은것만 치는데" (2026-12-24)"""
+    for style in ("trap", "kpop", "pop", "rnb"):
+        q = by(run_tool(loop(style), "add_sections", {"sections": WHOLE, "style": style}).project)
+        kick, hats = q["Kick"], q["Hats"]
+        cells = lambda t, a, b: tuple(sorted((round((n.start - a * 4) * 4), n.pitch) for n in bar(t, a, b)))  # noqa: E731
+        assert len({cells(kick, a, a + 4) for a in (0, 8, 12, 40)}) == 4, style  # 벌스 · 프리 · 후렴 · 브리지
+        assert not bar(kick, 28, 32) and bar(kick, 8, 12)  # 2절 프리는 1절과 다르게: 킥 없이
+        assert not any(23.5 * 4 - .05 <= n.start < 24 * 4 - .05 for t in q.values() if t.is_drum for n in t.notes)  # 2절 벌스: 두 박 멈췄다
+        assert bar(kick, 24, 25) and cells(kick, 12, 19) == cells(kick, 48, 55)
+        assert len(bar(kick, 40, 44)) < len(bar(kick, 44, 48)) and bar(hats, 40, 44)  # 브리지는 비었다가 찬다
+        if style != "kpop":  # K-POP 후렴은 처음부터 뒷박이 오픈햇
+            assert sum(n.pitch == 46 for n in bar(hats, 48, 56)) > sum(n.pitch == 46 for n in bar(hats, 12, 20))
+
+
+def test_llm_chooses_the_beat_too():
+    r = run_tool(loop("trap"), "add_sections", {"sections": WHOLE, "style": "trap", "beat": {"pre2": "play", "bridge": "rest", "last": "play", "outro": "play", "gap": ["chorus"]}})
+    q = by(r.project)
+    starts = lambda t, a, b: [round(n.start - a * 4, 1) for n in bar(t, a, b)]  # noqa: E731
+    assert starts(q["Kick"], 28, 32) == starts(q["Kick"], 8, 12) and starts(q["Hats"], 48, 56) == starts(q["Hats"], 32, 40)
+    assert not any(bar(t, 40, 48) for t in q.values() if t.is_drum) and not bar(q["Hats"], 15.5, 16) and bar(q["Hats"], 23.5, 24)
+    assert "후렴 끝 두 박 멈춤" in r.summary and "브리지 앞 절반 쉼" in r.summary

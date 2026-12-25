@@ -38,6 +38,9 @@ class AudioClip(BaseModel):
     end: float = Field(gt=0, description="곡에서 끝 박")
 
 
+Use = Literal["loop", "tune", "chords"]
+
+
 class Track(BaseModel):
     id: str
     name: str
@@ -63,6 +66,7 @@ class Track(BaseModel):
         default=None,
         description="멜로디 트랙만: 악기 대신 쓰는 내 샘플. 샘플이 없는 곳(다른 브라우저 · MIDI 내보내기)에서는 program 악기로 들린다",
     )
+    use: Use | None = Field(default=None, description="곡에서 무엇인지: loop 메인 루프 · tune 노래 멜로디 · chords 받쳐 주는 코드 (app/tools/loops.py). 아직 안 정했으면 None")
     notes: list[Note] = Field(default_factory=list)
 
     @property
@@ -105,6 +109,7 @@ class BandPlan(BaseModel):
     style: str
     tracks: dict[str, str] = Field(description="밴드 안의 이름 → 트랙 id")
     chords: list[tuple[float, float, str]] = Field(description="깔 때 따라간 코드 (시작 박, 끝 박, 이름)")
+    riff: list[tuple[int, int, int]] = Field(default_factory=list, description="앱이 지은 메인 루프 (칸, 누르는 칸, 음). app/generate/riff.py")
     mark: str = Field(description="깐 음표의 지문 — 그대로면 사용자가 고치지 않은 연주")
 
 

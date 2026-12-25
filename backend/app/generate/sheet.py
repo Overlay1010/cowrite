@@ -87,7 +87,10 @@ class _Player:
             normal = rows.get(kind, rows.get("all", ()))
             mine = rows.get(self.section(b), normal) if normal else normal
             for half in range(self.squeeze if mine else 0):
-                row = mine[(self.z.into[b] * self.squeeze + half) % len(mine)]
+                turn = self.z.into[b] * self.squeeze + half
+                if mine is not normal:  # 필인 · 멈춤은 나올 때마다 다음 줄로
+                    turn = sum(self.z.start[:b + 1]) + self.z.into[b] // 8
+                row = mine[turn % len(mine)]
                 for i, ch in enumerate(row):
                     if ch in ".-":
                         continue
@@ -133,7 +136,10 @@ class _Player:
                     low = _near(c.root, part.low)  # type: ignore[arg-type]
                     pc = tone(c, ch)
                     p = low + 12 if ch == "O" else _near(pc if pc is not None else tone(c, "5"), low)  # type: ignore[arg-type]
-                out.append(_note(p, t, length, v(weight)))
+                turn = next((x for x in z.chords if t + .3 < x.start < t + length - .2 and x.root != c.root), None)
+                out.append(_note(p, t, turn.start - t if turn else length, v(weight)))
+                if turn:  # 누르는 동안 코드가 바뀌면(루프가 당겨 치는 곡) 새 근음을 다시 친다
+                    out.append(_note(_near(turn.root, part.low), turn.start, t + length - turn.start, v(weight)))
                 continue
             if part.answer and any(m.start < t + length and m.start + m.duration > t + 0.05 for m in z.tune):
                 continue

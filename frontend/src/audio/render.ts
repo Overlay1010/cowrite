@@ -3,7 +3,7 @@ import type { Project, Track } from '../api/types'
 import { createVoice, playEvents } from './instruments'
 import { useSamples } from '../samples/library'
 import { createMaster, once } from './master'
-import { trackFx } from './mix'
+import { createPanner, createRoom, trackFx } from './mix'
 
 // 음원 내보내기: 재생과 같은 악기 · 볼륨 · 팬 · 효과로 곡을 오프라인(실시간보다 빠르게)으로 녹음한다.
 // 결과는 WAV. 다른 형식(MP3 등)은 이 WAV를 서버에서 ffmpeg로 바꾼다 (api/client.ts convertAudio).
@@ -42,12 +42,13 @@ async function renderOnce(project: Project, tracks: Track[], seconds: number, bp
     transport.timeSignature = [project.time_signature[0], project.time_signature[1]]
     const ticks = (beats: number) => `${Math.round(beats * transport.PPQ)}i`
     const master = createMaster()
+    const room = createRoom(master)
     const voices = tracks.map((track) => {
       const voice = createVoice(track, project.tempo)
-      const panner = new Tone.Panner(Math.max(-1, Math.min(1, track.pan / 64))).connect(master)
+      const panner = createPanner(Math.max(-1, Math.min(1, track.pan / 64))).connect(master)
       const fader = new Tone.Volume(faderDb(track.volume)).connect(panner)
       const fx = trackFx(track, project, fader)
-      if (fx) panner.channelCount = 2 // Tone.Panner는 한 채널로 합쳐 받아서, 넓힌 패드가 다시 가운데로 모였다
+      room.send(track, panner)
       voice.output.connect(fx?.input ?? fader)
       for (const n of playEvents(track, bpb)) {
         transport.schedule(once((time) => voice.play(n.pitch, ticks(n.duration), time, n.velocity, n.start)), ticks(n.start))
@@ -56,7 +57,7 @@ async function renderOnce(project: Project, tracks: Track[], seconds: number, bp
       return { track, voice, ready: [voice.ready, fx?.ready] }
     })
     // 샘플 · 잔향을 다 불러온 뒤 시작 (Offline은 이 함수가 끝날 때까지 기다린다)
-    await Promise.all(voices.flatMap((v) => v.ready))
+    await Promise.all([room.ready, ...voices.flatMap((v) => v.ready)])
     missing.push(...voices.filter((v) => v.voice.fallback).map((v) => v.track.name))
     if (!missing.length) transport.start(0) // 여기서 던지면 Tone이 오프라인 공간에 갇힌다
   }, seconds, 2, SAMPLE_RATE)

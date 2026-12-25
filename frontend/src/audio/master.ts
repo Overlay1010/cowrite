@@ -6,8 +6,9 @@ import * as Tone from 'tone'
  * 재 보니 드럼이 멜로디보다 18~21dB 컸다 — "드럼 소리만 너무 크고 다른 피아노 코드는 너무 작게 들린다" (2026-11-17).
  * 드럼을 DRUM_DB만큼 줄이고(소울 · 팝 · 록 · 펑크 · 재즈 · 로파이에서 드럼 전체가 멜로디 +1~5dB), 줄어든 만큼 마스터를 올려
  * 곡 전체 크기는 예전과 비슷하게(-22 ~ -19 LUFS) 두었다. 트랙이 많아 넘치는 곳은 리미터가 막는다.
+ * 팬이 두 채널을 그대로 받으면(mix.ts createPanner) 가운데 소리가 3dB 커져서 그만큼 뺐다: 6 → 3 (2026-12-25).
  */
-export const MASTER_DB = 6
+export const MASTER_DB = 3
 // 악기끼리 크기를 맞추자(programlevels.ts) 피아노 멜로디가 8.5dB 커져 드럼이 멜로디보다 3~6dB 작아졌다 — 3dB 올림 (2026-11-29)
 export const DRUM_DB = -14
 const LIMIT_DB = -1

@@ -575,6 +575,15 @@ def test_mood_chords_then_other_color_after_start_over():
     assert store.current(p.id).chord_plan is None  # 적용하기 전 원본은 그대로
 
 
+def test_chords_chosen_in_the_same_command_survive_start_over():
+    """고르고 → 깔고 → 버리고 → 다시 깔면 고른 코드가 사라져 장르 기본 진행이 깔렸다 ([듣기98])."""
+    p = midi_bytes_to_project(make_samples.lofi_melody(), name="lofi_melody")
+    parts = ("arrange", {"parts": [{"role": "bass"}, {"role": "pad"}]})
+    llm = FakeLLM(calls(("choose_chords", {"color": "어둡게"}), parts, ("start_over", {}), parts), say("깔았어요."), say("깔았어요."))
+    r = run_agent(p, "어둡게 베이스랑 패드 깔아줘", llm, base=p)
+    assert r.draft.chord_plan.color == "어둡게" and len(r.draft.tracks) == len(p.tracks) + 2
+
+
 def test_arranging_is_not_done_until_sounds_are_picked(lofi):
     """편곡만 하고 악기를 안 고르면 한 번 다시 묻는다 (장르 10곡 모두 안 고르고 끝냈다). 고른 뒤나 악기를 다 말한 편곡에는 안 묻는다."""
     arrange = ("arrange", {"parts": [{"role": "arp"}], "style": "jazz"})

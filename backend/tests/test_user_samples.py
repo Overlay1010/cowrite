@@ -530,3 +530,16 @@ def test_arrange_takes_character_from_the_genre_then_the_llm():
     assert pad() == "PAD Dark" and pad({"bright": 5, "moving": 1}) == "PAD Bright"
     with pytest.raises(ToolError):
         pad({"bright": 9})
+
+
+def test_opposite_moods_do_not_share_a_sound_when_every_box_is_filled():
+    """LLM은 여섯 칸을 다 채운다 — 똑같이 세었더니 밝은 K-POP과 어두운 K-POP의 패드가 같았다 (Haiku 10곡, 2026-12-26)"""
+    chord = Track(id="p", name="Pad", program=89, notes=[Note(pitch=60, start=0, duration=4, velocity=80)])
+    pads = [toned("PAD Dark", "pad", hz=200, motion=8, width=-9), toned("PAD Middle", "pad", hz=450, motion=4, width=0),
+            toned("PAD Bright", "pad", hz=700, motion=2, width=-12)]
+    bright = Character(bright=5, long=4, moving=3, rough=1, slow=3, wide=4)
+    dark = Character(bright=1, long=4, moving=2, rough=3, slow=3, wide=4)
+    assert recommend(chord, 120, pads, want=bright)[0].sample.name == "PAD Bright"
+    assert recommend(chord, 120, pads, want=dark)[0].sample.name == "PAD Dark"
+    song = Project(id="s", name="s", tempo=120, tracks=[chord, chord.model_copy(update={"id": "q", "sample": SampleRef(id="pad-dark", name="PAD Dark")})])
+    assert recommend(chord, 120, pads, project=song, want=dark)[0].sample.name != "PAD Dark"  # 다른 트랙이 쓰는 소리는 피한다

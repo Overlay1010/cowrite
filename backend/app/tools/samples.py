@@ -268,10 +268,14 @@ def _with_neighbors(pick: Pick, track: Track, project: Project, samples: dict[st
     return pick.model_copy(update={"score": round(value, 1), "reason": " · ".join(why)})
 
 
-def _by_character(picks: list[Pick], track: Track, want: Character) -> list[Pick]:
-    """바라는 성격에 가까운 순서. 음역 · 길이가 안 맞는 것(1등보다 FAR 넘게 낮음)은 빼고, 남은 것끼리 순위로 견준다"""
-    asked = {k: (v - 1) / 4 for k, v in want.model_dump(exclude_none=True).items()}
-    near = [p for p in picks if p.sample.tone and p.score >= picks[0].score - FAR]
+def _by_character(picks: list[Pick], track: Track, want: Character, used: set[str]) -> list[Pick]:
+    """바라는 성격에 가까운 순서. 음역 · 길이가 안 맞는 것(1등보다 FAR 넘게 낮음)은 빼고, 남은 것끼리 순위로 견준다.
+    used: 다른 트랙이 이미 쓰는 샘플"""
+    levels = want.model_dump(exclude_none=True)
+    asked = {k: (v - 1) / 4 for k, v in levels.items()}
+    # LLM은 여섯 칸을 다 채운다. 똑같이 세면 "밝게"가 나머지에 묻혀 밝은 K-POP과 어두운 K-POP이 같은 패드였다 → 뚜렷한 것(1 · 5)과 밝기를 크게
+    weight = {k: (.25 + abs(v - 3)) * (3 if k == "bright" else 1) for k, v in levels.items()}
+    near = [p for p in picks if p.sample.tone and p.score >= picks[0].score - FAR and p.sample.id not in used]
     if not asked or not near:
         return picks
     middle = _middle(track)
@@ -283,7 +287,7 @@ def _by_character(picks: list[Pick], track: Track, want: Character) -> list[Pick
         for k, v in asked.items():
             here = heard[p.sample.id][k]
             rank = (bisect_left(line[k], here) + bisect_right(line[k], here) - 1) / 2 / max(1, len(near) - 1)
-            total += (rank - v) ** 2
+            total += weight[k] * (rank - v) ** 2
         return total
 
     first = sorted(near, key=lambda p: (away(p), p.sample.name))
@@ -304,7 +308,7 @@ def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list
         picks = [_with_neighbors(p, track, project, by_id) for p in picks]
     ordered = sorted(picks, key=lambda p: (-p.score, p.sample.name))
     if want is not None and ordered and track.notes:
-        ordered = _by_character(ordered, track, want)
+        ordered = _by_character(ordered, track, want, {t.sample.id for t in project.tracks if t.sample and t.id != track.id} if project else set())
         if ordered[0].sample.tone:
             return ordered
     if project is None or prefer is not None or not ordered:

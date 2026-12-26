@@ -132,6 +132,20 @@ def test_only_asked_parts_get_a_hook():
     assert "Main Loop" not in by(run_tool(song(), "arrange", {"style": "trap", "parts": ALL[:2]}).project)
 
 
+def test_forgotten_hook_is_added_unless_parts_were_picked():
+    """Haiku는 "어둡게 · 잔잔하게"에서 arp를 빼 버렸다 — "멜로디는 있는데 메인루프가 없네??" ([듣기98])"""
+    parts = [{"role": "drums"}, {"role": "bass"}, {"role": "keys", "tone": {"bright": 2}}, {"role": "pad"}]
+    r = run_tool(song(), "arrange", {"style": "trap", "parts": parts})
+    assert "Main Loop" in by(r.project) and "메인 루프" in r.summary
+    calm = [{"role": "drums", "density": "low"}, {"role": "bass", "bass_style": "root"}, *parts[2:]]
+    made = by(run_tool(song(), "arrange", {"style": "pop", "parts": calm}).project)
+    assert "Main Loop" in made and "Cut Guitar" not in made
+    assert "Main Loop" not in by(run_tool(song(), "arrange", {"style": "trap", "parts": parts, "picked": True}).project)
+    assert "Main Loop" not in by(run_tool(riff(), "arrange", {"style": "trap", "parts": parts}).project)  # 올린 루프가 이미 있다
+    late = [{**p, "bars": [5, 8]} for p in parts]
+    assert min(n.start for n in by(run_tool(song(), "arrange", {"style": "trap", "parts": late}).project)["Main Loop"].notes) >= 15
+
+
 def test_band_follows_a_loop_that_comes_in_early():
     """루프가 4박째에 다음 코드로 먼저 넘어가면 808 · 패드도 거기서 바뀐다 (마디선까지 기다려 반음으로 부딪혔다)."""
     notes = []

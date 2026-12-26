@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from app.harmony.progressions import GENRE, bank
 from app.tools.samples import Groove, SampleInfo
 from eval.spec import AnyParts, ALL, Call, Case, Has, OneOf, Parts, Pitches, Range
 
@@ -36,6 +37,12 @@ def octave(track: str, n: int, **extra) -> Answer:
     main = (Call("shift_octave", {"track_ids": [track], "octaves": n, **extra}),)
     alt = ((Call("transpose", {"track_ids": [track], "semitones": 12 * n, **extra}),),)
     return main, alt
+
+
+def mood(color: str, *moods: str) -> Call:
+    """choose_chords의 정답: 그 색, 또는 그 분위기의 곡에 더 많이 나오는 진행 (harmony/progressions.py)."""
+    names = [n for n, row in bank().items() if any(row["moods"][m] > 0 for m in moods)]
+    return Call("choose_chords", {"color": OneOf(frozenset([color, *(f"{g}{n}" for n in names for g in ("", *(f"{x}: " for x in set(GENRE.values()))))]))})
 
 
 def case(id, category, sample, command, spec: list[Call] | Answer = (), alt=(), note="", selection=None, reads=(), reply_has=(),
@@ -372,11 +379,11 @@ CASES: list[Case] = [
          note="파트 하나는 지금처럼 generate_* (arrange로 가지 않음)"),
     # ---------- 분위기에 맞는 코드 (LLM이 후보 중에서 고르고, 이어서 깐다) ----------
     case("Y01", "코드 고르기", "lofi_melody", "비 오는 날 혼자 걷는 느낌으로 반주 깔아줘",
-         [Call("choose_chords", {"color": "어둡게"}), Call("arrange", {"progression": None, "parts": AnyParts((("pad", None), ("keys", None)))})],
-         alt=[(Call("choose_chords", {"color": "어둡게"}), Call("generate_chords", {"progression": None}))], reads=["suggest_chords"],
+         [mood("어둡게", "어두움", "애틋함", "잔잔함"), Call("arrange", {"progression": None, "parts": AnyParts((("pad", None), ("keys", None)))})],
+         alt=[(mood("어둡게", "어두움", "애틋함", "잔잔함"), Call("generate_chords", {"progression": None}))], reads=["suggest_chords"],
          note="악기 구성은 LLM에게 맡긴다 — 처음엔 드럼 · 베이스 · 패드를 정답으로 적었는데 비 오는 느낌에 드럼을 뺀 것도 맞는 편곡 (2026-12-15)"),
     case("Y02", "코드 고르기", "lofi_melody", "여름 바다처럼 시원하고 벅찬 느낌으로 드럼이랑 베이스, 패드 깔아줘",
-         [Call("choose_chords", {"color": "밝게"}), Call("arrange", {"progression": None, "parts": Parts((("drums", None), ("bass", None), ("pad", None)))})],
+         [mood("밝게", "밝음", "신남", "웅장함"), Call("arrange", {"progression": None, "parts": Parts((("drums", None), ("bass", None), ("pad", None)))})],
          reads=["suggest_chords"]),
     case("Y03", "코드 고르기", "lofi_melody", "도시 밤거리 같은 세련된 느낌으로 피아노 반주 깔아줘",
          [Call("choose_chords", {"color": "세련되게"}), Call("generate_chords", {"progression": None})],

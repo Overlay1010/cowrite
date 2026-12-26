@@ -95,7 +95,7 @@ class Track(BaseModel):
 class ChordPlan(BaseModel):
     """고른 코드: 이 멜로디 트랙들에 이 색으로 붙인 것. 코드 목록이 아니라 색을 남겨 멜로디를 옮기면 코드도 따라간다."""
 
-    color: str = Field(description="harmonize.COLORS 중 하나")
+    color: str = Field(description="harmonize.PALETTES의 색 이름, 또는 자료에서 고른 진행 (progressions.json, 예: \"R&B: i iv bVI bVII\")")
     track_ids: list[str] = Field(min_length=1, description="고를 때의 멜로디 트랙 — 나중에 깐 베이스 · 아르페지오가 코드를 흔들지 않게")
 
 

@@ -1,6 +1,7 @@
 """멜로디에 코드 붙이기 (app/harmony/harmonize.py)."""
 
-from app.harmony.harmonize import COLORS, _lean, _suits, harmonize, is_line, needs_harmony, song_chords
+from app.harmony.harmonize import COLORS, _lean, _suits, harmonize, is_line, loop, needs_harmony, song_chords
+from app.harmony.progressions import MOODS, bank
 from app.models.project import Note, Project, Track
 from app.tools import run_tool
 
@@ -165,6 +166,38 @@ def test_suggest_then_choose_is_followed_by_every_track():
     q = run_tool(chosen.project, "arrange", {"parts": [{"role": "bass"}, {"role": "pad"}, {"role": "keys"}]}).project
     assert [(c.start, c.name) for c in song_chords(q).chords] == want
     assert Project.model_validate_json(q.model_dump_json()).chord_plan == q.chord_plan  # 저장했다 열어도
+
+
+def test_mood_offers_progressions_of_real_songs():
+    """분위기를 말하면 그 분위기의 곡에 많은 진행이 나오고(반대 분위기면 1등이 다르다), 고르면 모든 트랙이 그 진행을 친다."""
+    p = song(tune_c())
+    mode = harmonize(p).key.mode
+    first = {}
+    for mood in ("잔잔함", "신남"):
+        got = run_tool(p, "suggest_chords", {"mood": [mood], "style": "trap"})
+        assert got.project is None
+        first[mood] = got.data["candidates"][0]["color"]
+        assert bank()[first[mood].removeprefix("힙합: ")]["mode"] == mode
+    assert first["잔잔함"] != first["신남"]
+    chosen = run_tool(p, "choose_chords", {"color": first["잔잔함"]}).project
+    want = [(c.start, c.name) for c in harmonize(p, color=first["잔잔함"]).chords]
+    q = run_tool(chosen, "arrange", {"style": "trap", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "pad"}, {"role": "arp"}]}).project
+    assert q.chord_plan == chosen.chord_plan and [(c.start, c.name) for c in song_chords(q).chords] == want
+
+
+def test_unknown_color_is_refused():
+    import pytest
+
+    from app.tools import ToolError
+
+    for color in ("보라색", "i bVI i Z", "없는장르: i i bVI bVI"):
+        with pytest.raises(ToolError):
+            run_tool(song(tune_c()), "choose_chords", {"color": color})
+
+
+def test_every_learned_progression_can_be_laid():
+    for name, row in bank().items():
+        assert len(loop(name)) == 8 and set(row["moods"]) == set(MOODS)
 
 
 def test_plan_is_dropped_when_other_chords_are_laid():

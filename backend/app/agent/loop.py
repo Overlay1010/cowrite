@@ -191,6 +191,7 @@ def run_agent(
     emit = on_event or (lambda kind, data: None)
 
     nudged = asked_sounds = unpicked = False
+    plan = None  # 이번 명령에서 choose_chords로 고른 코드
     for round_no in range(1, max_steps + 1):
         emit("thinking", {"round": round_no})
         reply = llm.complete(messages, tools)
@@ -229,12 +230,17 @@ def run_agent(
                 shown_args = {}
             emit("tool_start", {"name": call.name, "args": shown_args if isinstance(shown_args, dict) else {}})
             if call.name == START_OVER and base is not None:
-                draft = base
+                # 고르고 → 버리고 → 다시 깔면서 고른 코드가 사라져 장르 기본 진행이 깔렸다 ([듣기98] "어둡고 몽환적인 힙합", 2026-12-26)
+                keep = plan and {t.id for t in base.tracks} >= set(plan.track_ids)
+                draft = base.model_copy(update={"chord_plan": plan}) if keep else base
                 out.started_over_at = len(out.steps)
-                step = ToolStep(name=START_OVER, ok=True, summary="미리보기를 버리고 마지막으로 저장한 상태에서 다시 시작해요.")
+                step = ToolStep(name=START_OVER, ok=True, summary="미리보기를 버리고 마지막으로 저장한 상태에서 다시 시작해요."
+                                + (f" 이번에 고른 코드({plan.color})는 그대로예요." if keep else ""))
                 content = {"ok": True, "summary": step.summary}
             else:
                 draft, step, content = _run_call(draft, call.name, call.arguments)
+                if call.name == "choose_chords" and step.ok:
+                    plan = draft.chord_plan
             if step.ok and (call.name in ("set_sounds", START_OVER) or "sounds" in (content.get("data") or {})):
                 unpicked = call.name not in ("set_sounds", START_OVER)
             out.steps.append(step)

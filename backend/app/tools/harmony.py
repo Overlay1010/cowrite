@@ -3,7 +3,8 @@
 - analyze_harmony: 조성 · 코드 · 로마숫자 · 화성 기능을 읽는다
 - suggest_reharmonization: 색깔이 다른 대리코드 진행 3개 (멜로디와 센 부딪힘은 뺀 것)
 - apply_chords: 그 제안대로 건반 · 패드 · 베이스 음을 바꾼다 (편집 도구 — 미리보기로)
-- suggest_chords: 화음 트랙이 없는 멜로디에 붙일 코드 후보를 색(기본 · 어둡게 · 밝게 · 세련되게 · 애틋하게)마다 계산한다
+- suggest_chords: 화음 트랙이 없는 멜로디에 붙일 코드 후보. 분위기를 주면 실제 곡에서 뽑은 진행(harmony/progressions.py) 중 멜로디에 맞는 것,
+  안 주면 색(기본 · 어둡게 · 밝게 · 세련되게 · 애틋하게)마다 계산한 것
 - choose_chords: 그중 하나를 곡의 코드로 정한다 — 이어서 까는 베이스 · 패드 · 반주가 모두 이 코드를 따른다. 고르는 건 LLM
 
 계산은 app/harmony가 하고, 에이전트는 결과를 설명만 한다 (음 목록을 보고 코드를 짐작하지 않게).
@@ -12,13 +13,15 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.harmony import ChordSpan
 from app.harmony.analyze import family
-from app.harmony.harmonize import COLORS, harmonize, needs_harmony, read_chords
+from app.harmony.harmonize import COLORS, harmonize, known_color, loop, needs_harmony, read_chords
+from app.harmony.progressions import GENRE, Mood, bank, ranked
 from app.harmony.reharm import INTERVALS, Suggestion, suggest
 from app.harmony.voicing import apply_progression
 from app.models.project import ChordPlan, Project
@@ -230,15 +233,34 @@ DEGREE = {0: "근음", 1: "b9", 2: "9음", 3: "단3음", 4: "장3음", 5: "11음
 MAX_REASONS = 6
 
 
+MAX_CANDIDATES = 6
+KEPT = 0.8  # 멜로디와 부딪혀 진행이 이만큼도 안 남으면 후보에서 뺀다
+WORSE = 0.15  # 멜로디가 코드 음 위에 있는 비율이 '기본' 코드보다 이만큼 넘게 낮으면 뒤로 미룬다
+AT_LEAST = 3  # 그래서 이보다 적게 남으면 미룬 것 중 멜로디에 가장 맞는 것으로 채운다
+
+
 class SuggestChordsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    mood: list[Mood] | None = Field(default=None, min_length=1, max_length=3, description=(
+        "사용자가 말한 분위기에 가까운 것. 주면 그 분위기의 곡들에 많이 나오는 진행을 후보로 준다. "
+        "\"세련되게 · 재즈바처럼\"같이 여기 없는 느낌이거나 추천만 물으면 비워 둬"))
+    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb"] | None = Field(
+        default=None, description="말한 장르 (arrange의 style과 같게)")
 
 
 class ChooseChordsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    color: Literal["기본", "어둡게", "밝게", "세련되게", "애틋하게", "록", "펑크", "소울", "재즈", "라틴", "J-POP", "K-POP", "힙합", "R&B"] = Field(
-        description="suggest_chords 후보의 color, 또는 그 장르에서 되풀이하는 진행 (장르로 arrange · generate_하면 알아서 정해지니 진행만 장르로 바꿀 때만)")
+    color: str = Field(
+        description="suggest_chords 후보의 color 그대로, 또는 그 장르에서 되풀이하는 진행 (록 · 펑크 · 소울 · 재즈 · 라틴 · J-POP · K-POP · 힙합 · R&B — 장르로 arrange · generate_하면 알아서 정해지니 진행만 장르로 바꿀 때만)")
+
+    @field_validator("color")
+    @classmethod
+    def _known(cls, color: str) -> str:
+        if not known_color(color):
+            raise ValueError("모르는 color예요. suggest_chords 후보의 color를 그대로 써요.")
+        return color
 
 
 def _needs_tune(project: Project) -> None:
@@ -300,8 +322,55 @@ def _on_chord(project: Project, chords: list[ChordSpan]) -> float:
     return on / total if total else 0.0
 
 
+def _learned(project: Project, args: SuggestChordsArgs) -> ToolResult | None:
+    """분위기 · 장르에 맞는 진행 중 이 멜로디에 거의 그대로 깔리는 것. 하나도 없으면 None."""
+    bpb = project.beats_per_bar
+    genre = GENRE.get(args.style or "", "")
+    plain = harmonize(project)
+    key, floor = plain.key, _on_chord(project, plain.chords) - WORSE
+    items: list[dict] = []
+    spare: list[tuple[float, dict]] = []
+    seen = set()
+    for name in ranked(key.mode, args.mood or [], args.style):
+        color = f"{genre}: {name}" if genre else name
+        a = harmonize(project, key=key, color=color)
+        real = [c for c in a.chords if c.root is not None]
+        want = [(key.tonic + root) % 12 for root, _ in loop(name)]
+        same = sum(c.end - c.start for c in _by_half(real, bpb) if c.root == want[round(c.start / bpb * 2) % 8])
+        bars, on = _bar_names(a.chords, bpb), _on_chord(project, real)
+        if same < KEPT * sum(c.end - c.start for c in real) or bars in seen:
+            continue
+        seen.add(bars)
+        item = {"color": color, "bars": bars, "이 진행이 되풀이되는 곡": bank()[name]["songs"],
+                "멜로디가 코드 음 위에 있는 비율": f"{on:.0%}", "reasons": _reasons(project, a.chords, bpb)}
+        if on >= floor:
+            items.append(item)
+        else:
+            spare.append((on, item))
+        if len(items) == MAX_CANDIDATES:
+            break
+    if len(items) < AT_LEAST:
+        items += [i for _, i in sorted(spare, key=lambda x: -x[0])[:AT_LEAST - len(items)]]
+    if not items:
+        return None
+    return ToolResult(
+        summary=f"조성 {key.name} · {' · '.join(args.mood or [])} 분위기의 곡에 많은 코드 진행 후보 {len(items)}개",
+        data={"key": key.name, "candidates": items, "now": project.chord_plan.color if project.chord_plan else "안 고름",
+              "note": "아직 아무것도 안 바뀌었어요. 앞에 있을수록 말한 분위기의 곡에 더 많이 나오는 진행이에요. 사용자의 말에 맞는 하나를 골라 choose_chords로 정하고, "
+                      "같은 차례에 arrange나 generate_로 깔아 (progression은 비워 둬). 답에서 고른 까닭은 이 결과만 근거로 한두 문장"},
+    )
+
+
+def _by_half(chords: list[ChordSpan], bpb: float) -> list[ChordSpan]:
+    """반 마디씩 자른 코드."""
+    half = bpb / 2
+    return [replace(c, start=u * half, end=(u + 1) * half) for c in chords for u in range(round(c.start / half), round(c.end / half))]
+
+
 def suggest_chords(project: Project, args: SuggestChordsArgs | None = None) -> ToolResult:
     _needs_tune(project)
+    if args and args.mood and (learned := _learned(project, args)):
+        return learned
     bpb = project.beats_per_bar
     items, same = [], []
     by_name: dict[tuple, str] = {}

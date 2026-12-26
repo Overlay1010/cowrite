@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from app.harmony.analyze import ChordSpan, HarmonyAnalysis, KeyInfo, analyze, is_line, label, spell
+from app.harmony.progressions import GENRE, bank
 from app.models.project import ChordPlan, Note, Project, Track
 from app.models.sound import heard_program
 
@@ -203,7 +204,7 @@ EXTRA = {"7": (10,), "m7": (10,), "m7b5": (10,), "maj7": (11,), "m6": (9,)}
 CLEAR = 0.4  # 코드의 3음과 반음 다른 3음(솔 ↔ 솔#)을 이만큼(박) 부르면 틀린 코드로 들린다
 
 
-def _loop(text: str) -> tuple[tuple[int, str], ...]:
+def loop(text: str) -> tuple[tuple[int, str], ...]:
     """"ii-V I" → 반 마디마다 (으뜸음에서의 거리, 종류)."""
     out: list[tuple[int, str]] = []
     for bar in text.split():
@@ -215,8 +216,9 @@ def _loop(text: str) -> tuple[tuple[int, str], ...]:
     return tuple(out)
 
 
-def _genre_palette(genre: str, mode: str) -> Palette:
-    loops = tuple(_loop(x) for x in GENRE_LOOPS[genre][mode])
+def _genre_palette(genre: str, mode: str, texts: tuple[str, ...] = ()) -> Palette:
+    """texts: 그 장르의 틀 대신 쓸 진행 (자료에서 고른 것)."""
+    loops = tuple(loop(x) for x in texts or GENRE_LOOPS[genre][mode])
     used = {c for lp in loops for c in lp}
     moves: dict[tuple[int, str], list[tuple[int, str]]] = {}
     for lp in loops:
@@ -224,11 +226,24 @@ def _genre_palette(genre: str, mode: str) -> Palette:
             if a != b:
                 moves.setdefault(a, []).append(b)
     names = None
-    if genre not in ("록", "J-POP", "힙합"):  # 나머지는 7화음, 조성 밖 장3화음은 딸림7
+    if genre not in ("", "록", "J-POP", "힙합", "팝", "하우스"):  # 나머지는 7화음, 조성 밖 장3화음은 딸림7
         names = {c: "m7b5" if c[1] == "dim" else SEVENTH[mode].get(c, "7" if c[1] == "" else "m7") for c in used | set(CANDIDATES[mode])}
         names |= BLUES if genre == "펑크" else {}
     return Palette({c: 0.0 if c in used else -1.0 for c in [*CANDIDATES[mode], *sorted(used - set(CANDIDATES[mode]))]}, moves,
-                   first=tuple(sorted({lp[0][0] for lp in loops})), last=(0,), sevenths=names, loops=loops, sung=genre == "J-POP", whole=genre in ("펑크", "힙합", "K-POP"))
+                   first=tuple(sorted({lp[0][0] for lp in loops})), last=(0,), sevenths=names, loops=loops, sung=genre == "J-POP", whole=bool(texts) or genre in ("펑크", "힙합", "K-POP"))
+
+
+def _palettes(color: str | None) -> dict[str, Palette]:
+    """색 이름, 또는 자료에서 고른 진행("i bVI bIII bVII", 장르를 붙이면 "R&B: i iv bVI bVII") → 조성마다의 색. 모르는 말이면 빈 것."""
+    if not color or color in PALETTES:
+        return PALETTES.get(color or "", {})
+    genre, _, text = color.rpartition(": ")
+    row = bank().get(text)
+    return {row["mode"]: _genre_palette(genre, row["mode"], (text,))} if row and genre in ("", *GENRE.values()) else {}
+
+
+def known_color(color: str) -> bool:
+    return color == "기본" or bool(_palettes(color))
 
 
 for _name in GENRE_LOOPS:
@@ -332,7 +347,7 @@ def harmonize(project: Project, key: KeyInfo | None = None, color: str | None = 
     if not tune and not low:
         return HarmonyAnalysis(key=key or read, chords=[], beats_per_bar=bpb)
     chosen = key or (_ending(read, tune) if tune else read)
-    palettes = PALETTES.get(color or "", {})
+    palettes = _palettes(color)
     if not key and tune:
         chosen = _holding(chosen, tune)
     palette = palettes.get(chosen.mode)
@@ -660,7 +675,7 @@ def chosen_chords(project: Project) -> HarmonyAnalysis | None:
     if needs_harmony(project):
         return chosen
     # 고른 진행의 7화음은 베이스 없는 화음 · 워킹 베이스에서 위 세 음만 읽힌다 (Gm7 → Bb) — 그 코드의 음이면 같은 코드로 본다
-    walks = plan.color in GENRE_LOOPS
+    walks = plan.color not in COLORS
     laid = analyze(project)
     at = lambda chords, beat: next((c.root for c in chords if c.start - 1e-6 <= beat < c.end - 1e-6), None)  # noqa: E731
     pairs = [(at(chosen.chords, b), at(laid.chords, b)) for b in range(math.ceil(project.length_beats))]
@@ -692,4 +707,4 @@ def song_chords(project: Project) -> HarmonyAnalysis:
     return harmonize(project) if needs_harmony(project) else analyze(project)
 
 
-__all__ = ["chosen_chords", "harmonize", "needs_harmony", "plan_genre", "read_chords", "song_chords", "is_line"]
+__all__ = ["chosen_chords", "harmonize", "known_color", "loop", "needs_harmony", "plan_genre", "read_chords", "song_chords", "is_line"]

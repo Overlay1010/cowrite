@@ -112,6 +112,7 @@ class ArrangeArgs(BaseModel):
     parts: list[PartPlan] = Field(min_length=1, max_length=8, description="깔 파트들. 순서는 상관없다 (코드가 드럼 → 멜로디 → 베이스 → 화음 순으로)")
     style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb"] | None = Field(
         default=None, description="장르. 말이 없으면 비워 둬. jpop = J-POP 밴드 (drums · bass · keys · arp · pad를 다 넣으면 기타 넷 · 피아노 · 스트링까지 구간마다 다르게). funk = 펑크 밴드 (다섯 역할을 다 넣으면 슬랩 베이스 · 클라비넷 · 커팅 기타 · 브라스가 한 그루브로). kpop(하우스 · UK 개러지) · trap(힙합) · pop · rnb도 다섯 역할을 다 넣으면 한 그루브로 짠 밴드")
+    picked: bool = Field(default=False, description="사용자가 깔 파트를 하나하나 집어 말했거나('드럼이랑 베이스, 패드만') 메인 루프 · 아르페지오를 빼 달라고 했을 때만 true")
     progression: list[str] | None = Field(
         default=None, min_length=1, max_length=16, description='사용자가 말한 코드 진행. 없으면 비워 둬 — 곡의 코드를 따른다')
     bars_per_chord: Literal[0.5, 1, 2, 4] = Field(default=1, description="progression에서 한 코드의 마디 수")
@@ -392,6 +393,12 @@ LAYER_ROLE = {"top": "lead", "mid": "keys", "low": "pad"}  # 올린 루프를 �
 LAYER_DB = {"mid": -4, "low": 3}  # 얼굴이 묻히지 않게 — 사람 루프 334개의 스템 크기(화음 -6, 패드 -9dB)에 맞춘 값
 
 
+def _mood(args: ArrangeArgs) -> int | None:
+    """LLM이 건반 · 패드에 적은 밝기"""
+    said = {p.role: p for p in args.parts}
+    return next((p.tone.bright for r in ("keys", "pad") if (p := said.get(r)) and p.tone and p.tone.bright), None)
+
+
 def _split(track: Track, style: str, new_id: Callable[[], str]) -> list[Track]:
     """올린 루프를 층마다 다른 악기로 (loops.layers). 원래 트랙은 곡의 얼굴인 맨 위 층이 되고, 소리는 그 장르의 메인 루프 · 건반 · 패드."""
     voice, parts = riff.VOICES[style], {p.role: p for p in SHEETS[style].parts}
@@ -404,6 +411,18 @@ def _split(track: Track, style: str, new_id: Callable[[], str]) -> list[Track]:
         trim = LAYER_DB[name] if out else 0  # 40·log10 페이더 (frontend player.ts)
         out.append(t.model_copy(update={"volume": min(127, round(loop_level(t) * 10 ** (trim / 40)))}))
     return out
+
+
+def _with_loop(project: Project, args: ArrangeArgs) -> ArrangeArgs:
+    """반주를 통째로 깔면서 LLM이 메인 루프(arp)를 빠뜨렸으면 더한다. "어둡게 · 잔잔하게"에서 빼 버려 "멜로디는 있는데 메인루프가 없네??" ([듣기98])"""
+    said = {p.role: p for p in args.parts}
+    spans = {p.bars for p in args.parts}
+    if (args.style not in SHEETS or args.picked or "arp" in said or not {"drums", "bass"} <= said.keys() or not said.keys() & {"pad", "keys"}
+            or len(spans) > 1 or any(t.use == "loop" for t in project.tracks)):
+        return args
+    mood = _mood(args)
+    loop = PartPlan(role="arp", bars=spans.pop(), tone=Character(bright=mood) if mood else None)
+    return args.model_copy(update={"parts": [*args.parts, loop]})
 
 
 def _want(role: str, args: ArrangeArgs) -> Character | None:
@@ -481,6 +500,7 @@ def continue_band(project: Project, kinds: list[str], chords: list[ChordSpan], s
 
 def _with_band(project: Project, args: ArrangeArgs) -> ToolResult | None:
     """BANDS의 장르: 새 멜로디 → 밴드 → 무늬 · 밀도 · 높이를 따로 말한 파트(말한 대로 생성기로). 밴드로 못 깔면 None."""
+    said, args = args, _with_loop(project, args)
     own = [p for p in args.parts if p.role != "melody" and (p.density or p.bass_style or p.height or p.style)]
     tune = [p for p in args.parts if p.role == "melody"]
     rest = [p for p in args.parts if p not in own and p not in tune]
@@ -494,7 +514,7 @@ def _with_band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         steps.append((p, _run_part(song, p, borrowed, bars, None)))
         song = steps[-1][1].project
     song = song if args.progression else plan_genre(song, args.style)
-    band = _band(song, args.model_copy(update={"parts": rest}))
+    band = _band(song, args.model_copy(update={"parts": rest}), guitar=args is said)  # 빠뜨린 루프를 더할 때는 루프만
     if band is None:
         return None
     out = band.project
@@ -512,8 +532,8 @@ def _with_band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         "checks": [c for _, r in steps for c in r.checks]})
 
 
-def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
-    """BANDS의 밴드를 구간마다 한 번에 (app/generate/jpop.py · funk.py). 코드를 못 읽으면 None."""
+def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResult | None:
+    """BANDS의 밴드를 구간마다 한 번에 (app/generate/jpop.py · funk.py). 코드를 못 읽으면 None. guitar=False면 팝의 메인 루프만, 커팅 기타 없이."""
     title, band, solo = BANDS[args.style]  # type: ignore[index]
     bars = read_song(project).bars
     if not bars:
@@ -543,7 +563,7 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         tracks = band(project, chords, kinds, [part.role], lambda: next(free))
         if part.role == "arp" and args.style in SHEETS and part.program is None and not loops:
             tune = riff.compose(args.style, project, chords, kinds, song_chords(project).key)  # type: ignore[arg-type]
-            tracks = [*(tracks if args.style == "pop" else []), riff.play(args.style, tune, project, chords, kinds, next(free))]  # 팝의 커팅 기타는 가락이 아니라 그루브
+            tracks = [*(tracks if args.style == "pop" and guitar else []), riff.play(args.style, tune, project, chords, kinds, next(free))]  # 팝의 커팅 기타는 가락이 아니라 그루브
         if part.program is not None and part.role != "drums" and part.program not in {t.program for t in tracks if t.name != solo.get(part.role)}:
             kept = solo.get(part.role)  # 악기를 말한 파트는 그 악기로
             tracks = [t.model_copy(update={"program": part.program}) for t in tracks if not kept or t.name == kept]

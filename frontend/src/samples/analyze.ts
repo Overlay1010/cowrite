@@ -10,6 +10,22 @@ export type SampleKind = 'bass' | 'keys' | 'pluck' | 'pad' | 'lead' | 'bell' | '
 /** 드럼 원샷의 역할 (backend app/tools/drums.py ROLES와 같은 이름 + 퍼커션) */
 export type DrumRole = 'kick' | 'snare' | 'clap' | 'hat' | 'openhat' | 'tom' | 'crash' | 'ride' | 'perc'
 
+/** 소리 성격. 녹음된 음 높이에서 잰 값이라, 다른 음으로 치면 시간은 짧아지고 밝기는 올라간다 (backend app/tools/samples.py가 맞춰 본다) */
+export interface Tone {
+  /** 처음 들리고 최대 크기의 70%까지 커지는 시간(초) */
+  attack: number
+  /** 가장 큰 곳에서 -20dB까지 꺼지는 시간(초) */
+  decay: number
+  /** 스펙트럼 중심(Hz) */
+  hz: number
+  /** 배음이 아닌 소리의 비율 0~1 */
+  noise: number
+  /** 크기(dB) · 밝기(반음)가 일렁이는 정도 */
+  motion: number
+  /** 좌우 차이 / 가운데 (dB). 모노는 -60 */
+  width: number
+}
+
 export interface SampleMeta {
   id: string
   name: string
@@ -23,6 +39,8 @@ export interface SampleMeta {
   sustained: boolean
   /** 0 어두움 ~ 1 밝음 (스펙트럼 중심 200Hz ~ 5kHz를 로그로) */
   brightness: number
+  /** 음 하나로 연주할 수 있는 소리만 (PLAYABLE) */
+  tone?: Tone | null
   /** 샘플끼리 크기를 맞추려고 곱할 값 (멜로디 악기용 — 어택 뒤 0.3초 크기 기준) */
   gain: number
   /** 가장 큰 소리 (0~1). 드럼은 짧아서 평균 대신 이걸로 크기를 맞춘다 */
@@ -51,7 +69,10 @@ export const DRUM_ROLE_NAMES: Record<DrumRole, string> = {
 export const PLAYABLE: SampleKind[] = ['bass', 'keys', 'pluck', 'pad', 'lead', 'bell']
 
 /** 분석 규칙을 바꾸면 올린다 → 이미 넣은 샘플도 다음에 열 때 다시 분석 (2: 드럼 역할 · 최대 크기, 3: 루프를 드럼보다 먼저) */
-export const ANALYSIS_VERSION = 8 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set)
+export const ANALYSIS_VERSION = 9 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브
+
+/** 다시 분석해야 하는가. 8 → 9는 연주하는 소리에만 더한 것이라 루프 · 드럼(대부분)은 다시 읽지 않는다 */
+export const isStale = (m: SampleMeta) => m.v !== ANALYSIS_VERSION && !(m.v === 8 && !PLAYABLE.includes(m.kind))
 
 /** 루프에 녹음된 리듬 — 격자에 맞추지 않은 그대로.
  * hits: 하이햇 타격 [루프 안 박, 세기 1~127, 열림(오래 울림) 1 · 아님 0]. cuts: 모든 타격의 박 (오디오로 깔 때 자르는 자리) */
@@ -445,8 +466,124 @@ function onsets(env: Float32Array, peak: number): number {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const round = (v: number, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits
 
-/** 샘플 하나 분석. data는 모노(채널 평균) */
-export function analyze(id: string, file: string, folder: string, data: Float32Array, rate: number): SampleMeta {
+/** x[start]부터 n개의 파워 스펙트럼 (모자라면 0으로 채움) */
+function power(x: Float32Array, start: number, n: number): Float32Array {
+  const re = new Float32Array(n)
+  const im = new Float32Array(n)
+  const len = Math.min(n, x.length - start)
+  for (let i = 0; i < len; i++) re[i] = x[start + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (len - 1)))
+  fft(re, im)
+  return re.slice(0, n / 2).map((v, i) => v * v + im[i] * im[i])
+}
+
+/** 읽은 음에도 그 옥타브 위에도 소리가 없으면 옥타브를 다시 찾는다. 배음이 어긋난 벨을 두 옥타브 높게 읽어(BELL Toy: C6, 실제 C4)
+ * 두 옥타브 낮게 울렸는데도 음역이 딱 맞는다고 1등으로 뽑혔다 (2026-12-26) */
+export function settleOctave(x: Float32Array, rate: number, peakAt: number, root: number): number {
+  const n = 16384
+  const p = power(x, peakAt, n)
+  const strongest = (lo: number, hi: number) => {
+    let top = 1e-20
+    for (let i = Math.max(1, Math.floor((lo * n) / rate)); i <= Math.min(p.length - 1, Math.ceil((hi * n) / rate)); i++) top = Math.max(top, p[i])
+    return top
+  }
+  const all = strongest(30, 8000)
+  const db = (midi: number) => {
+    const hz = 440 * 2 ** ((midi - 69) / 12)
+    return hz < 30 || hz > 8000 ? -200 : 10 * Math.log10(strongest(hz * 0.97, hz * 1.03) / all)
+  }
+  if (db(root) >= -45 || db(root + 12) >= -45) return root
+  for (let m = (root % 12) + 24; m <= 108; m += 12) if (db(m) >= -25) return m
+  return root
+}
+
+/** 3차 곡선(전체 흐름)을 뺀 나머지의 표준편차 — 천천히 커지고 줄어드는 것은 빼고 일렁이는 것만 */
+function wobble(y: number[]): number {
+  if (y.length <= 12) return 0
+  const basis: number[][] = []
+  const rest = [...y]
+  for (let d = 0; d <= 3; d++) {
+    const b = y.map((_, i) => ((2 * i) / (y.length - 1) - 1) ** d)
+    for (const q of basis) {
+      const dot = b.reduce((s, v, i) => s + v * q[i], 0)
+      for (let i = 0; i < b.length; i++) b[i] -= dot * q[i]
+    }
+    const size = Math.hypot(...b)
+    for (let i = 0; i < b.length; i++) b[i] /= size
+    basis.push(b)
+    const dot = rest.reduce((s, v, i) => s + v * b[i], 0)
+    for (let i = 0; i < rest.length; i++) rest[i] -= dot * b[i]
+  }
+  return Math.sqrt(rest.reduce((s, v) => s + v * v, 0) / rest.length)
+}
+
+/** 소리 성격 재기. 처음 8초만 본다. side는 (왼쪽 - 오른쪽) / 2, 모노면 null */
+export function toneOf(full: Float32Array, side: Float32Array | null, rate: number, root: number): Tone {
+  const x = full.subarray(0, Math.min(full.length, 8 * rate))
+  const env = rmsFrames(x, rate)
+  const smooth = env.map((v, i) => ((env[i - 1] ?? v) + v + (env[i + 1] ?? v)) / 3)
+  let peakFrame = 0
+  for (let f = 0; f < Math.min(smooth.length, 600); f++) if (smooth[f] > smooth[peakFrame]) peakFrame = f
+  const peak = smooth[peakFrame]
+  const on = smooth.findIndex((v) => v > 0.05 * peak)
+  const loud = on + smooth.subarray(on).findIndex((v) => v > 0.7 * peak)
+  const gone = smooth.subarray(peakFrame).findIndex((v) => v < 0.1 * peak)
+  const decay = (gone < 0 ? smooth.length - peakFrame : gone) * FRAME_S
+
+  const n = 4096
+  const hop = Math.round(0.04 * rate)
+  const frame = Math.round(rate * FRAME_S)
+  const from = on * frame
+  const end = Math.min(x.length, peakFrame * frame + (Math.min(decay, 3.5) + 0.1) * rate)
+  const hz = (i: number) => (i * rate) / n
+  const f0 = 440 * 2 ** ((root - 69) / 12)
+  const total = new Float32Array(n / 2)
+  const level: number[] = []
+  const bright: number[] = []
+  for (let at = from; at === from || at < end - n; at += hop) {
+    const p = power(x, at, n)
+    let sum = 1e-12
+    let weighted = 0
+    for (let i = 1; i < p.length; i++) {
+      total[i] += p[i]
+      if (hz(i) > 30 && hz(i) < 16000) {
+        sum += p[i]
+        weighted += p[i] * hz(i)
+      }
+    }
+    level.push(10 * Math.log10(sum))
+    bright.push(12 * Math.log2(Math.max(30, weighted / sum)))
+  }
+  let sum = 1e-12
+  let weighted = 0
+  let tuned = 1e-12
+  let off = 0
+  for (let i = 1; i < total.length; i++) {
+    const f = hz(i)
+    if (f > 30 && f < 16000) {
+      sum += total[i]
+      weighted += total[i] * f
+    }
+    if (f > f0 * 0.7 && f < Math.min(8000, f0 * 24)) {
+      tuned += total[i]
+      const cents = Math.abs(1200 * Math.log2(f / (f0 * Math.max(1, Math.round(f / f0)))))
+      if (cents > Math.max(45, 1200 * Math.log2(1 + (1.8 * rate) / n / f))) off += total[i]
+    }
+  }
+  const settled = Math.min(level.length - 1, Math.floor(((loud - on) * frame) / hop))
+  let mid = 1e-12
+  let wide = 0
+  for (let i = from; i < Math.max(from + n, end) && i < x.length; i++) {
+    mid += x[i] * x[i]
+    if (side) wide += side[i] * side[i]
+  }
+  return {
+    attack: round((loud - on) * FRAME_S), decay: round(decay), hz: Math.round(weighted / sum), noise: round(off / tuned),
+    motion: round(wobble(level.slice(settled)) + wobble(bright.slice(settled))), width: round(10 * Math.log10(wide / mid + 1e-6), 1),
+  }
+}
+
+/** 샘플 하나 분석. data는 모노(채널 평균), side는 (왼쪽 - 오른쪽) / 2 — 모노 파일이면 null */
+export function analyze(id: string, file: string, folder: string, data: Float32Array, rate: number, side: Float32Array | null = null): SampleMeta {
   const name = file.replace(/\.[a-z0-9]+$/i, '').slice(0, 120)
   const env = rmsFrames(data, rate)
   let peakFrame = 0
@@ -494,6 +631,7 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
     root = clamp(Math.round(heard), 0, 127)
     rootFrom = 'audio'
   }
+  if (root !== null) root = settleOctave(data, rate, peakAt, root)
 
   // 파일 이름이 폴더보다 구체적이다 ("One Shots" 폴더 안의 "Melody Loop"는 루프)
   let kind = kindFromName(name) ?? kindFromName(folder)
@@ -519,5 +657,6 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
   const drum = kind === 'drum' ? (drumFromName(name) ?? drumFromName(folder) ?? drumFromSound(brightness, length)) : null
   const read = kind === 'loop' ? grooveOf(data, rate, name) : null
   const groove = read ? { ...read, genre: genreOf(`${folder}/${name}`) } : null
-  return { ...base, kind, kindFrom, root, rootFrom, length: round(length), sustained, brightness, gain, drum, groove }
+  const tone = root !== null && PLAYABLE.includes(kind) ? toneOf(data, side, rate, root) : null
+  return { ...base, kind, kindFrom, root, rootFrom, length: round(length), sustained, brightness, tone, gain, drum, groove }
 }

@@ -44,7 +44,7 @@ from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.loops import LAYER_KO, TrackUse, layers, leading, pushed, settle
 from app.tools.instrument import display_name
 from app.tools.loops import level as loop_level
-from app.tools.samples import auto_samples, named, recommend
+from app.tools.samples import Character, auto_samples, named, recommend
 from app.tools.sounds import sound_rows
 from app.tools.tracks import MAX_TRACKS
 from app.tools.generate import (
@@ -90,6 +90,7 @@ class PartPlan(BaseModel):
     style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin"] | None = Field(
         default=None, description="drums만. 드럼 장르가 전체 style과 다를 때만")  # 모델이 파트 안에 넣는 일이 있어 받아 준다 (기준선 L4)
     height: Literal["low", "mid", "high"] | None = Field(default=None, description="pad · keys · arp만. 말이 없으면 비워 둬")
+    tone: Character | None = Field(default=None, description="style이 kpop · trap · pop · rnb일 때 pad · keys · arp(메인 루프)만. 이 곡에 어울리는 소리의 성격 — 같은 패드 · 벨이라도 수십 가지라 가장 가까운 샘플을 고른다")
 
     @model_validator(mode="after")
     def _check(self) -> "PartPlan":
@@ -405,13 +406,21 @@ def _split(track: Track, style: str, new_id: Callable[[], str]) -> list[Track]:
     return out
 
 
-def _pack_layers(project: Project, made: dict[str, str], style: str) -> Project:
+def _want(role: str, args: ArrangeArgs) -> Character | None:
+    """이 역할에 바라는 소리 성격: 장르의 기본 성격 위에 LLM이 적은 것을 덮는다. 둘 다 없으면 None"""
+    usual = riff.VOICES[args.style].tone if role == "arp" else next((p.tone for p in SHEETS[args.style].parts if p.role == role), {})  # type: ignore[index]
+    said = next((p.tone.model_dump(exclude_none=True) for p in args.parts if p.role == role and p.tone), {})
+    return Character(**{**usual, **said}) if usual or said else None
+
+
+def _pack_layers(project: Project, made: dict[str, str], args: ArrangeArgs) -> Project:
     """나눈 층(트랙 id → 층)의 소리를 샘플팩에서"""
+    style = args.style
     wish = {"top": riff.VOICES[style].sample, **{k: next(p.sample for p in SHEETS[style].parts if p.role == LAYER_ROLE[k]) for k in ("mid", "low")}}
     for i, name in made.items():
         t = next(t for t in project.tracks if t.id == i)
         pool = named(wish[name]) if wish[name] else []
-        if picks := recommend(t, project.tempo, pool, None, project, style, LAYER_ROLE[name]):  # type: ignore[arg-type]
+        if picks := recommend(t, project.tempo, pool, None, project, style, LAYER_ROLE[name], _want({"top": "arp"}.get(name, LAYER_ROLE[name]), args)):  # type: ignore[arg-type]
             t = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
             project = project.model_copy(update={"tracks": [t if x.id == i else x for x in project.tracks]})
     return project
@@ -426,10 +435,12 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs) -> Project:
     out, _ = auto_samples(project, [t.id for t in project.tracks if t.id in ids and t.is_drum], args.style)
     color = {p.name for p in SHEETS[args.style].parts if p.role == "color"}  # type: ignore[index]
     plain = out.model_copy(update={"tracks": [t for t in out.tracks if t.name not in color]})  # 색깔 소리가 다른 파트의 소리를 바꾸지 않게
+    roles = {**{p.name: p.role for p in SHEETS[args.style].parts if p.role in ("pad", "keys", "arp")}, LOOP_TRACK: "arp"}  # type: ignore[index]
     tracks = []
     for t in out.tracks:
         pool = named(wish[t.name]) if t.id in ids and t.name in wish else []
-        if picks := recommend(t, out.tempo, pool, None, out if t.name in color else plain, args.style):
+        if picks := recommend(t, out.tempo, pool, None, out if t.name in color else plain, args.style,
+                              want=_want(roles[t.name], args) if t.name in roles else None):
             t = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
         tracks.append(t)
     return out.model_copy(update={"tracks": tracks})
@@ -562,7 +573,7 @@ def _band(project: Project, args: ArrangeArgs) -> ToolResult | None:
         out = _pack_sounds(out, ids, args)
         new = [t for t in new if any(x.id == t.id for x in out.tracks)]
         ids = {t.id for t in new}
-        out = _pack_layers(out, {x.id: name for i, made in cut.items() for x, name in zip(made, layers(next(t for t in loops if t.id == i)))}, args.style)
+        out = _pack_layers(out, {x.id: name for i, made in cut.items() for x, name in zip(made, layers(next(t for t in loops if t.id == i)))}, args)
     shown = {t.id: f"'{t.sample.name}'" if t.sample else display_name(t.program) for t in out.tracks}
     out, report, fixed = _drop_rubs(out, done, list(ids), [], review(out, ids, []))
     laid = {t.name: t.id for t in new}

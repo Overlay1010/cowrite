@@ -1,7 +1,7 @@
 """내 샘플(원샷 WAV) 도구: use_sample, 그리고 트랙에 어울리는 샘플 추천.
 
 소리 파일은 사용자 브라우저에만 있다 (서버 · 저장소에 올리지 않음 — 남의 샘플 라이선스).
-브라우저가 파일마다 분석한 이름표(SampleInfo: 종류 · 기준음 · 길이 · 밝기)만 명령과 함께 보내 오고,
+브라우저가 파일마다 분석한 이름표(SampleInfo: 종류 · 기준음 · 길이 · 밝기 · 성격)만 명령과 함께 보내 오고,
 여기서는 그 이름표로 트랙 역할에 맞는 샘플을 점수로 고른다. 고르는 규칙이 코드에 있어서 LLM은 결과만 전한다.
 
 원샷은 기준음 하나를 재생 속도로 높이고 낮춰 연주한다 (frontend/src/audio/instruments.ts UserSampleVoice).
@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from contextvars import ContextVar
 from random import Random
-from typing import Iterator, Literal
+from typing import Annotated, Iterator, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -45,6 +46,39 @@ class Groove(BaseModel):
     genre: str | None = Field(default=None, max_length=20, description="폴더 · 이름에 적힌 장르 (trap · boombap · lofi · house · pop)")
 
 
+class Tone(BaseModel):
+    """소리 성격 (frontend/src/samples/analyze.ts toneOf). 녹음된 음 높이에서 잰 값"""
+
+    attack: float = Field(ge=0, description="커지는 시간(초)")
+    decay: float = Field(ge=0, description="꺼지는 시간(초)")
+    hz: float = Field(ge=0, description="스펙트럼 중심")
+    noise: float = Field(ge=0, le=1, description="배음이 아닌 소리의 비율")
+    motion: float = Field(ge=0, description="일렁이는 정도")
+    width: float = Field(description="좌우 차이 / 가운데 (dB)")
+
+    def at(self, semitones: float) -> dict[str, float]:
+        """녹음된 음보다 이만큼 높게 칠 때의 성격 (재생 속도로 높이를 바꿔서 시간은 줄고 밝기는 오른다)"""
+        speed = 2 ** (semitones / 12)
+        return {"bright": self.hz * speed, "slow": self.attack / speed, "long": self.decay / speed,
+                "moving": self.motion, "wide": max(-30.0, self.width), "rough": self.noise}
+
+
+Level = Annotated[int, Field(ge=1, le=5)]
+
+
+class Character(BaseModel):
+    """바라는 소리 성격. 1 ~ 5, 3이 가운데. 같은 종류의 샘플끼리 견준 자리다"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bright: Level | None = Field(default=None, description="1 어두움 ~ 5 밝음")
+    slow: Level | None = Field(default=None, description="1 바로 울림 ~ 5 천천히 커짐")
+    long: Level | None = Field(default=None, description="1 짧게 끊김 ~ 5 여운이 김")
+    moving: Level | None = Field(default=None, description="1 잔잔함 ~ 5 일렁임")
+    wide: Level | None = Field(default=None, description="1 가운데로 모임 ~ 5 좌우로 넓음")
+    rough: Level | None = Field(default=None, description="1 깨끗함 ~ 5 거침 · 숨소리")
+
+
 class SampleInfo(BaseModel):
     """브라우저가 분석해 보내는 샘플 이름표 (frontend/src/samples/analyze.ts)."""
 
@@ -55,6 +89,7 @@ class SampleInfo(BaseModel):
     length: float = Field(ge=0, le=600, description="들리는 길이(초)")
     sustained: bool = Field(default=False, description="1초 뒤에도 크게 남아 있음 (패드처럼 끌 수 있는 소리)")
     brightness: float = Field(ge=0, le=1, description="0 어두움 ~ 1 밝음")
+    tone: Tone | None = Field(default=None, description="소리 성격 (음 하나로 연주하는 소리만)")
     drum: Literal["kick", "snare", "clap", "hat", "openhat", "tom", "crash", "ride", "perc"] | None = Field(
         default=None, description="드럼 원샷이면 역할 (킥 · 스네어 · 클랩 · 닫힌 햇 · 열린 햇 · 탐 · 크래시 · 라이드 · 퍼커션)"
     )
@@ -136,6 +171,14 @@ class Pick(BaseModel):
     reason: str
 
 
+RISE, STAY = 0.4, 0.6  # 패드는 화음 길이의 이만큼 안에 다 커지고, 이만큼은 버텨야 한다
+
+
+def _middle(track: Track) -> int:
+    pitches = sorted(n.pitch for n in track.notes)
+    return pitches[len(pitches) // 2]
+
+
 def _hold_seconds(track: Track, tempo: float) -> float:
     """트랙에서 긴 음(상위 1/4)의 길이(초)."""
     if not track.notes:
@@ -165,6 +208,12 @@ def score(sample: SampleInfo, role: Role, track: Track, tempo: float, prefer: Pr
     if role == "pad" and not sample.sustained:
         # 천천히 커지거나 줄어드는 긴 패드(12초)도 sustained가 아니라서, 트랙 음보다 넉넉히 길면 조금만 깎는다
         value -= 10 if sample.length >= 2 * hold > 0 else 30
+    if sample.tone and track.notes:
+        heard = sample.tone.at(_middle(track) - sample.root)
+        # 1.7초 화음에 다 커지는 데 5.4초 걸리는 패드가 1등 묶음에, 0.1초 음에 0.3초 걸리는 플럭이 메인 루프에 있었다
+        if heard["slow"] > (RISE * hold if role == "pad" else hold) or role == "pad" and heard["long"] < STAY * hold:
+            value -= NOT_PLAYED_COST
+            why.append("음 길이에 비해 너무 늦게 커지거나 빨리 꺼짐")
     if hold > sample.length:
         value -= min(20, 10 * (hold - sample.length))
     if track.notes:
@@ -192,6 +241,7 @@ def _prefer(sample: SampleInfo, prefer: Prefer | None) -> tuple[float, list[str]
     return bonus, ["어두운 소리" if sample.brightness < 0.4 else "밝은 소리" if sample.brightness > 0.6 else "중간 밝기"]
 
 
+FAR = 35  # 점. 성격으로 고를 때 1등보다 이만큼 넘게 낮은 소리는 후보가 아니다
 CLOSE = 3  # 점 — 다른 트랙까지 본 점수가 1등과 이만큼 안이면 곡마다 순서를 바꾼다 (말로 고른 쪽이 있으면 안 섞음).
 # 5로 두고 "빛깔이 비슷하면 -5"까지 했더니 lofi 패드 트랙에서 0.8초짜리 짧은 패드가 길게 끄는 패드와 동점이 돼 1등이 됐다
 
@@ -218,10 +268,33 @@ def _with_neighbors(pick: Pick, track: Track, project: Project, samples: dict[st
     return pick.model_copy(update={"score": round(value, 1), "reason": " · ".join(why)})
 
 
+def _by_character(picks: list[Pick], track: Track, want: Character) -> list[Pick]:
+    """바라는 성격에 가까운 순서. 음역 · 길이가 안 맞는 것(1등보다 FAR 넘게 낮음)은 빼고, 남은 것끼리 순위로 견준다"""
+    asked = {k: (v - 1) / 4 for k, v in want.model_dump(exclude_none=True).items()}
+    near = [p for p in picks if p.sample.tone and p.score >= picks[0].score - FAR]
+    if not asked or not near:
+        return picks
+    middle = _middle(track)
+    heard = {p.sample.id: p.sample.tone.at(middle - p.sample.root) for p in near}  # type: ignore[union-attr, operator]
+    line = {k: sorted(h[k] for h in heard.values()) for k in asked}
+
+    def away(p: Pick) -> float:
+        total = 0.0
+        for k, v in asked.items():
+            here = heard[p.sample.id][k]
+            rank = (bisect_left(line[k], here) + bisect_right(line[k], here) - 1) / 2 / max(1, len(near) - 1)
+            total += (rank - v) ** 2
+        return total
+
+    first = sorted(near, key=lambda p: (away(p), p.sample.name))
+    return first + [p for p in picks if p not in first]
+
+
 def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
-              project: Project | None = None, genre: str | None = None, role: Role | None = None) -> list[Pick]:
+              project: Project | None = None, genre: str | None = None, role: Role | None = None, want: Character | None = None) -> list[Pick]:
     """이 트랙에 어울리는 순서. role은 이미 정해진 역할 (없으면 트랙을 보고). 같은 점수면 이름 순 (결과가 매번 같게).
-    project를 주면 다른 트랙까지 보고, 점수가 비슷한 후보는 곡마다 순서를 바꾼다 (같은 곡이면 늘 같다)."""
+    project를 주면 다른 트랙까지 보고, 점수가 비슷한 후보는 곡마다 순서를 바꾼다 (같은 곡이면 늘 같다).
+    want를 주면 쓸 수 있는 후보 가운데 그 성격에 가까운 순서 ("나가 더 어울리는데" [듣기97])."""
     role = role or role_of(track)
     if role is None:
         return []
@@ -230,6 +303,10 @@ def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list
         by_id = {s.id: s for s in samples}
         picks = [_with_neighbors(p, track, project, by_id) for p in picks]
     ordered = sorted(picks, key=lambda p: (-p.score, p.sample.name))
+    if want is not None and ordered and track.notes:
+        ordered = _by_character(ordered, track, want)
+        if ordered[0].sample.tone:
+            return ordered
     if project is None or prefer is not None or not ordered:
         return ordered
     close = [p for p in ordered if ordered[0].score - p.score <= CLOSE]

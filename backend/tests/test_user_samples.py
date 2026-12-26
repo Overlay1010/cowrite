@@ -7,7 +7,7 @@ from app.agent.prompt import system_prompt
 from app.main import app
 from app.models.project import Note, Project, SampleRef, Track
 from app.tools import ToolError, run_tool
-from app.tools.samples import SampleInfo, auto_samples, library, recommend, recommend_drum, role_of
+from app.tools.samples import Character, SampleInfo, Tone, auto_samples, library, recommend, recommend_drum, role_of
 
 from tests.test_agent import FakeLLM, calls, lofi, say, upload_lofi  # noqa: F401 (lofi는 fixture)
 
@@ -491,3 +491,42 @@ def test_new_samples_play_at_heard_loudness_and_old_songs_keep_theirs():
         picked, _ = auto_samples(song, ["t1"])
         asked = run_tool(song, "use_sample", {"track_ids": ["t1"], "sample": "LEAD New C4"}).project
     assert picked.tracks[0].sample.leveled and asked.tracks[0].sample.leveled
+
+
+def toned(name, kind, root=60, **t):
+    return info(name, kind, root, length=8, sustained=True).model_copy(
+        update={"tone": Tone(**{"attack": .1, "decay": 5, "hz": 400, "noise": .02, "motion": 3, "width": -6, **t})})
+
+
+def test_character_picks_the_nearest_playable_sound():
+    chord = Track(id="p", name="Pad", program=89, notes=[Note(pitch=60, start=b, duration=4, velocity=80) for b in (0, 4, 8)])  # 120 BPM: 2초
+    pads = [toned("PAD Dark", "pad", hz=200), toned("PAD Bright", "pad", hz=900), toned("PAD Slow", "pad", hz=100, attack=4),
+            toned("PAD Short", "pad", hz=90, decay=.3), info("PAD Old", "pad", 60, 8, True)]
+    first = lambda **want: recommend(chord, 120, pads, want=Character(**want))[0].sample.name  # noqa: E731
+    assert first(bright=1) == "PAD Dark" and first(bright=5) == "PAD Bright"  # 더 어두워도 2초 안에 안 커지는 · 꺼지는 패드는 아니다
+    assert {p.sample.name for p in recommend(chord, 120, pads, want=Character(bright=1))} == {p.name for p in pads}  # 후보는 그대로 다 돌려준다
+    assert recommend(chord, 120, pads)[0].sample.name not in ("PAD Slow", "PAD Short")  # 성격을 안 적어도
+    old = [s.model_copy(update={"tone": None}) for s in pads]  # 아직 다시 분석하지 않은 샘플
+    assert recommend(chord, 120, old, want=Character(bright=1)) == recommend(chord, 120, old)
+
+
+def test_character_is_heard_at_the_played_pitch():
+    high = Track(id="p", name="Pad", program=89, notes=[Note(pitch=60, start=0, duration=4, velocity=80)])
+    low_root, same = toned("PAD Low", "pad", 48, hz=300), toned("PAD Same", "pad", 60, hz=400)  # 한 옥타브 올려 치면 300 → 600Hz
+    assert recommend(high, 120, [low_root, same], want=Character(bright=5))[0].sample.name == "PAD Low"
+
+
+def test_arrange_takes_character_from_the_genre_then_the_llm():
+    pack = [toned("PAD Dark", "pad", hz=200, motion=8), toned("PAD Bright", "pad", hz=900, motion=1), toned("PLUCK A", "pluck", 72)]
+    tune = Project(id="c", name="c", tempo=142, tracks=[Track(id="m", name="Melody", program=81, notes=[
+        Note(pitch=p, start=i * 2, duration=1.5, velocity=90) for i, p in enumerate([72, 75, 79, 75, 72, 70, 67, 72] * 2)])])
+
+    def pad(tone=None):
+        parts = [{"role": r} for r in ("drums", "bass", "keys", "arp")] + [{"role": "pad", **({"tone": tone} if tone else {})}]
+        with library(pack):
+            done = run_tool(tune, "arrange", {"style": "trap", "parts": parts})
+        return next(t for t in done.project.tracks if t.name == "Pad").sample.name
+
+    assert pad() == "PAD Dark" and pad({"bright": 5, "moving": 1}) == "PAD Bright"
+    with pytest.raises(ToolError):
+        pad({"bright": 9})

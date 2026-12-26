@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from random import Random
 
 from app.generate.jpop import BAR, _Band, _note
@@ -36,18 +36,19 @@ class Voice:
     sample: str
     rows: tuple[str, ...]
     half: bool = False
+    tone: dict[str, int] = field(default_factory=dict)  # 바라는 소리 성격 (sheet.py Part.tone과 같음)
 
 
 VOICES = {
     "trap": Voice(11, 72, 94, 10, r"\bbell\b", (
         "x--x--x-----x---x--x--x---------", "x-----x-----x---x---x---x-------", "x---x---x--x----x---x---x-----x-",
-        "....x---x---x---x-------x---x---", "x-x---x---x-----x-x---x-----x---"), half=True),
+        "....x---x---x---x-------x---x---", "x-x---x---x-----x-x---x-----x---"), half=True, tone={"bright": 2, "long": 4, "wide": 4, "rough": 2}),
     "kpop": Voice(81, 67, 76, 12, r"\bpluck\b", (
         "x.x..x.x..x.x...x.x..x.x..x..x.x", "x..x..x...x..x..x..x..x...x.x.x.", "..x..x..x..x..x...x..x..x.x.x...",
-        "x..x.x..x..x.x..x..x.x..x.......")),
+        "x..x.x..x..x.x..x..x.x..x......."), tone={"bright": 5, "long": 3, "wide": 5, "rough": 3}),
     "pop": Voice(81, 67, 86, 12, r"\bpluck\b", (
         "x..x..x...x.x...x..x..x.........", "x.x.x..x..x-....x.x.x..x..x.x...", "..x.x.x...x.x-....x.x.x...x---..",
-        "x...x..x..x-....x...x..x..x.x-..")),
+        "x...x..x..x-....x...x..x..x.x-.."), tone={"bright": 3, "long": 4, "wide": 3, "rough": 1}),
     "rnb": Voice(27, 64, 99, 20, "", (
         "..x.x--x----x.x.x-----..x.x-....", "x--x--x-..x.x-..x--x--------x.x.", "....x.x-x---........x.x-x-x---..")),
 }

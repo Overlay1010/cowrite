@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { ANALYSIS_VERSION, KIND_NAMES, analyze, drumFromName, type SampleMeta } from './analyze'
+import { KIND_NAMES, analyze, drumFromName, isStale, type SampleMeta } from './analyze'
 import { BUILTIN, builtinUrl } from './builtin'
 
 // 내 샘플팩: 사용자가 넣은 원샷 파일과 분석한 이름표를 이 브라우저(IndexedDB)에만 저장한다.
@@ -45,6 +45,13 @@ async function idOf(bytes: ArrayBuffer): Promise<string> {
 /** 압축을 풀어 소리 데이터로. 재생 · 분석이 같이 쓴다 (44.1kHz로 맞춤) */
 async function decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
   return new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes)
+}
+
+/** (왼쪽 - 오른쪽) / 2. 모노면 null */
+function sideOf(buffer: AudioBuffer): Float32Array | null {
+  if (buffer.numberOfChannels < 2) return null
+  const right = buffer.getChannelData(1)
+  return buffer.getChannelData(0).map((v, i) => (v - right[i]) / 2)
 }
 
 function mono(buffer: AudioBuffer): Float32Array {
@@ -128,7 +135,7 @@ export const useSamples = create<LibraryState>((set, get) => ({
         } else {
           const buffer = await decode(bytes.slice(0)) // 풀기는 원본 버퍼를 넘겨받아 비워서 사본으로
           const folder = (file.webkitRelativePath || '').split('/').slice(0, -1).join('/')
-          const meta = analyze(id, file.name, folder, mono(buffer), buffer.sampleRate)
+          const meta = analyze(id, file.name, folder, mono(buffer), buffer.sampleRate, sideOf(buffer))
           await tx('readwrite', (s) => s.put({ meta, blob: file } satisfies Stored))
           known.add(id)
           fresh.push(meta)
@@ -178,8 +185,8 @@ export const sampleMeta = (id: string) => (builtinUrl(id) ? BUILTIN : useSamples
 
 /** 서버에 보내는 이름표 (backend app/tools/samples.py SampleInfo) — 소리 파일은 보내지 않는다. 루프는 리듬(치는 자리 · 세기)도 */
 export const sampleInfos = () =>
-  useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, drum, groove }) => ({
-    id, name, kind, root, length, sustained, brightness, drum: drum ?? null,
+  useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, tone, drum, groove }) => ({
+    id, name, kind, root, length, sustained, brightness, tone: tone ?? null, drum: drum ?? null,
     // 자르는 자리(cuts)는 브라우저 재생에만 쓰여 서버에는 보내지 않는다
     groove: kind === 'loop' && groove ? { bpm: groove.bpm, beats: groove.beats, hits: groove.hits, role: groove.role ?? null, set: groove.set ?? null, genre: groove.genre ?? null } : null,
   }))
@@ -193,12 +200,12 @@ export async function freshSampleInfos() {
 }
 
 /** 다시 읽을 루프가 남았는지 (채팅 진행 문구용) */
-export const loopsStale = () => useSamples.getState().samples.some((s) => s.kind === 'loop' && s.v !== ANALYSIS_VERSION)
+export const loopsStale = () => useSamples.getState().samples.some((s) => s.kind === 'loop' && isStale(s))
 
-/** 예전 규칙으로 분석한 샘플(ANALYSIS_VERSION이 다름)을 다시 분석한다. 사용자가 고친 종류 · 드럼 역할 · 기준음은 그대로.
+/** 예전 규칙으로 분석한 샘플(isStale)을 다시 분석한다. 사용자가 고친 종류 · 드럼 역할 · 기준음은 그대로.
  * 루프부터 (리듬이 채팅으로 나가서). 돌려주는 약속은 루프를 다 읽으면 풀리고, 나머지는 그 뒤에 이어서 읽는다 */
 function upgrade(rows: Stored[]): Promise<void> {
-  const old = rows.filter((r) => r.meta.v !== ANALYSIS_VERSION)
+  const old = rows.filter((r) => isStale(r.meta))
   const loops = old.filter((r) => r.meta.kind === 'loop')
   const rest = old.filter((r) => r.meta.kind !== 'loop')
   if (!old.length) return Promise.resolve()
@@ -208,7 +215,7 @@ function upgrade(rows: Stored[]): Promise<void> {
     for (const row of list) {
       await reanalyze(row)
       useSamples.setState({ upgrading: { done: ++done, total: old.length } })
-      if (done % 8 === 0) await new Promise((r) => setTimeout(r, 0)) // 화면이 멈추지 않게
+      if (done % 2 === 0) await new Promise((r) => setTimeout(r, 0)) // 화면이 멈추지 않게
     }
   }
   const first = run(loops)
@@ -219,7 +226,7 @@ function upgrade(rows: Stored[]): Promise<void> {
 async function reanalyze(row: Stored) {
   try {
     const buffer = await decode(await row.blob.arrayBuffer())
-    const fresh = analyze(row.meta.id, `${row.meta.name}.wav`, row.meta.folder, mono(buffer), buffer.sampleRate)
+    const fresh = analyze(row.meta.id, `${row.meta.name}.wav`, row.meta.folder, mono(buffer), buffer.sampleRate, sideOf(buffer))
     const meta: SampleMeta = {
       ...fresh,
       ...(row.meta.kindFrom === 'user' ? { kind: row.meta.kind, drum: row.meta.drum ?? null, kindFrom: 'user' as const } : {}),

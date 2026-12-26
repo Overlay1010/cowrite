@@ -63,7 +63,10 @@ def _lanes(track: Track) -> dict[str, list[int]]:
 
 
 def _tone(s: SampleInfo) -> str:
-    return f"{s.length:.1f}초 " + ("어두움" if s.brightness < 0.3 else "밝음" if s.brightness > 0.6 else "중간")
+    words = ["어두움" if s.brightness < 0.3 else "밝음" if s.brightness > 0.6 else "중간"]
+    if t := s.tone:  # 두드러진 성격만 (패드 · 플럭 · 벨 · 건반 111개에서 위쪽 넷 중 하나쯤 걸리는 값)
+        words += [w for w, on in (("천천히 커짐", t.attack > 0.5), ("일렁임", t.motion > 4), ("넓음", t.width > -3), ("거침", t.noise > 0.15)) if on]
+    return f"{s.length:.1f}초 " + " · ".join(words)
 
 
 def _some(names: list[SampleInfo], count: int, seed: str) -> list[SampleInfo]:

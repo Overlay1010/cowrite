@@ -44,7 +44,7 @@ from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.loops import LAYER_KO, TrackUse, layers, leading, pushed, settle
 from app.tools.instrument import display_name
 from app.tools.loops import level as loop_level
-from app.tools.samples import auto_samples, current_library, recommend
+from app.tools.samples import auto_samples, named, recommend
 from app.tools.sounds import sound_rows
 from app.tools.tracks import MAX_TRACKS
 from app.tools.generate import (
@@ -410,7 +410,7 @@ def _pack_layers(project: Project, made: dict[str, str], style: str) -> Project:
     wish = {"top": riff.VOICES[style].sample, **{k: next(p.sample for p in SHEETS[style].parts if p.role == LAYER_ROLE[k]) for k in ("mid", "low")}}
     for i, name in made.items():
         t = next(t for t in project.tracks if t.id == i)
-        pool = [s for s in current_library() if wish[name] and re.search(wish[name], s.name, re.I)]
+        pool = named(wish[name]) if wish[name] else []
         if picks := recommend(t, project.tempo, pool, None, project, style, LAYER_ROLE[name]):  # type: ignore[arg-type]
             t = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
             project = project.model_copy(update={"tracks": [t if x.id == i else x for x in project.tracks]})
@@ -418,22 +418,19 @@ def _pack_layers(project: Project, made: dict[str, str], style: str) -> Project:
 
 
 def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs) -> Project:
-    """요즘 장르는 소리가 장르를 정한다(808 · 신스): 샘플팩이 있으면 연주표에 적은 이름 모양 안에서 고른다. 악기를 말한 파트는 그대로."""
+    """요즘 장르는 소리가 장르를 정한다(808 · 신스): 연주표에 적은 이름 모양 안에서, 샘플팩 → 앱 기본 원샷 순으로 고른다. 악기를 말한 파트는 그대로."""
     said = {p.role for p in args.parts if p.program is not None}
     wish = {p.name: p.sample for p in SHEETS[args.style].parts if p.sample and p.role not in said}  # type: ignore[index]
     if "arp" not in said and riff.VOICES[args.style].sample:  # type: ignore[index]
         wish[LOOP_TRACK] = riff.VOICES[args.style].sample  # type: ignore[index]
-    only = {p.name for p in SHEETS[args.style].parts if p.pack}  # type: ignore[index]
     out, _ = auto_samples(project, [t.id for t in project.tracks if t.id in ids and t.is_drum], args.style)
     color = {p.name for p in SHEETS[args.style].parts if p.role == "color"}  # type: ignore[index]
     plain = out.model_copy(update={"tracks": [t for t in out.tracks if t.name not in color]})  # 색깔 소리가 다른 파트의 소리를 바꾸지 않게
     tracks = []
     for t in out.tracks:
-        pool = [s for s in current_library() if re.search(wish[t.name], s.name, re.I)] if t.id in ids and t.name in wish else []
+        pool = named(wish[t.name]) if t.id in ids and t.name in wish else []
         if picks := recommend(t, out.tempo, pool, None, out if t.name in color else plain, args.style):
             t = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
-        elif t.id in ids and t.name in only:
-            continue
         tracks.append(t)
     return out.model_copy(update={"tracks": tracks})
 

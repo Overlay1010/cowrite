@@ -113,7 +113,7 @@ def note_name(pitch: int) -> str:
 def track_instrument(t: Track) -> str:
     """사용자가 고른 악기면 GM 이름까지, 아니면 기존처럼 악기 종류. 내 샘플을 쓰면 샘플 이름."""
     if t.sample:
-        return f"내 샘플 '{t.sample.name}' (샘플이 없는 곳에서는 {gm_name(t.program)})"
+        return f"{t.sample.label} (샘플이 없는 곳에서는 {gm_name(t.program)})"
     if t.program_set:
         return f"악기: {gm_name(t.program)} · {GM_FAMILIES[t.program // 8]}"
     return instrument(t.program)

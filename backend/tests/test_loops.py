@@ -211,5 +211,7 @@ def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
     vox, tune = by(sung.project)["Vox"], by(sung.project)["Track 1"]
     assert vox.notes and not [1 for v in vox.notes for n in tune.notes if min(v.start + v.duration, n.start + n.duration) - max(v.start, n.start) > .1]  # 노래가 쉴 때만
     plain = whole(song())
-    assert "Vox" not in by(plain.project) and "Swell" not in by(plain.project)  # 샘플팩에 없으면 안 깐다
+    have = {n: x.sample.id for n, x in by(plain.project).items() if x.sample}
+    assert have["808"] == "builtin:808" and have["Vox"].startswith("builtin:vocal_") and have["Swell"] == "builtin:vocal_reverse"  # 샘플팩에 없으면 앱 기본 소리로
+    assert t["Vox"].sample.id == "v0" and t["808"].sample.id == "builtin:808"  # 샘플팩에 있는 소리는 샘플팩에서
     assert by(plain.project)["Track 1"].notes == tune.notes  # 색깔 소리가 멜로디를 바꾸지 않는다

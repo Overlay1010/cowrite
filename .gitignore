@@ -23,7 +23,7 @@ backend/data/
 samples/Cymatics*
 samples/private/
 
-# 소리 파일은 하나도 올리지 않는다. 기본 드럼은 scripts/get_drums.py가 채운다
+# 소리 파일은 하나도 올리지 않는다. 기본 드럼은 scripts/get_sounds.py가 채운다
 *.wav
 *.mp3
 *.flac

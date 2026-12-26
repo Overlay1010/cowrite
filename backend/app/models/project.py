@@ -21,11 +21,15 @@ class Note(BaseModel):
 
 
 class SampleRef(BaseModel):
-    """사용자가 넣은 샘플(원샷) 하나. 소리 파일은 그 사람 브라우저에만 있고, 여기에는 이름표만 남긴다."""
+    """사용자가 넣은 샘플(원샷) 하나, 또는 앱 기본 원샷(id가 builtin:…). 내 샘플의 소리 파일은 그 사람 브라우저에만 있고, 여기에는 이름표만 남긴다."""
 
     id: str = Field(min_length=1, max_length=64, description="파일 내용으로 만든 id (같은 파일이면 같은 id)")
     name: str = Field(max_length=120, description="파일 이름 (확장자 뺀 것)")
     leveled: bool = Field(default=False, description="들리는 크기로 맞춰 재생 (2026-12-21부터 고른 멜로디 · 화음 샘플). 예전 곡은 표시가 없어 예전 크기 그대로")
+
+    @property
+    def label(self) -> str:
+        return f"{'기본 소리' if self.id.startswith('builtin:') else '내 샘플'} '{self.name}'"
 
 
 class AudioClip(BaseModel):

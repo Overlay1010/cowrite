@@ -10,6 +10,7 @@ import { DRUM_KITS, DRUM_NAMES, gmProgramOf } from '../audio/catalog'
 import { Meter } from './Meter'
 import { recommendSamples, type SamplePick } from '../api/client'
 import { sampleInfos, sampleMeta, useSamples } from '../samples/library'
+import { builtinUrl } from '../samples/builtin'
 import { useSamplePack } from '../store/samplePack'
 
 export function TrackList() {
@@ -219,7 +220,7 @@ function SampleOptions({ track, picks }: { track: Track; picks: SamplePick[] }) 
     <>
       {current && (
         <option value={`sample:${current.id}`}>
-          내 샘플 · {current.name}
+          {builtinUrl(current.id) ? '기본 소리' : '내 샘플'} · {current.name}
           {sampleMeta(current.id) ? '' : ' (이 브라우저에 없음)'}
         </option>
       )}

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { LEVELS } from './levels'
 import { PROGRAM_DB } from './programlevels'
-import { HQ_NOTES, HQ_PROGRAMS, SALAMANDER_URL, TONEJS_URL } from './hqset'
+import { FREEPATS_URL, HQ_NOTES, HQ_PROGRAMS, SALAMANDER_URL, TONEJS_URL } from './hqset'
 
 // 멜로디 악기 소리 세트. GM 세트 셋(FluidR3 · Musyng Kite · FatBoy)은 같은 GM 128개 악기를 mp3로 미리 녹음해 둔 것
 // (midi-js-soundfonts, 녹음 길이 3.13초로 같음). 기본인 고음질 세트는 피아노 · 기타 · 베이스 · 현악 · 관악처럼 자주 쓰는
@@ -75,6 +75,13 @@ const GM_NOTES = Array.from({ length: 88 }, (_, i) => 21 + i) // A0(21) ~ C8(108
 export function noteSource(program: number, name: string): NoteSource {
   const set = currentSet()
   const hq = set.id === 'hq' ? HQ_PROGRAMS[program] : undefined
+  if (hq && FREEPATS_URL[hq.source]) {
+    return {
+      baseUrl: FREEPATS_URL[hq.source],
+      notes: HQ_NOTES[hq.source],
+      file: (p) => `${SHARP_NAMES[p % 12].replace('s', '%23')}${Math.floor(p / 12) - 1}.flac`,
+    }
+  }
   if (hq) {
     return {
       baseUrl: hq.source === 'salamander' ? SALAMANDER_URL : `${TONEJS_URL}${hq.source}/`,

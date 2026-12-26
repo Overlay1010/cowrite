@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { ANALYSIS_VERSION, KIND_NAMES, analyze, drumFromName, type SampleMeta } from './analyze'
+import { BUILTIN, builtinUrl } from './builtin'
 
 // 내 샘플팩: 사용자가 넣은 원샷 파일과 분석한 이름표를 이 브라우저(IndexedDB)에만 저장한다.
 // 서버 · 저장소에는 올리지 않는다 (남의 샘플이라 라이선스상 퍼뜨리면 안 되고, 크기도 크다).
@@ -173,7 +174,7 @@ export const useSamples = create<LibraryState>((set, get) => ({
   },
 }))
 
-export const sampleMeta = (id: string) => useSamples.getState().samples.find((s) => s.id === id)
+export const sampleMeta = (id: string) => (builtinUrl(id) ? BUILTIN : useSamples.getState().samples).find((s) => s.id === id)
 
 /** 서버에 보내는 이름표 (backend app/tools/samples.py SampleInfo) — 소리 파일은 보내지 않는다. 루프는 리듬(치는 자리 · 세기)도 */
 export const sampleInfos = () =>
@@ -233,13 +234,15 @@ async function reanalyze(row: Stored) {
   }
 }
 
-/** 재생용 소리. 이 브라우저에 없으면 null */
+/** 재생용 소리 (내 샘플 · 앱 기본 원샷). 이 브라우저에 없으면 null */
 export function sampleBuffer(id: string): Promise<AudioBuffer | null> {
   let p = buffers.get(id)
   if (!p) {
-    p = tx<Stored>('readonly', (s) => s.get(id))
-      .then(async (row) => (row ? decode(await row.blob.arrayBuffer()) : null))
-      .catch(() => null)
+    const url = builtinUrl(id)
+    const bytes = url
+      ? fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null))
+      : tx<Stored>('readonly', (s) => s.get(id)).then((row) => row?.blob.arrayBuffer() ?? null)
+    p = bytes.then((b) => (b ? decode(b) : null)).catch(() => null)
     buffers.set(id, p)
   }
   return p

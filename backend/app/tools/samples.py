@@ -78,6 +78,24 @@ def current_library() -> tuple[SampleInfo, ...]:
     return _LIBRARY.get()
 
 
+# 앱 기본 원샷 (frontend/src/samples/builtin.ts와 같은 값). 연주표가 바라는 소리가 샘플팩에 없을 때만 쓴다 —
+# 내 샘플 목록(current_library)에는 넣지 않는다: "내 샘플로" · 추천 · 샘플팩 요약은 사용자가 넣은 것만 말해야 한다
+BUILTIN = (
+    SampleInfo(id="builtin:808", name="808 Long", kind="bass", root=24, length=2.99, sustained=True, brightness=0),
+    SampleInfo(id="builtin:pluck", name="Pluck", kind="pluck", root=60, length=2.17, brightness=.37),
+    SampleInfo(id="builtin:vocal_1", name="Vocal One Shot 1", kind="lead", root=58, length=1.14, brightness=.71),
+    SampleInfo(id="builtin:vocal_2", name="Vocal One Shot 2", kind="lead", root=65, length=.96, brightness=.84),
+    SampleInfo(id="builtin:vocal_3", name="Vocal One Shot 3", kind="lead", root=71, length=.58, brightness=.63),
+    SampleInfo(id="builtin:vocal_reverse", name="Vocal Reverse", kind="lead", root=58, length=2.59, brightness=.55),
+)
+
+
+def named(pattern: str) -> list[SampleInfo]:
+    """이름이 이 모양인 소리: 내 샘플팩에서, 없으면 앱 기본 원샷에서"""
+    fits = lambda s: re.search(pattern, s.name, re.I)  # noqa: E731
+    return [s for s in current_library() if fits(s)] or [s for s in BUILTIN if fits(s)]
+
+
 def note_name(pitch: int) -> str:
     return f"{NAMES[pitch % 12]}{pitch // 12 - 1}"
 
@@ -310,7 +328,7 @@ def _remove(project: Project, targets: list[Track], pitches: list[int] | None) -
                 lines.append(f"{t.name} {_roles_text(gone)}에서 내 샘플을 빼고 킷 소리로 돌렸어요.")
         elif t.sample:
             tracks[t.id] = t.model_copy(update={"sample": None})
-            lines.append(f"{t.name}에서 내 샘플 '{t.sample.name}'을 빼고 {display_name(heard_program(t))} 소리로 돌렸어요.")
+            lines.append(f"{t.name}에서 {t.sample.label}을 빼고 {display_name(heard_program(t))} 소리로 돌렸어요.")
     if not lines:
         return ToolResult(project=project, summary="내 샘플을 쓰는 트랙이 아니라 바뀐 게 없어요.")
     return ToolResult(project=project.model_copy(update={"tracks": list(tracks.values())}), changed_settings=True, summary=" ".join(lines))

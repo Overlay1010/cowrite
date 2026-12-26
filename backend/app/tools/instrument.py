@@ -126,7 +126,7 @@ def set_instrument(project: Project, args: SetInstrumentArgs) -> ToolResult:
             if t.program == args.program and t.program_set and t.sample is None:
                 same.append(t.name)
             else:
-                was = f"내 샘플 '{t.sample.name}'" if t.sample else GM_NAMES[t.program] if t.program_set or t.program else "지정 안 됨"
+                was = t.sample.label if t.sample else GM_NAMES[t.program] if t.program_set or t.program else "지정 안 됨"
                 changed.append(f"{t.name}({was})")
                 # GM 악기를 고르면 내 샘플은 뺀다 (샘플이 있으면 악기 번호보다 샘플이 들리므로)
                 t = t.model_copy(update={"program": args.program, "program_set": True, "sample": None})

@@ -45,8 +45,7 @@ class Part:
     late: float = 0.0  # 박. 뒤로 밀어 치기
     strum: float = 0.0  # 박. 화음을 아래부터 훑기
     answer: bool = False  # 멜로디가 노래하는 동안은 쉰다
-    sample: str = ""  # 샘플팩이 있으면 이름이 이 모양인 소리 가운데서 고른다 (없으면 program)
-    pack: bool = False  # 샘플팩에 그 소리가 있을 때만 깐다
+    sample: str = ""  # 이름이 이 모양인 소리를 샘플팩에서, 없으면 앱 기본 원샷에서 고른다 (둘 다 없으면 program)
 
 
 @dataclass(frozen=True)

@@ -21,7 +21,7 @@ COUNTER = Part("Counter", "color", "arp", program=73, low=67, voice=("3", "5", "
     "all": ("....2-------1---", "3---------------", "....3-------2---", "1-----------...."), "verse": (),
     "pre": (), "stop": ()})
 # 보컬 찹: 두 마디 · 네 마디 끝에서 짧게 답한다. 노래가 있는 곡에서는 줄 대신 노래가 쉬는 자리마다 (sheet.replies)
-VOX = Part("Vox", "color", "arp", program=85, low=60, voice=("1", "3", "5"), volume=96, velocity=86, gate=.9, pan=18, sample=r"\bvo(x|cal) (one ?shot|chop)", pack=True, answer=True, rows={
+VOX = Part("Vox", "color", "arp", program=85, low=60, voice=("1", "3", "5"), volume=96, velocity=86, gate=.9, pan=18, sample=r"\bvo(x|cal) (one ?shot|chop)", answer=True, rows={
     "all": ("................", "..........3-.2..", "................", "......2-..3-1---"), "verse": (), "pre": (), "stop": ()})
 
 # 2026년 K-POP에서 두드러진 하우스 · UK 개러지: 벌스는 킥이 비는 투스텝, 후렴은 박마다 킥 + 뒷박 오픈햇
@@ -89,7 +89,7 @@ HIPHOP = Sheet("힙합 밴드", kit=25, half=True, parts=(
         "all": ("x-------..x-----", "x---------------")}),
     Part("Bell", "arp", "arp", program=11, low=72, voice=("1", "3", "5"), volume=66, velocity=76, gate=1.0, pan=22, sample=r"\bbell\b", rows={
         "all": ("1--.3--.2---....", "4--.3--.1---....")}),
-    Part("Pad", "pad", "chord", program=89, low=48, voice=("1", "5"), volume=87, velocity=70, gate=1.0, sample=r"\bpad\b", rows={
+    Part("Pad", "pad", "chord", program=95, low=48, voice=("1", "5"), volume=87, velocity=70, gate=1.0, sample=r"\bpad\b", rows={
         "all": ("x---------------",)}),
     COUNTER, VOX,
 ))

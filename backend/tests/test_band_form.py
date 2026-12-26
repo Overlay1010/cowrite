@@ -31,7 +31,7 @@ def test_the_same_band_plays_the_whole_song(style):
     r = run_tool(p, "add_sections", {"sections": WHOLE, "style": style})
     q, sec = r.project, by(r.project)
     assert [x.kind for x in q.song_form] == ["verse", "pre", "chorus"] * 2 + ["bridge", "chorus", "outro"] and q.bar_count == 60
-    assert [(t.id, t.name, t.program, t.sample) for t in q.tracks if not t.name.startswith("Main Loop · ")] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
+    assert [(t.id, t.name, t.program, t.sample) for t in q.tracks if not t.name.startswith(("Main Loop · ", "Swell"))] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
     assert "부르지 마" in r.data["next"] and "벌스답게 덜고" in r.summary
     low = "808" if style == "trap" else "Bass"
     for name in ("Kick", low):

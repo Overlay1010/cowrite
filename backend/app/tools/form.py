@@ -61,7 +61,7 @@ from app.tools.arrange import BORROW, band_mark, continue_band
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.instrument import display_name
 from app.tools.loops import TrackUse, candidates, pushed, settle
-from app.tools.samples import current_library
+from app.tools.samples import BUILTIN, current_library
 from app.tools.tracks import MAX_TRACKS, new_track_id
 
 Kind = Literal["pre", "chorus", "bridge"]  # 새 진행을 까는 구간
@@ -409,10 +409,12 @@ COLORS = ("Counter", "Vox")  # 연주표의 색깔 소리 (app/generate/sheets.p
 
 
 def _swells(song: Project, form: list[SongPart], key: KeyInfo) -> tuple[Project, str | None]:
-    """후렴 첫 박에 딱 끝나게 거꾸로 커지는 소리를 깐다. 샘플팩에 음 높이가 읽힌 것이 있을 때만, 조의 5음에 맞춰 — 으뜸음은 후렴 앞 딸림화음의 3음과 반음으로 붙는다. (곡, 트랙 id)"""
+    """후렴 첫 박에 딱 끝나게 거꾸로 커지는 소리를 깐다. 샘플팩에서 음 높이가 읽힌 것, 맞는 것이 없으면 앱 기본 소리로. 조의 5음에 맞춰 — 으뜸음은 후렴 앞 딸림화음의 3음과 반음으로 붙는다. (곡, 트랙 id)"""
     old = next((t for t in song.tracks if t.name == SWELL_TRACK), None)
     spots = []
-    for s in current_library():
+    for s in (*current_library(), *BUILTIN):
+        if spots and s in BUILTIN:
+            break
         if s.root is None or s.kind in ("loop", "drum", "chord") or not SWELL.search(s.name) or (old and old.sample and old.sample.id != s.id):
             continue
         pitch = min((p for p in range(s.root - 6, s.root + 7) if (p - key.tonic) % 12 == 7), key=lambda p: (abs(p - s.root), p))
@@ -427,7 +429,8 @@ def _swells(song: Project, form: list[SongPart], key: KeyInfo) -> tuple[Project,
     notes = [Note(pitch=pitch, start=round(e - beats, 4), duration=round(beats, 4), velocity=112) for e in ends if e >= beats and all(abs(e - x) > .5 for x in have)]
     if old:
         return _with(song, old.id, notes), old.id
-    new = Track(id=new_track_id(song), name=SWELL_TRACK, program=54, program_set=True, use="chords", volume=120, sample=SampleRef(id=s.id, name=s.name, leveled=True), notes=notes)
+    # 기본 소리는 짧게 몰려 있어 같은 볼륨이면 후렴 직전에 곡 전체만큼 컸다
+    new = Track(id=new_track_id(song), name=SWELL_TRACK, program=54, program_set=True, use="chords", volume=95 if s in BUILTIN else 120, sample=SampleRef(id=s.id, name=s.name, leveled=True), notes=notes)
     return song.model_copy(update={"tracks": [*song.tracks, new]}), new.id
 
 

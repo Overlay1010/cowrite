@@ -3,6 +3,7 @@
 GM 사운드폰트(FluidR3 등)는 128개 악기를 한 세트로 녹음한 것이라 악기 하나하나가 얇고, 모든 음이 3.13초에서 잘려 있다.
 자주 쓰는 악기만 따로 녹음한 샘플로 바꾼다 (없는 악기는 FluidR3 그대로):
 - 피아노: Salamander Grand Piano (Alexander Holm, CC BY 3.0) — Tone.js가 올려 둔 것
+- 신스 패드: FreePats (CC0) — 3~4반음마다 녹음한 것
 - 기타 · 베이스 · 현악 · 관악 · 하프 · 오르간 등: tonejs-instruments (Nicholaus Brosowsky, CC BY 3.0 —
   원래 녹음은 VSCO 2 CE · Karoryfer · Freesound · 아이오와 대학)
 
@@ -25,6 +26,12 @@ from pathlib import Path
 TONEJS_COMMIT = "622c2f1c32c8cfce4158ddc3eb26e518ddef37e5"  # 2022-05-07 — 주소가 바뀌지 않게 커밋에 고정
 TONEJS = f"https://cdn.jsdelivr.net/gh/nbrosowsky/tonejs-instruments@{TONEJS_COMMIT}/samples/"
 SALAMANDER = "https://tonejs.github.io/audio/salamander/"
+# 저장소 @ 커밋 → 녹음된 음. 파일 이름이 "F#4.flac" 꼴이라 주소에는 %23으로
+FREEPATS = {
+    "new-age": ("f277fa2463180f2aee6f481c3d08644533f3ce98", [*range(36, 97, 4)]),
+    "synth-pad-choir": ("b801f7fc3eee44f575cd480750aea4f6a16a07a9", [*range(36, 103, 6)]),
+    "sweep-pad": ("ed3e294fcec8c3ea3ec84471f8c7a75bc09eba04", [*range(36, 85, 4)]),
+}
 FLUID = "https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/"
 OUT = Path(__file__).resolve().parents[1] / "frontend" / "src" / "audio" / "hqset.ts"
 LIMIT = 30.0  # FluidR3 녹음이 원래 작아서(바이올린 첫 1초 -30dB, 이 샘플들은 -10 ~ -20dB) 12dB 한계로는 모자랐다
@@ -45,6 +52,7 @@ PROGRAMS = {
     56: "trumpet", 57: "trombone", 58: "tuba", 60: "french-horn",
     65: "saxophone", 66: "saxophone",  # 알토 · 테너
     70: "bassoon", 71: "clarinet", 73: "flute",
+    88: "new-age", 91: "synth-pad-choir", 95: "sweep-pad",
 }
 
 
@@ -86,19 +94,25 @@ def decode(url: str) -> array.array | None:
     return array.array("h", raw)
 
 
-def level(url: str) -> float | None:
-    """앞 무음(최대의 5% 아래)을 뺀 첫 1초 RMS — 브라우저에서도 같은 자리부터 튼다."""
+def level(url: str, seconds: float = 1.0) -> float | None:
+    """앞 무음(최대의 5% 아래)을 뺀 첫 1초(seconds) RMS — 브라우저에서도 같은 자리부터 튼다."""
     x = decode(url)
     if not x:
         return None
     peak = max(abs(v) for v in x) or 1
     onset = next((i for i, v in enumerate(x) if abs(v) > peak * 0.05), 0)
-    seg = x[max(0, onset - 220):][:22050]
+    seg = x[max(0, onset - 220):][:round(22050 * seconds)]
     value = math.sqrt(sum(v * v for v in seg) / len(seg)) / 32768 if seg else 0.0
     return value if value > 1e-4 else None
 
 
+def freepats(source: str) -> str:
+    return f"https://cdn.jsdelivr.net/gh/freepats/{source}@{FREEPATS[source][0]}/samples/"
+
+
 def url_of(source: str, pitch: int) -> str:
+    if source in FREEPATS:
+        return f"{freepats(source)}{name_of(pitch).replace('s', '%23')}.flac"
     base = SALAMANDER if source == "salamander" else f"{TONEJS}{source}/"
     return f"{base}{name_of(pitch)}.mp3"
 
@@ -119,24 +133,44 @@ def offset(program: int, source: str, notes: list[int], gm: list[str], pool: Thr
     return round(max(-LIMIT, min(LIMIT, diffs[len(diffs) // 2])) * 2) / 2
 
 
+WARM_PAD = 89
+
+
+def pad_offset(program: int, source: str, gm: list[str]) -> float:
+    """새 패드는 같은 번호의 FluidR3가 아니라 늘 쓰던 따뜻한 패드(89)와 같은 크기로, 길게 눌러 듣는 3초를 C3~C5에서 비교한다.
+    같은 번호와 맞췄더니 FluidR3 스윕 패드가 원래 작아 곡에서 5dB 묻혔다 (2026-12-26)"""
+    text = (OUT.parent / "programlevels.ts").read_text(encoding="utf-8")
+    levels = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?(?=,)", text[text.index("= ["):])]  # 재생할 때 더해지는 악기끼리 맞춤
+    db = lambda url: 20 * math.log10(level(url, 3) or 1)  # noqa: E731
+    warm = sorted(db(f"{FLUID}{gm[WARM_PAD]}-mp3/{name_of(p, FLAT)}.mp3") for p in range(48, 73, 6))
+    mine = sorted(db(url_of(source, p)) for p in FREEPATS[source][1] if 48 <= p <= 72)
+    return round((warm[len(warm) // 2] + levels[WARM_PAD] - mine[len(mine) // 2] - levels[program]) * 2) / 2
+
+
 def main() -> None:
     with urllib.request.urlopen(f"{FLUID}names.json", timeout=30) as r:
         gm = json.load(r)
-    notes = {"salamander": salamander_notes(), **tonejs_notes()}
+    notes = {"salamander": salamander_notes(), **tonejs_notes(), **{s: n for s, (_, n) in FREEPATS.items()}}
     missing = {s for s in PROGRAMS.values() if s not in notes}
     if missing:
         sys.exit(f"음 목록이 없는 샘플: {missing}")
     with ThreadPoolExecutor(12) as pool:
         dbs = {p: offset(p, s, notes[s], gm, pool) for p, s in PROGRAMS.items()}
+    dbs |= {p: pad_offset(p, s, gm) for p, s in PROGRAMS.items() if s in FREEPATS}
+    dbs[29] = dbs[30] = dbs[27]  # 앰프로 찌그러뜨리기 전 크기가 같아야 한다 (audio/mix.ts)
     for program, source in PROGRAMS.items():
         print(f"{program:3} {gm[program]:28} {source:16} {dbs[program]:+5.1f} dB", file=sys.stderr)
     used = sorted(set(PROGRAMS.values()))
     lines = [
         "// 고음질 소리 세트: 악기마다 따로 녹음한 샘플 (없는 악기는 FluidR3). scripts/hq_soundset.py가 만든 파일이라 손으로 고치지 않는다.",
-        "// 피아노 Salamander Grand Piano (Alexander Holm, CC BY 3.0) · 그 밖 tonejs-instruments (Nicholaus Brosowsky, CC BY 3.0)",
+        "// 피아노 Salamander Grand Piano (Alexander Holm, CC BY 3.0) · 그 밖 tonejs-instruments (Nicholaus Brosowsky, CC BY 3.0) · 신스 패드 FreePats (CC0)",
         "",
         "export const SALAMANDER_URL = '" + SALAMANDER + "'",
         "export const TONEJS_URL = '" + TONEJS + "'",
+        "/** 신스 패드 (파일 이름이 F#4.flac 꼴) */",
+        "export const FREEPATS_URL: Record<string, string> = {",
+        *[f"  '{s}': '{freepats(s)}'," for s in FREEPATS],
+        "}",
         "",
         "/** 샘플 이름 → 녹음된 음 (MIDI 번호, 파일 이름은 샵 표기: Cs4.mp3) */",
         "export const HQ_NOTES: Record<string, number[]> = {",

@@ -17,7 +17,7 @@ def verse(style: str | None = "rock", bars: int = 8, tempo: float = 100) -> Proj
     line = [(67, 64, 67, 72), (67, 71, 67, 62), (69, 72, 69, 64), (69, 65, 69, 67)]
     notes = [Note(pitch=line[b % 4][i], start=b * 4 + i, duration=0.9, velocity=90) for b in range(bars) for i in range(4)]
     p = Project(id="v", tempo=tempo, tracks=[Track(id="t1", name="Melody", program=80, program_set=True, notes=notes)])
-    return run_tool(p, "arrange", {"parts": PARTS, "progression": ["C", "G", "Am", "F"], **({"style": style} if style else {})}).project
+    return run_tool(p, "arrange", {"parts": PARTS, "picked": style not in ("trap", "pop", "kpop", "rnb"), "progression": ["C", "G", "Am", "F"], **({"style": style} if style else {})}).project
 
 
 def between(project: Project, name: str, a: int, b: int) -> list[Note]:

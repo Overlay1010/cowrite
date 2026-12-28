@@ -134,6 +134,23 @@ def test_only_asked_parts_get_a_hook():
     assert "Main Loop" not in by(run_tool(song(), "arrange", {"style": "trap", "parts": ALL[:2]}).project)
 
 
+@pytest.mark.parametrize("style, more", [("lofi", {"Chords", "Arp"}), ("jpop", {"Piano", "Dist Guitar L", "Clean Guitar"}), ("funk", {"Clav", "Cut Guitar"}), ("trap", {"Dark Keys", "Main Loop"})])
+def test_whole_backing_means_every_part(style, more):
+    """"반주 전부 깔아줘는 왜 드럼 베이스 패드만 까는거야?" (2026-12-28)"""
+    three = {"style": style, "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "pad"}]}
+    assert more <= by(run_tool(song(), "arrange", three).project).keys()
+    assert not more & by(run_tool(song(), "arrange", {**three, "picked": True}).project).keys()  # 집어 말했으면 그것만
+
+
+def test_uploaded_loop_keeps_its_place():
+    three = {"style": "lofi", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "pad"}]}
+    made = by(run_tool(riff(), "arrange", three).project)
+    assert "Arp" not in made and "Pad" in made
+    padded = run_tool(song(), "arrange", {"style": "lofi", "picked": True, "parts": [{"role": "pad"}]}).project
+    more = run_tool(padded, "arrange", {"style": "lofi", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "keys"}]}).project
+    assert sum(t.name.startswith("Pad") for t in more.tracks) == 1  # 있는 패드 위에 패드를 또 깔지 않는다
+
+
 def test_forgotten_hook_is_added_unless_parts_were_picked():
     """Haiku는 "어둡게 · 잔잔하게"에서 arp를 빼 버렸다 — "멜로디는 있는데 메인루프가 없네??" ([듣기98])"""
     parts = [{"role": "drums"}, {"role": "bass"}, {"role": "keys", "tone": {"bright": 2}}, {"role": "pad"}]

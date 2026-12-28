@@ -350,6 +350,12 @@ CASES: list[Case] = [
     case("O10", "편곡", "lofi_melody", "드럼이랑 베이스 깔고 멜로디도 새로 하나 만들어줘",
          [Call("arrange", {"parts": Parts((("drums", None), ("melody", None), ("bass", None))), "lift": None})],
          note="멜로디는 말했을 때만 편곡에 (O01처럼 말이 없으면 넣지 않는다)"),
+    case("O11", "편곡", "lofi_melody", "팝으로 반주 전부 깔아줘",
+         [Call("arrange", {"style": "pop", "parts": Parts((("drums", None), ("bass", None), ("keys", None), ("arp", None), ("pad", None))), "lift": None})],
+         note="전부 = 다섯 역할 (2026-12-28 전에는 드럼 · 베이스 · 패드)"),
+    case("O12", "편곡", "lofi_melody", "로파이로 드럼이랑 베이스, 패드만 깔아줘",
+         [Call("arrange", {"style": "lofi", "parts": Parts((("drums", None), ("bass", None), ("pad", None))), "picked": True, "lift": None})],
+         note="집어 말하면 그것만 — picked가 없으면 코드가 나머지를 채운다"),
     case("O01", "편곡", "lofi_melody", "드럼이랑 베이스, 패드 깔아줘",
          [Call("arrange", {"parts": Parts((("drums", None), ("bass", None), ("pad", None))), "lift": None})]),
     case("O02", "편곡", "lofi_melody", "로파이 느낌으로 반주 전부 깔아줘. 9마디부터는 더 꽉 차게",
@@ -421,4 +427,4 @@ CASES: list[Case] = [
     case("L04", "영어", "lofi_groove", "make it sound better", note="막연함 → 되묻기", english=True),
 ]
 
-assert len(CASES) == 155 and len({c.id for c in CASES}) == 155
+assert len(CASES) == 157 and len({c.id for c in CASES}) == 157

@@ -10,11 +10,14 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from bisect import bisect_left, bisect_right
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cache
+from pathlib import Path
 from random import Random
 from typing import Annotated, Iterator, Literal
 
@@ -55,6 +58,7 @@ class Tone(BaseModel):
     noise: float = Field(ge=0, le=1, description="배음이 아닌 소리의 비율")
     motion: float = Field(ge=0, description="일렁이는 정도")
     width: float = Field(description="좌우 차이 / 가운데 (dB)")
+    finger: list[float] | None = Field(default=None, min_length=16, max_length=16, description="배음 묶음마다의 크기(dB): 울리기 시작할 때 8개, 0.25초 뒤 8개")
 
     def at(self, semitones: float) -> dict[str, float]:
         """녹음된 음보다 이만큼 높게 칠 때의 성격 (재생 속도로 높이를 바꿔서 시간은 줄고 밝기는 오른다)"""
@@ -125,10 +129,48 @@ BUILTIN = (
 )
 
 
-def named(pattern: str) -> list[SampleInfo]:
-    """이름이 이 모양인 소리: 내 샘플팩에서, 없으면 앱 기본 원샷에서"""
-    fits = lambda s: re.search(pattern, s.name, re.I)  # noqa: E731
-    return [s for s in current_library() if fits(s)] or [s for s in BUILTIN if fits(s)]
+# ---------- 닮은 소리 ----------
+# "이름으로 찾으면 안되고 어울리는걸 찾아야지" (2026-12-28): 파일 이름의 BELL · PAD로 찾았더니 이름을 다르게 붙인 팩에서는 못 찾고,
+# 피아노 · 기타는 있어도 안 썼다. 앱 기본 악기의 소리(prints.json, scripts/sound_prints.py)와 샘플의 소리를 견줘 닮은 것을 찾는다.
+
+ALIKE = 1.8  # 이보다 멀면 그 악기 자리에 안 쓴다 (기본 악기로 둔다)
+REACH = 18  # 반음. 녹음된 음이 트랙 가운데 음에서 이보다 멀면 그 악기로 안 들린다
+SAME = .4  # 거리 차이가 이만큼 안이면 똑같이 닮은 것 — 곡마다 다르게 고른다 (안 그랬더니 여섯 곡이 모두 같은 보컬 샘플이었다)
+LIKE = 40  # 점. 거리 1마다 깎는다
+UNPLAYABLE = ("loop", "drum", "chord")  # 음 하나로 연주할 수 없는 것
+
+
+def soundprint(tone: Tone) -> list[float] | None:
+    """소리를 스무 칸으로: 배음 비율 16 + 커지는 시간 · 꺼지는 시간 · 배음이 아닌 소리 · 일렁임. 크기는 귀에 다르게 들리는 만큼 맞췄다"""
+    if tone.finger is None:
+        return None
+    return [max(-40.0, x) / 20 for x in tone.finger] + [
+        math.log2(max(.02, tone.attack)) / 1.5, math.log2(max(.05, tone.decay)) / 1.2, min(tone.noise, .5) * 6, min(tone.motion, 6) / 12]
+
+
+@cache
+def prints() -> dict[str, list[list[float]]]:
+    """GM 악기 번호 · 808 · pluck · voice → 그 소리의 지문들"""
+    return json.loads(Path(__file__).with_name("prints.json").read_text(encoding="utf-8"))
+
+
+def unlike(sample: SampleInfo, sound: str) -> float | None:
+    """그 악기와 얼마나 다른 소리인가. 못 재면 None"""
+    mine = soundprint(sample.tone) if sample.tone and sample.kind not in UNPLAYABLE else None
+    refs = prints().get(sound)
+    return min(math.dist(mine, r) for r in refs) if mine and refs else None
+
+
+def alike(sound: str, track: Track) -> list[SampleInfo]:
+    """이 악기와 닮고 음역도 맞는 소리: 내 샘플팩에서, 없으면 앱 기본 원샷에서. 배음 비율만 보면 808이 피아노 · 하프와 닮았다"""
+    middle, near = _middle(track), []
+    for s in current_library():
+        d = unlike(s, sound)
+        if d is None or d > ALIKE or s.root is None or abs(s.root - middle) > REACH:
+            continue
+        if sound == "voice" or unlike(s, "voice") >= d:  # type: ignore[operator]  # 피아노 자리에 보컬 원샷이 뽑혔다
+            near.append(s)
+    return near or [s for s in BUILTIN if s.id.split(":")[1].split("_")[0] == {"voice": "vocal"}.get(sound, sound) and "reverse" not in s.id]
 
 
 def note_name(pitch: int) -> str:
@@ -188,9 +230,10 @@ def _hold_seconds(track: Track, tempo: float) -> float:
 
 
 def score(sample: SampleInfo, role: Role, track: Track, tempo: float, prefer: Prefer | None = None,
-          genre: str | None = None) -> Pick | None:
-    fit = FIT[role].get(sample.kind, 0.0)
-    if not fit or sample.root is None:
+          genre: str | None = None, like: str | None = None) -> Pick | None:
+    far = unlike(sample, like) if like else None
+    fit = FIT[role].get(sample.kind, 0.0) if far is None else 1 - far * LIKE / 100  # 소리를 쟀으면 이름 · 종류 말고 닮은 정도로
+    if far is None and not fit or sample.root is None:
         return None
     value = 100 * fit
     why = [f"{KIND_KO[sample.kind]} 샘플"]
@@ -295,14 +338,16 @@ def _by_character(picks: list[Pick], track: Track, want: Character, used: set[st
 
 
 def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
-              project: Project | None = None, genre: str | None = None, role: Role | None = None, want: Character | None = None) -> list[Pick]:
-    """이 트랙에 어울리는 순서. role은 이미 정해진 역할 (없으면 트랙을 보고). 같은 점수면 이름 순 (결과가 매번 같게).
+              project: Project | None = None, genre: str | None = None, role: Role | None = None, want: Character | None = None,
+              like: str | None = None) -> list[Pick]:
+    """이 트랙에 어울리는 순서. like: 닮아야 할 소리 (prints, 없으면 트랙의 지금 악기). role은 이미 정해진 역할 (없으면 트랙을 보고). 같은 점수면 이름 순 (결과가 매번 같게).
     project를 주면 다른 트랙까지 보고, 점수가 비슷한 후보는 곡마다 순서를 바꾼다 (같은 곡이면 늘 같다).
     want를 주면 쓸 수 있는 후보 가운데 그 성격에 가까운 순서 ("나가 더 어울리는데" [듣기97])."""
     role = role or role_of(track)
     if role is None:
         return []
-    picks = [p for s in samples if (p := score(s, role, track, tempo, prefer, genre))]
+    like = like or str(heard_program(track))
+    picks = [p for s in samples if (p := score(s, role, track, tempo, prefer, genre, like))]
     if project is not None:
         by_id = {s.id: s for s in samples}
         picks = [_with_neighbors(p, track, project, by_id) for p in picks]
@@ -313,7 +358,7 @@ def recommend(track: Track, tempo: float, samples: tuple[SampleInfo, ...] | list
             return ordered
     if project is None or prefer is not None or not ordered:
         return ordered
-    close = [p for p in ordered if ordered[0].score - p.score <= CLOSE]
+    close = [p for p in ordered if ordered[0].score - p.score <= (SAME * LIKE if unlike(p.sample, like) is not None else CLOSE)]
     Random(f"{project.id}:{track.id}").shuffle(close)
     return close + ordered[len(close):]
 

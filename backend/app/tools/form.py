@@ -32,7 +32,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import replace
 from itertools import product
 from math import ceil
@@ -61,7 +60,7 @@ from app.tools.arrange import BORROW, band_mark, continue_band
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.instrument import display_name
 from app.tools.loops import TrackUse, candidates, pushed, settle
-from app.tools.samples import BUILTIN, current_library
+from app.tools.samples import BUILTIN, SampleInfo, current_library
 from app.tools.tracks import MAX_TRACKS, new_track_id
 
 Kind = Literal["pre", "chorus", "bridge"]  # 새 진행을 까는 구간
@@ -402,7 +401,14 @@ def _swap(song: Project, loops: set[str], spots: list[tuple[float, float]], prog
     return song.model_copy(update={"tracks": tracks}), new.id
 
 
-SWELL = re.compile(r"\b(vocal|vox|voice|piano|pad|strings?|guitar)\b.*\brev(erse|ersed)?\b|\brev(erse|ersed)?\b.*\b(vocal|vox|voice|piano|pad|strings?|guitar)\b", re.I)
+def _swelling(s: SampleInfo) -> bool:
+    """거꾸로 돌린 소리처럼 천천히 커지다 뚝 끊기는 한 음 (이름 말고 소리로. 샘플팩의 "Reverse" 12개 중 10개를 찾는다)"""
+    if s in BUILTIN:
+        return s.id.endswith("reverse")
+    t = s.tone
+    return bool(t) and s.kind not in ("loop", "drum", "chord") and t.attack >= .3 * s.length and t.decay <= .5 and t.noise <= .2
+
+
 SWELL_BEATS = (3.0, 10.0)  # 이 길이 안에서 끝나는 소리만 (프리는 네 마디)
 SWELL_TRACK = "Swell"
 COLORS = ("Counter", "Vox")  # 연주표의 색깔 소리 (app/generate/sheets.py)
@@ -415,7 +421,7 @@ def _swells(song: Project, form: list[SongPart], key: KeyInfo) -> tuple[Project,
     for s in (*current_library(), *BUILTIN):
         if spots and s in BUILTIN:
             break
-        if s.root is None or s.kind in ("loop", "drum", "chord") or not SWELL.search(s.name) or (old and old.sample and old.sample.id != s.id):
+        if s.root is None or not _swelling(s) or (old and old.sample and old.sample.id != s.id):
             continue
         pitch = min((p for p in range(s.root - 6, s.root + 7) if (p - key.tonic) % 12 == 7), key=lambda p: (abs(p - s.root), p))
         beats = s.length / 2 ** ((pitch - s.root) / 12) * song.tempo / 60  # 높이면 빨리 끝난다

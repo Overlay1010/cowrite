@@ -46,7 +46,7 @@ class Part:
     strum: float = 0.0  # 박. 화음을 아래부터 훑기
     answer: bool = False  # 멜로디가 노래하는 동안은 쉰다
     tone: dict[str, int] = field(default_factory=dict)  # 바라는 소리 성격 (app/tools/samples.py Character). LLM이 적으면 그쪽이 먼저
-    sample: str = ""  # 이름이 이 모양인 소리를 샘플팩에서, 없으면 앱 기본 원샷에서 고른다 (둘 다 없으면 program)
+    sample: str = ""  # program 말고 이 소리와 닮은 것을 찾는다 (808 · pluck · voice, app/tools/samples.py prints)
 
 
 @dataclass(frozen=True)

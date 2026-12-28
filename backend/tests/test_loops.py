@@ -3,10 +3,12 @@
 import pytest
 
 from app.agent.prompt import project_summary
+from app.generate.riff import VOICES
 from app.models.project import Note, Project, Track
 from app.tools import run_tool, samples
 from app.tools.base import ToolError
 from app.tools.loops import candidates, guess_use, layers, repeats
+from tests.conftest import sounds_like
 
 ALL = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
 WHOLE = ["pre", "chorus", "second", "bridge", "outro"]
@@ -35,6 +37,10 @@ def song(bars=8):
 
 def bars(t, a, z):
     return sorted((round(n.start - a * 4, 2), n.pitch) for n in t.notes if a * 4 - .05 <= n.start < z * 4 - .05)
+
+
+def riff_voice(style):
+    return VOICES[style].program
 
 
 def by(p):
@@ -146,6 +152,41 @@ def test_forgotten_hook_is_added_unless_parts_were_picked():
     assert min(n.start for n in by(run_tool(song(), "arrange", {"style": "trap", "parts": late}).project)["Main Loop"].notes) >= 15
 
 
+def _look(notes):
+    """(마디당 치는 수, 한 번에 울리는 음, 가운데 길이)"""
+    on = {n.start for n in notes}
+    held = sorted(n.duration for n in notes)
+    return len(on) / 8, len(notes) / len(on), held[len(held) // 2]
+
+
+@pytest.mark.parametrize("style", ["trap", "kpop", "pop", "rnb"])
+def test_mood_changes_the_instruments_and_the_hook(style):
+    """어두운 힙합과 밝은 힙합이 하이햇 28음만 달랐다 ([듣기100]). 실제 곡처럼 어두우면 길게 한 줄로, 밝으면 짧게 겹쳐 친다."""
+    dark, bright = (by(run_tool(song(), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project) for m in ("어두움", "밝음"))
+    assert dark["Main Loop"].program != bright["Main Loop"].program
+    a, b = _look(dark["Main Loop"].notes), _look(bright["Main Loop"].notes)
+    assert a[1] == 1 and b[1] > 1.2 and a[2] > b[2]
+    # "어두운게 아닌거같은데 너무 밝게 느껴져" ([듣기103]): 반음으로 움직인다 (높이는 상관없다)
+    hook = dark["Main Loop"].notes
+    assert sum(abs(x.pitch - y.pitch) == 1 for x, y in zip(hook, hook[1:])) >= 3
+    plain = by(run_tool(song(), "arrange", {"style": style, "parts": ALL}).project)
+    assert plain["Main Loop"].program == riff_voice(style) and plain["Kick"].notes == dark["Kick"].notes
+
+
+def test_named_instrument_wins_over_the_mood():
+    parts = [{"role": "drums"}, {"role": "bass"}, {"role": "pad"}, {"role": "keys", "program": 19}, {"role": "arp", "program": 105}]
+    r = run_tool(song(), "arrange", {"style": "trap", "parts": parts, "mood": ["신남"]})
+    made = by(r.project)
+    assert made["Bell"].program == 105 and made["Dark Keys"].program == 19 and "Dark Keys =" not in r.summary
+
+
+def test_moody_hook_goes_on_through_the_sections():
+    laid = run_tool(song(), "arrange", {"style": "trap", "parts": ALL, "mood": ["애틋함"]}).project
+    q = run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap"}).project
+    hook = by(q)["Main Loop"]
+    assert hook.program == by(laid)["Main Loop"].program and max(n.start for n in hook.notes) > 40
+
+
 def test_band_follows_a_loop_that_comes_in_early():
     """루프가 4박째에 다음 코드로 먼저 넘어가면 808 · 패드도 거기서 바뀐다 (마디선까지 기다려 반음으로 부딪혔다)."""
     notes = []
@@ -208,8 +249,9 @@ def test_layers_go_through_the_song_together():
     assert bars(chords, 48, 56) == bars(chords, 12, 20) and len(bars(face, 48, 56)) > len(bars(face, 12, 20))  # 겹치는 것도 얼굴만
 
 
-VOICE_PACK = [samples.SampleInfo(id=f"v{i}", name=n, kind="lead", root=60, length=s, brightness=.5)
-              for i, (n, s) in enumerate((("Vocal One Shot 1 - C", 1.0), ("Vocal Reverse FX 2 - C", 3.0), ("FX - Feedback Reverse", 3.0)))]
+VOICE_PACK = [samples.SampleInfo(id=f"v{i}", name=n, kind="lead", root=60, length=s, brightness=.5, tone=t)  # 이름은 엉뚱해도 소리로 찾는다
+              for i, (n, s, t) in enumerate((("s01", 1.0, sounds_like("voice")), ("s02", 3.0, sounds_like("voice", attack=1.4, decay=.2)),
+                                             ("Vocal Reverse", 3.0, sounds_like("81"))))]
 
 
 def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
@@ -221,7 +263,7 @@ def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
         assert not bars(t[name], 0, 12) and bars(t[name], 12, 20) and not bars(t[name], 40, 48), name  # 벌스 · 프리 · 브리지는 쉰다
         assert t[name].use == "chords"
     swell = t["Swell"]
-    assert swell.sample.name.startswith("Vocal Reverse") and [round(n.start + n.duration, 2) for n in swell.notes] == [48, 128, 192]  # 후렴 첫 박에 끝난다
+    assert swell.sample.name == "s02" and [round(n.start + n.duration, 2) for n in swell.notes] == [48, 128, 192]  # 후렴 첫 박에 끝난다
     vox, tune = by(sung.project)["Vox"], by(sung.project)["Track 1"]
     assert vox.notes and not [1 for v in vox.notes for n in tune.notes if min(v.start + v.duration, n.start + n.duration) - max(v.start, n.start) > .1]  # 노래가 쉴 때만
     plain = whole(song())

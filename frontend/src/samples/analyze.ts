@@ -24,6 +24,8 @@ export interface Tone {
   motion: number
   /** 좌우 차이 / 가운데 (dB). 모노는 -60 */
   width: number
+  /** 소리 지문: 배음 묶음(FINGER)마다의 크기(dB), 울리기 시작할 때와 0.25초 뒤. 악기와 닮은 샘플을 이름 없이 찾는다 (backend app/tools/samples.py) */
+  finger?: number[]
 }
 
 export interface SampleMeta {
@@ -69,10 +71,10 @@ export const DRUM_ROLE_NAMES: Record<DrumRole, string> = {
 export const PLAYABLE: SampleKind[] = ['bass', 'keys', 'pluck', 'pad', 'lead', 'bell']
 
 /** 분석 규칙을 바꾸면 올린다 → 이미 넣은 샘플도 다음에 열 때 다시 분석 (2: 드럼 역할 · 최대 크기, 3: 루프를 드럼보다 먼저) */
-export const ANALYSIS_VERSION = 9 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브
+export const ANALYSIS_VERSION = 10 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브, 10: 소리 지문(finger) · 이름 없는 패드를 루프로 읽던 것
 
 /** 다시 분석해야 하는가. 8 → 9는 연주하는 소리에만 더한 것이라 루프 · 드럼(대부분)은 다시 읽지 않는다 */
-export const isStale = (m: SampleMeta) => m.v !== ANALYSIS_VERSION && !(m.v === 8 && !PLAYABLE.includes(m.kind))
+export const isStale = (m: SampleMeta) => m.v !== ANALYSIS_VERSION && !((m.v === 8 || m.v === 9) && !PLAYABLE.includes(m.kind) && m.kindFrom !== 'audio')
 
 /** 루프에 녹음된 리듬 — 격자에 맞추지 않은 그대로.
  * hits: 하이햇 타격 [루프 안 박, 세기 1~127, 열림(오래 울림) 1 · 아님 0]. cuts: 모든 타격의 박 (오디오로 깔 때 자르는 자리) */
@@ -471,7 +473,7 @@ function power(x: Float32Array, start: number, n: number): Float32Array {
   const re = new Float32Array(n)
   const im = new Float32Array(n)
   const len = Math.min(n, x.length - start)
-  for (let i = 0; i < len; i++) re[i] = x[start + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (len - 1)))
+  for (let i = 0; i < len; i++) re[i] = x[start + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / Math.max(1, len - 1)))
   fft(re, im)
   return re.slice(0, n / 2).map((v, i) => v * v + im[i] * im[i])
 }
@@ -514,6 +516,27 @@ function wobble(y: number[]): number {
     for (let i = 0; i < rest.length; i++) rest[i] -= dot * b[i]
   }
   return Math.sqrt(rest.reduce((s, v) => s + v * v, 0) / rest.length)
+}
+
+const FINGER = [[1, 1], [2, 2], [3, 3], [4, 4], [5, 6], [7, 9], [10, 14], [15, 22]] // 배음 번호
+
+function fingerOf(x: Float32Array, rate: number, root: number, on: number): number[] {
+  const n = 8192
+  const f0 = 440 * 2 ** ((root - 69) / 12)
+  return [on, on + Math.round(rate / 4)].flatMap((at) => {
+    if (at >= x.length - 1) return FINGER.map(() => -60)
+    const p = power(x, at, n)
+    let total = 1e-12
+    for (let i = 6; i < p.length; i++) total += p[i]
+    return FINGER.map(([low, high]) => {
+      let sum = 1e-6 * total
+      for (let h = low; h <= high; h++) {
+        const c = (f0 * h * n) / rate
+        for (let i = Math.round(c * 0.985) - 1; i <= Math.round(c * 1.015) + 1 && i < p.length; i++) sum += p[i]
+      }
+      return round(10 * Math.log10(sum / total), 1)
+    })
+  })
 }
 
 /** 소리 성격 재기. 처음 8초만 본다. side는 (왼쪽 - 오른쪽) / 2, 모노면 null */
@@ -579,7 +602,24 @@ export function toneOf(full: Float32Array, side: Float32Array | null, rate: numb
   return {
     attack: round((loud - on) * FRAME_S), decay: round(decay), hz: Math.round(weighted / sum), noise: round(off / tuned),
     motion: round(wobble(level.slice(settled)) + wobble(bright.slice(settled))), width: round(10 * Math.log10(wide / mid + 1e-6), 1),
+    finger: fingerOf(x, rate, root, from),
   }
+}
+
+const ONE_NOTE = 0.2 // 배음이 아닌 소리가 이만큼까지면 음 하나 (패드 가운데값 0.05, 루프 0.62)
+
+/** 끝까지 한 음인가: 여러 곳에서 읽은 음이 대부분 기준음(옥타브는 무시)이다 */
+function steady(x: Float32Array, rate: number, root: number, audible: number): boolean {
+  let same = 0
+  let read = 0
+  for (let i = 0; i < 12; i++) {
+    const r = yin(x, Math.round((audible * (i + 0.5)) / 12), rate)
+    if (!r || r.clarity < 0.7) continue
+    read++
+    const away = (((toMidi(r.hz) - root) % 12) + 18) % 12 - 6
+    if (Math.abs(away) < 0.8) same++
+  }
+  return same >= 0.8 * read
 }
 
 /** 샘플 하나 분석. data는 모노(채널 평균), side는 (왼쪽 - 오른쪽) / 2 — 모노 파일이면 null */
@@ -645,7 +685,8 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
   }
   if (!kind) {
     kindFrom = 'audio'
-    if (phrase && (root === null || length > 3)) kind = 'loop' // 음이 있는 소리는 더 길 때만 (떨림이 있는 패드를 루프로 보지 않게)
+    // 음이 있는 소리는 더 길고 다른 음이 섞였을 때만: 떨리는 패드 55개 중 36개를 루프로 읽었다 (이름을 가리고 잰 것, 2026-12-28)
+    if (phrase && (root === null || (length > 3 && !(root >= 48 && toneOf(data, side, rate, root).noise <= ONE_NOTE && steady(data, rate, root, length * rate))))) kind = 'loop'
     else if (root === null) kind = length < 1 ? 'drum' : 'other'
     else if (root < 48 && length < 0.6) kind = 'drum' // 낮고 짧게 끝나는 소리는 베이스 원샷보다 킥 (808 · 베이스는 꼬리가 길다)
     else if (root < 48) kind = 'bass'

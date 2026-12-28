@@ -9,6 +9,7 @@ from app.models.project import Note, Project, SampleRef, Track
 from app.tools import ToolError, run_tool
 from app.tools.samples import Character, SampleInfo, Tone, auto_samples, library, recommend, recommend_drum, role_of
 
+from tests.conftest import sounds_like
 from tests.test_agent import FakeLLM, calls, lofi, say, upload_lofi  # noqa: F401 (lofi는 fixture)
 
 
@@ -517,7 +518,8 @@ def test_character_is_heard_at_the_played_pitch():
 
 
 def test_arrange_takes_character_from_the_genre_then_the_llm():
-    pack = [toned("PAD Dark", "pad", hz=200, motion=8), toned("PAD Bright", "pad", hz=900, motion=1), toned("PLUCK A", "pluck", 72)]
+    like = lambda name, **t: toned(name, "pad").model_copy(update={"tone": sounds_like("95", **t)})  # noqa: E731
+    pack = [like("PAD Dark", hz=200, motion=5), like("PAD Bright", hz=900, motion=3), toned("PLUCK A", "pluck", 72)]
     tune = Project(id="c", name="c", tempo=142, tracks=[Track(id="m", name="Melody", program=81, notes=[
         Note(pitch=p, start=i * 2, duration=1.5, velocity=90) for i, p in enumerate([72, 75, 79, 75, 72, 70, 67, 72] * 2)])])
 

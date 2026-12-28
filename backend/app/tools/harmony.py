@@ -341,7 +341,8 @@ def _learned(project: Project, args: SuggestChordsArgs) -> ToolResult | None:
         if same < KEPT * sum(c.end - c.start for c in real) or bars in seen:
             continue
         seen.add(bars)
-        item = {"color": color, "bars": bars, "이 진행이 되풀이되는 곡": bank()[name]["songs"],
+        minor = sum(c.end - c.start for c in real if family(c.quality) == "min") / sum(c.end - c.start for c in real)
+        item = {"color": color, "bars": bars, "단화음 비율": f"{minor:.0%}", "이 진행이 되풀이되는 곡": bank()[name]["songs"],
                 "멜로디가 코드 음 위에 있는 비율": f"{on:.0%}", "reasons": _reasons(project, a.chords, bpb)}
         if on >= floor:
             items.append(item)
@@ -356,7 +357,7 @@ def _learned(project: Project, args: SuggestChordsArgs) -> ToolResult | None:
     return ToolResult(
         summary=f"조성 {key.name} · {' · '.join(args.mood or [])} 분위기의 곡에 많은 코드 진행 후보 {len(items)}개",
         data={"key": key.name, "candidates": items, "now": project.chord_plan.color if project.chord_plan else "안 고름",
-              "note": "아직 아무것도 안 바뀌었어요. 앞에 있을수록 말한 분위기의 곡에 더 많이 나오는 진행이에요. 사용자의 말에 맞는 하나를 골라 choose_chords로 정하고, "
+              "note": "아직 아무것도 안 바뀌었어요. 앞에 있을수록 말한 분위기의 곡에 더 많이 나오는 진행이에요. 어두운 쪽이면 단화음 비율이 높은 것이 더 어둡게 들려요. 사용자의 말에 맞는 하나를 골라 choose_chords로 정하고, "
                       "같은 차례에 arrange나 generate_로 깔아 (progression은 비워 둬). 답에서 고른 까닭은 이 결과만 근거로 한두 문장"},
     )
 

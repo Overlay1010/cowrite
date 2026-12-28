@@ -19,6 +19,13 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+def sounds_like(sound, **more):
+    """이 악기(GM 번호 · 808 · pluck · voice)처럼 들리는 소리 값 (app/tools/samples.py soundprint를 거꾸로)"""
+    from app.tools.samples import Tone, prints
+    v = prints()[sound][0]
+    return Tone(**{"attack": 2 ** (v[16] * 1.5), "decay": 2 ** (v[17] * 1.2), "hz": 400, "noise": v[18] / 6, "motion": v[19] * 12, "width": -6, "finger": [x * 20 for x in v[:16]], **more})
+
+
 def build_midi(tempo: float = 100.0, extra_tempo: float | None = None) -> bytes:
     pm = pretty_midi.PrettyMIDI(initial_tempo=tempo)
     spb = 60.0 / tempo

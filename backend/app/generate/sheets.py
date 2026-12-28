@@ -14,14 +14,13 @@ from dataclasses import replace
 from app.generate.sheet import Part, Sheet
 
 KICK, RIM, SNARE, CLAP, HAT = 36, 37, 38, 39, 42
-NOT_808 = r"^(?!.*808).*\bbass\b"
 
 # 대선율: 메인 루프가 짧게 움직이는 동안 길게 움직이는 한 줄. 두 번째 박에서 들어와 루프와 같은 때에 치지 않는다
 COUNTER = Part("Counter", "color", "arp", program=73, low=67, voice=("3", "5", "1"), volume=76, velocity=78, gate=.96, late=.02, pan=-24, rows={
     "all": ("....2-------1---", "3---------------", "....3-------2---", "1-----------...."), "verse": (),
     "pre": (), "stop": ()})
 # 보컬 찹: 두 마디 · 네 마디 끝에서 짧게 답한다. 노래가 있는 곡에서는 줄 대신 노래가 쉬는 자리마다 (sheet.replies)
-VOX = Part("Vox", "color", "arp", program=85, low=60, voice=("1", "3", "5"), volume=96, velocity=86, gate=.9, pan=18, sample=r"\bvo(x|cal) (one ?shot|chop)", answer=True, rows={
+VOX = Part("Vox", "color", "arp", program=85, low=60, voice=("1", "3", "5"), volume=96, velocity=86, gate=.9, pan=18, sample="voice", answer=True, rows={
     "all": ("................", "..........3-.2..", "................", "......2-..3-1---"), "verse": (), "pre": (), "stop": ()})
 
 # 2026년 K-POP에서 두드러진 하우스 · UK 개러지: 벌스는 킥이 비는 투스텝, 후렴은 박마다 킥 + 뒷박 오픈햇
@@ -41,18 +40,18 @@ KPOP = Sheet("K-POP 밴드", kit=26, swing=.03, parts=(
         "all": ("xo+oxo+oxo+oxo+o",),
         "verse": ("..x..ox...xo.ox.", "..x..ox...xo.o+."), "pre": ("..x...x...x...x.",) * 4 + ("..x.x.x...x.x.x.", "xoxoxoxoxoxoxoxo") * 2,
         "stop": ("xo+oxo+ox.......",)}),
-    Part("Bass", "bass", "line", program=38, low=28, volume=96, velocity=102, sample=NOT_808, gate=.85, rows={
+    Part("Bass", "bass", "line", program=38, low=28, volume=96, velocity=102, gate=.85, rows={
         "all": ("R.R-..R-.RR-..O.", "R.R-..R-.R5-.7O.", "R.R-..R-.RR-..O.", "R.R-..R-.R5-.7.>"),
         "verse": ("R-----R--.R-.O..", "R-----R--.5-.7..", "R-----R--.R-.O..", "R-----R--.5-.7.>"),
         "stop": ("R.R-..R-R.......",)}),
     Part("House Piano", "keys", "chord", program=0, low=55, voice=("1", "3", "5", "7"), volume=65, velocity=90, gate=.7, pan=-10, rows={
         "all": ("x-.x-.x-..x-.x-.", "x-.x-.x-..x-x-..", "x-.x-.x-..x-.x-.", "x-.x-.x-..x-xxx."),
         "verse": ("o---..o---..o-..",), "stop": ("x-.x-.x-x.......",)}),
-    Part("Pluck", "arp", "arp", program=81, low=67, voice=("1", "3", "5"), volume=67, velocity=78, gate=.8, pan=26, sample=r"\bpluck\b", rows={
+    Part("Pluck", "arp", "arp", program=81, low=67, voice=("1", "3", "5"), volume=67, velocity=78, gate=.8, pan=26, sample="pluck", rows={
         "all": ("1.3.4.3.1.3.4.32", "1.3.4.3.5.4.3.2."), "verse": ("1.....3...2.....", "1.....3...4...3.")}),
-    Part("Pad", "pad", "chord", program=90, low=52, voice=("1", "3", "5"), volume=69, velocity=74, gate=1.0, tone={"bright": 4, "slow": 2, "moving": 2, "wide": 5, "rough": 3}, sample=r"\bpad\b", rows={
+    Part("Pad", "pad", "chord", program=90, low=52, voice=("1", "3", "5"), volume=69, velocity=74, gate=1.0, tone={"bright": 4, "slow": 2, "moving": 2, "wide": 5, "rough": 3}, rows={
         "all": ("x---------------",)}),
-    replace(COUNTER, program=81, volume=90, sample=r"\blead\b"), VOX,
+    replace(COUNTER, program=81, volume=90), VOX,
 ))
 
 # 힙합: 트랩. 킥 자리에 붙는 808, 3박 클랩, 8분 햇에 잘게 구르는 롤 (70처럼 느린 템포로 적힌 곡은 half로 두 줄씩)
@@ -77,7 +76,7 @@ HIPHOP = Sheet("힙합 밴드", kit=25, half=True, parts=(
         "pre": ("x...x...x...x...", "x...x...x...x.x.", "x.x.x.x.x.x.x.x.", "x.x.x.x.rrrr....",
                 "x.x.x.x.x.x.x.x.", "x.x.x.t.x.x.x.x.", "x.x.x.x.x.xrx.x.", "x.x.x.x.rrrr....")}),
     Part("Rim", "drums", "drum", low=RIM, volume=70, velocity=80, rows={"all": ("...o......o.....", "......o.......o.")}),
-    Part("808", "bass", "line", program=38, low=28, volume=104, velocity=108, gate=.96, sample=r"808.*long|long.*808", rows={
+    Part("808", "bass", "line", program=38, low=28, volume=104, velocity=108, gate=.96, sample="808", rows={
         "all": ("R-----R---R--R--", "R--R------R---O-", "R-----R---R--R--", "R--R--R---R---O-",
                 "R-----R---R--R--", "R--R------R---O-", "R-----R---R--R--", "R--R--R------5-O"),
         "verse": ("R---------R-----", "R-----R-------O-", "R---------R-----", "R--R------R---O-",
@@ -85,11 +84,11 @@ HIPHOP = Sheet("힙합 밴드", kit=25, half=True, parts=(
         "pre": ("R---------------", "R---------R-----", "R---------------", "R-----R---------",
                 "R-----R---R-----", "R--R------R---O-", "R-----R---R-----", "R--R--R---R-----"),
         "fill": ("R--R------------", "R--R--R---------"), "stop": ("R--R------------",)}),
-    Part("Dark Keys", "keys", "chord", program=4, low=53, voice=("1", "3", "5"), volume=64, velocity=78, gate=.95, sample=r"\bkeys\b", rows={
+    Part("Dark Keys", "keys", "chord", program=4, low=53, voice=("1", "3", "5"), volume=64, velocity=78, gate=.95, rows={
         "all": ("x-------..x-----", "x---------------")}),
-    Part("Bell", "arp", "arp", program=11, low=72, voice=("1", "3", "5"), volume=66, velocity=76, gate=1.0, pan=22, sample=r"\bbell\b", rows={
+    Part("Bell", "arp", "arp", program=11, low=72, voice=("1", "3", "5"), volume=66, velocity=76, gate=1.0, pan=22, rows={
         "all": ("1--.3--.2---....", "4--.3--.1---....")}),
-    Part("Pad", "pad", "chord", program=95, low=48, voice=("1", "5"), volume=87, velocity=70, gate=1.0, tone={"bright": 1, "slow": 3, "moving": 5, "wide": 4, "rough": 2}, sample=r"\bpad\b", rows={
+    Part("Pad", "pad", "chord", program=95, low=48, voice=("1", "5"), volume=87, velocity=70, gate=1.0, tone={"bright": 1, "slow": 3, "moving": 5, "wide": 4, "rough": 2}, rows={
         "all": ("x---------------",)}),
     COUNTER, VOX,
 ))
@@ -110,11 +109,11 @@ POP = Sheet("팝 밴드", kit=24, parts=(
         "all": ("R.O.R.O.R.ORR.O7", "R.O.R.O.R.OR5.7>"),
         "verse": ("R--...R.R-..O.7.", "R--...R.R-.O5.7>"),
         "stop": ("R.O.R.O.R.......",)}),
-    Part("Keys", "keys", "chord", program=4, low=57, voice=("1", "3", "5", "7"), volume=76, velocity=84, gate=.8, pan=-16, sample=r"\bkeys\b", rows={
+    Part("Keys", "keys", "chord", program=4, low=57, voice=("1", "3", "5", "7"), volume=76, velocity=84, gate=.8, pan=-16, rows={
         "all": ("x-..x-.x-...x-..", "x-..x-.x-..x-.x-"), "verse": ("x-----..x---....",), "stop": ("x-..x-..x.......",)}),
     Part("Cut Guitar", "arp", "chord", program=27, low=64, voice=("3", "5", "7", "1"), volume=74, velocity=84, gate=.45, strum=.008, pan=34, rows={
         "all": ("..xo..x..ox..xo.", "..xo..x..ox.x.o."), "verse": ("..x...o...x...o.",)}),
-    Part("Pad", "pad", "chord", program=90, low=55, voice=("1", "3", "5"), volume=61, velocity=74, gate=1.0, tone={"bright": 3, "slow": 3, "moving": 2, "wide": 3, "rough": 2}, sample=r"\bpad\b", rows={
+    Part("Pad", "pad", "chord", program=90, low=55, voice=("1", "3", "5"), volume=61, velocity=74, gate=1.0, tone={"bright": 3, "slow": 3, "moving": 2, "wide": 3, "rough": 2}, rows={
         "all": ("x---------------",)}),
     replace(COUNTER, program=48, volume=92), VOX,
 ))
@@ -135,11 +134,10 @@ RNB = Sheet("R&B 밴드", kit=24, swing=.045, sounds={SNARE: "snare_soft", KICK:
     Part("Bass", "bass", "line", program=33, low=28, volume=112, velocity=98, gate=.95, late=.01, rows={
         "all": ("R-----.R--5-7-..", "R-----R-..5--O-.", "R-----.R--5-7-..", "R--O--.R--5-7-.>"),
         "verse": ("R--------.5---..", "R------R--5---.>")}),
-    Part("Electric Piano", "keys", "chord", program=4, low=55, voice=("3", "5", "7", "9"), volume=67, velocity=80, gate=.95, strum=.018, late=.015, pan=-12,
-         sample=r"\bkeys\b", rows={"all": ("x-----.x--------", "x-----..x---o---"), "verse": ("x---------------", "x---------o-----")}),
+    Part("Electric Piano", "keys", "chord", program=4, low=55, voice=("3", "5", "7", "9"), volume=67, velocity=80, gate=.95, strum=.018, late=.015, pan=-12, rows={"all": ("x-----.x--------", "x-----..x---o---"), "verse": ("x---------------", "x---------o-----")}),
     Part("Clean Guitar", "arp", "arp", program=27, low=64, voice=("1", "3", "5", "7"), volume=85, velocity=74, gate=.9, late=.015, pan=30, answer=True, rows={
         "all": ("....4.3.2-1.3--.", "........1.2.4.3-")}),
-    Part("Pad", "pad", "chord", program=89, low=52, voice=("1", "5", "7"), volume=70, velocity=70, gate=1.0, sample=r"\bpad\b", rows={
+    Part("Pad", "pad", "chord", program=89, low=52, voice=("1", "5", "7"), volume=70, velocity=70, gate=1.0, rows={
         "all": ("x---------------",)}),
     replace(COUNTER, volume=74), VOX,
 ))

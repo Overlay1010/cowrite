@@ -11,6 +11,7 @@ from app.generate.sheets import SHEETS
 from app.harmony.harmonize import harmonize
 from app.models.project import Note, Project, Track
 from app.tools import run_tool, samples
+from tests.conftest import sounds_like
 
 LOW, HIGH = ((0, 60), (.75, 62), (1.5, 64), (2.5, 62)), ((0, 72), (.75, 74), (1.5, 76), (2.5, 74))
 ROLES = ["drums", "bass", "keys", "arp", "pad"]
@@ -76,16 +77,17 @@ def test_voicings_do_not_rub(style):
 
 
 def test_tool_lays_new_genres_with_pack_sounds():
-    pack = [samples.SampleInfo(id=f"s{i}", name=n, kind=k, root=r, length=6, sustained=True, brightness=.3, drum=d)
-            for i, (n, k, r, d) in enumerate([("PAD Warm", "pad", 60, None), ("KEYS Soft", "keys", 60, None), ("808 Long", "bass", 24, None),
-                                              ("PLUCK A", "pluck", 72, None), ("Kick A", "drum", None, "kick")])]
+    # "이름으로 찾으면 안되고 어울리는걸 찾아야지" (2026-12-28): 이름은 거짓말이고 소리가 맞다
+    pack = [samples.SampleInfo(id=f"s{i}", name=n, kind=k, root=r, length=6, sustained=True, brightness=.3, drum=d, tone=t)
+            for i, (n, k, r, d, t) in enumerate([("s01", "keys", 60, None, sounds_like("90")), ("PAD Liar", "pad", 60, None, sounds_like("4")), ("s03", "keys", 60, None, sounds_like("0")),
+                                                 ("s04", "lead", 72, None, sounds_like("pluck")), ("s05", "keys", 60, None, sounds_like("89")), ("Kick A", "drum", None, "kick", None)])]
     parts = [{"role": r} for r in ROLES]
     with samples.library(pack):
         k = run_tool(song(), "arrange", {"style": "kpop", "parts": parts})
         r = run_tool(song(84), "arrange", {"style": "rnb", "parts": [{"role": "keys", "program": 0}, {"role": "pad"}]})
     t = {x.name: x for x in k.project.tracks}
     assert "K-POP 밴드" in k.summary and k.project.chord_plan.color == "K-POP" and "sounds" not in k.data
-    assert t["Pad"].sample.name == "PAD Warm" and t["Main Loop"].sample.name == "PLUCK A" and t["Bass"].sample is None  # 808은 K-POP 베이스가 아님
+    assert t["Pad"].sample.name == "s01" and t["Main Loop"].sample.name == "s04" and t["House Piano"].sample.name == "s03" and t["Bass"].sample is None  # 닮은 것이 없으면 기본 악기
     assert t["Kick"].drum_samples[36].name == "Kick A"
     t = {x.name: x for x in r.project.tracks}
     assert t["Electric Piano"].program == 0 and t["Electric Piano"].sample is None and t["Pad"].sample  # 말한 악기는 그대로

@@ -3,7 +3,7 @@
 import pytest
 
 from app.agent.prompt import project_summary
-from app.generate.moods import CHOICES, SOUNDS
+from app.generate.moods import CHOICES, SOUNDS, pick_sounds
 from app.models.project import Note, Project, Track
 from app.tools import run_tool, samples
 from app.tools.base import ToolError
@@ -174,8 +174,9 @@ def _look(notes):
 @pytest.mark.parametrize("style", ["trap", "kpop", "pop", "rnb"])
 def test_mood_changes_the_instruments_and_the_hook(style):
     """어두운 힙합과 밝은 힙합이 하이햇 28음만 달랐다 ([듣기100]). 실제 곡처럼 어두우면 길게 한 줄로, 밝으면 짧게 겹쳐 친다."""
-    dark, bright = (by(run_tool(song(), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project) for m in ("어두움", "밝음"))
-    assert dark["Main Loop"].program != bright["Main Loop"].program
+    dark = by(run_tool(song(), "arrange", {"style": style, "parts": ALL, "mood": ["어두움"]}).project)
+    picks = [[pick_sounds([m], style, f"s{i}")["arp"] for i in range(100)] for m in ("어두움", "밝음")]
+    assert sum(a != b for a, b in zip(*picks)) >= 40  # 분위기가 아무 일도 안 하면 0. 곡마다 뽑으니 우연히 같은 곡도 있다
     looks = {m: [_look(by(run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project)["Main Loop"].notes)
                  for i in range(12 if style in ("trap", "rnb") else 4)] for m in ("어두움", "밝음")}  # 곡마다 다르므로 평균으로
     a, b = ([sum(x[k] for x in v) / len(v) for k in range(3)] for v in looks.values())

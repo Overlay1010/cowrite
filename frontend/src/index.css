@@ -202,6 +202,11 @@ button.link { min-height: 0; margin-left: 8px; padding: 0; border: 0; background
   min-height: 0; border: 0; border-radius: 0; background: transparent; line-height: 1.4;
 }
 .reharm-compare:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.genre-body { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 8px; }
+.genre-row { display: flex; gap: 6px; padding: 0 12px 10px; }
+.genre-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.genre-more button { min-height: 32px; padding: 0 12px; font-size: 12px; border-radius: 999px; }
+.genre-row button { min-height: 32px; font-size: 12px; }
 .reharm-apply { min-height: 32px; margin: 0 12px 10px; align-self: flex-start; font-size: 12px; }
 .reharm-card .reharm-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .reharm-card strong { font-size: 13px; }
@@ -246,8 +251,8 @@ button.link { min-height: 0; margin-left: 8px; padding: 0; border: 0; background
 .ab button.on { background: var(--change); color: var(--brand-ink); font-weight: 700; }
 .apply-row { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
 .apply-row button { min-height: 44px; }
-.apply-row .apply { background: var(--change); border-color: var(--change); color: var(--brand-ink); font-weight: 800; }
-.apply-row .apply:hover:not(:disabled) { background: #d6ff5a; }
+.apply-row .apply, .genre-row .apply { background: var(--change); border-color: var(--change); color: var(--brand-ink); font-weight: 800; }
+.apply-row .apply:hover:not(:disabled), .genre-row .apply:hover:not(:disabled) { background: #d6ff5a; }
 
 .suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
 .suggestions button { min-height: 34px; font-size: 12px; border-radius: 999px; color: var(--text-2); }

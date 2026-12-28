@@ -3,8 +3,9 @@ import { applyWithNote, cancelWithNote, undoWithNote } from '../actions'
 import { toolLabel, useChat } from '../store/chat'
 import { DRUM_NAMES, DRUM_SOUNDS, drumSoundOf, gmProgramOf } from '../audio/catalog'
 import { useProject } from '../store/project'
+import { usePlayer } from '../store/player'
 import { useReharm } from '../store/reharm'
-import type { ArrangePart, ArrangeView, ReharmView, Track } from '../api/types'
+import type { ArrangePart, ArrangeView, GenreView, Project, ReharmView, Track } from '../api/types'
 import { panLabel, sameDrumSounds, sameMix } from '../diff'
 import { selectionLabel } from '../selection'
 import { soundName } from '../theme'
@@ -96,6 +97,7 @@ export function ChatPanel() {
                   {m.steps?.map(
                     (s, i) => s.ok && s.view?.reharm && <ReharmCards key={i} id={`${m.id}-${i}`} view={s.view.reharm} />,
                   )}
+                  {m.steps?.map((s, i) => s.ok && s.view?.genres && <GenreCards key={`g${i}`} view={s.view.genres} />)}
                   {m.steps?.map((s, i) => s.ok && s.view?.arrange && <ArrangeCard key={`a${i}`} view={s.view.arrange} />)}
                   <span className="meta">
                     {m.madePreview && <strong>미리보기 만들어짐 · </strong>}
@@ -351,6 +353,79 @@ function ReharmCards({ id, view }: { id: string; view: ReharmView }) {
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** 장르 카드: 장르를 말하지 않은 반주 부탁에 셋을 보여 준다. 듣는 것은 미리보기, 깔기는 미리보기 적용 */
+function GenreCards({ view }: { view: GenreView }) {
+  const { project, preview, hearPreview, busy, tryGenre } = useProject()
+  const sending = useChat((s) => s.sending)
+  const playing = usePlayer((s) => s.playing)
+  const [heard, setHeard] = useState<{ style: string; preview: Project } | null>(null)
+  const [added, setAdded] = useState<string[]>([]) // 나머지 장르에서 골라 카드로 올린 것
+  const stale = project?.version !== view.version // 이미 깔았거나 그사이 곡이 바뀜
+  const current = heard && heard.preview === preview ? heard.style : null
+
+  const lay = async (style: string) => {
+    if (current === style) return true
+    const made = await tryGenre(style, view)
+    if (made) setHeard({ style, preview: made })
+    return !!made
+  }
+  const listen = async (style: string) => {
+    const player = usePlayer.getState()
+    if (current === style && playing && hearPreview) return player.stop()
+    if (!(await lay(style))) return
+    useProject.getState().setHearPreview(true)
+    if (!usePlayer.getState().playing) void player.play() // 재생 중이면 같은 자리에서 소리만 바뀐다
+  }
+  const choose = async (style: string) => {
+    if (await lay(style)) await applyWithNote()
+  }
+
+  const cards = [...view.options, ...view.more.filter((o) => added.includes(o.style)).map((o) => ({ ...o, sounds: '' }))]
+  const rest = view.more.filter((o) => !added.includes(o.style))
+
+  return (
+    <div className="reharm-cards" role="group" aria-label="장르 고르기">
+      {cards.map((o) => {
+        const on = current === o.style && playing && hearPreview
+        return (
+          <div key={o.style} className={current === o.style ? 'reharm-card on' : 'reharm-card'}>
+            <div className="genre-body">
+              <strong>{o.title}</strong>
+              {o.sounds && <span className="feel">{o.sounds}</span>}
+            </div>
+            <div className="genre-row">
+              <button aria-pressed={on} aria-label={`${o.title} ${on ? '멈추기' : '들어 보기'}`} disabled={stale || busy || sending} onClick={() => void listen(o.style)}>
+                {on ? '■ 멈추기' : '▶ 들어 보기'}
+              </button>
+              <button className="apply" aria-label={`${o.title} 이걸로 깔기`} disabled={stale || busy || sending} onClick={() => void choose(o.style)}>
+                이걸로 깔기
+              </button>
+            </div>
+          </div>
+        )
+      })}
+      {!stale && rest.length > 0 && (
+        <div className="genre-more" role="group" aria-label="다른 장르 들어 보기">
+          <span className="hint">다른 장르 들어 보기</span>
+          {rest.map((o) => (
+            <button
+              key={o.style}
+              disabled={busy || sending}
+              onClick={() => {
+                setAdded([...added, o.style])
+                void listen(o.style)
+              }}
+            >
+              {o.title}
+            </button>
+          ))}
+        </div>
+      )}
+      {stale && <span className="hint">이미 골랐거나 곡이 바뀐 뒤라 이 카드는 쓸 수 없어요. 되돌린 뒤 반주를 다시 부탁해 주세요.</span>}
     </div>
   )
 }

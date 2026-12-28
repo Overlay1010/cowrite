@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import * as api from '../api/client'
-import type { LogEntry, Note, Project, VersionInfo } from '../api/types'
+import type { GenreView, LogEntry, Note, Project, VersionInfo } from '../api/types'
+import { freshSampleInfos } from '../samples/library'
 import type { Selection } from '../selection'
 
 interface ProjectState {
@@ -34,6 +35,8 @@ interface ProjectState {
   close: () => void
   selectTrack: (id: string) => void
   setPreview: (preview: Project | null, baseVersion: number | null) => void
+  /** 장르 카드를 미리보기로. 깔지 못했으면 null */
+  tryGenre: (style: string, view: GenreView) => Promise<Project | null>
   setHearPreview: (on: boolean) => void
   applyPreview: () => Promise<Project | null>
   cancelPreview: () => Promise<void>
@@ -178,6 +181,22 @@ export const useProject = create<ProjectState>((set, get) => {
     setSelection: (selection) => set({ selection }),
     setPreview: (preview, baseVersion) => set({ preview, baseVersion, hearPreview: true }),
     setHearPreview: (on) => set({ hearPreview: on }),
+    tryGenre: async (style, view) => {
+      const { project, busy } = get()
+      if (!project || busy) return null
+      set({ busy: true, error: null })
+      try {
+        const r = await api.tryGenre(project.id, style, view, await freshSampleInfos())
+        if (get().project?.id !== project.id) return null // 기다리는 동안 다른 곡을 열었다
+        set({ preview: r.preview, baseVersion: r.base_version, hearPreview: true })
+        return r.preview
+      } catch (e) {
+        set({ error: message(e) })
+        return null
+      } finally {
+        set({ busy: false })
+      }
+    },
 
     applyPreview: () => changeVersion(api.applyPreview),
     restore: (version) => changeVersion((id) => api.restoreVersion(id, version)),

@@ -61,7 +61,7 @@ export interface ToolStep {
   summary: string // 도구 결과 요약 또는 오류 메시지
   changed_notes: number
   changed_settings: boolean // 템포처럼 음표 말고 곡 설정이 바뀜
-  view?: { reharm?: ReharmView; arrange?: ArrangeView } | null // 화면에만 보내는 도구 결과
+  view?: { reharm?: ReharmView; arrange?: ArrangeView; genres?: GenreView } | null // 화면에만 보내는 도구 결과
 }
 
 // 백엔드 app/tools/arrange.py arrange의 view: 계획표 · 실행 결과 · 점검
@@ -84,6 +84,15 @@ export interface ArrangeView {
   kick_lock: number | null // 베이스가 킥과 같이 친 비율
   rub_beats: number // 문제 기준 아래로 짧게 스치는 반음 부딪힘 (박, 없으면 0)
   fixes: string[] // 점검에 걸려 코드가 고친 것 (다시 깔기 · 부딪히는 음 빼기)
+}
+
+// 백엔드 app/tools/genres.py offer의 view: 장르를 말하지 않았을 때 고를 셋
+
+export interface GenreView {
+  version: number // 카드를 만든 버전 (곡이 바뀌면 못 쓴다)
+  args: Record<string, unknown> // 카드를 깔 때 그대로 돌려보내는 편곡 인자
+  options: { style: string; title: string; sounds: string }[]
+  more: { style: string; title: string }[] // 나머지 장르 (어울리는 순서)
 }
 
 // 백엔드 app/tools/harmony.py suggest_reharmonization의 view

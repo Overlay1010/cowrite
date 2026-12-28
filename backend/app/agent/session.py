@@ -12,6 +12,7 @@ from app.agent.llm import LLM
 from app.agent.loop import AgentResult, OnEvent, run_agent
 from app.models.project import Project
 from app.store.memory import Preview, ProjectStore
+from app.tools import run_tool
 from app.tools.samples import SampleInfo, library
 
 
@@ -69,6 +70,15 @@ def chat_turn(
         },
     )
     return result, pending
+
+
+def try_genre(store: ProjectStore, project_id: str, args: dict, style: str, samples: list[SampleInfo] | None = None) -> Preview:
+    """장르 카드의 "들어 보기": 카드를 만들 때와 같은 인자에 장르만 더해 깔아 본다 (LLM 없이, 곡 · 버전이 같으면 늘 같은 결과)."""
+    under = store.under_preview(project_id)
+    with library(samples):
+        made = run_tool(under[0], "arrange", {**args, "style": style})
+    assert made.project is not None
+    return store.try_preview(project_id, under, made.project, made.summary)
 
 
 def apply_preview(store: ProjectStore, project_id: str) -> Project:

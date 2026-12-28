@@ -84,6 +84,7 @@ class Preview:
     base_version: int
     project: Project
     labels: list[str] = field(default_factory=list)
+    under: tuple[Project, list[str]] | None = None  # 장르 카드를 들어 보는 중이면 그 아래 상태(곡, 쌓인 편집) — 다른 카드는 이 위에 깐다
 
 
 class ProjectStore:
@@ -106,6 +107,9 @@ class ProjectStore:
             if "created_at" not in columns:
                 with self._db:
                     self._db.execute("ALTER TABLE versions ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+            if "under" not in {row[1] for row in self._db.execute("PRAGMA table_info(previews)")}:
+                with self._db:
+                    self._db.execute("ALTER TABLE previews ADD COLUMN under TEXT NOT NULL DEFAULT ''")
 
     # ---------- 파일에 쓰기 · 읽기 ----------
 
@@ -140,9 +144,10 @@ class ProjectStore:
             self._write("DELETE FROM previews WHERE project_id = ?", project_id)
         else:
             self._write(
-                "INSERT OR REPLACE INTO previews VALUES (?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO previews (project_id, base_version, labels, data, under) VALUES (?, ?, ?, ?, ?)",
                 project_id, pending.base_version, json.dumps(pending.labels, ensure_ascii=False),
                 pending.project.model_dump_json(),
+                json.dumps([pending.under[0].model_dump(mode="json"), pending.under[1]], ensure_ascii=False) if pending.under else "",
             )
         self._touch(project_id)
 
@@ -164,15 +169,17 @@ class ProjectStore:
             if not rows:
                 return False
             preview = self._db.execute(
-                "SELECT base_version, labels, data FROM previews WHERE project_id = ?", (project_id,)
+                "SELECT base_version, labels, data, under FROM previews WHERE project_id = ?", (project_id,)
             ).fetchone()
             chat = self._db.execute("SELECT messages, log FROM chats WHERE project_id = ?", (project_id,)).fetchone()
         self._versions[project_id] = [Project.model_validate_json(data) for _, data, _ in rows]
         self._labels[project_id] = [label for label, _, _ in rows]
         self._times[project_id] = [at for _, _, at in rows]
         if preview:
-            base, labels, data = preview
-            self._previews[project_id] = Preview(base, Project.model_validate_json(data), json.loads(labels))
+            base, labels, data, under = preview
+            below = json.loads(under) if under else None
+            self._previews[project_id] = Preview(base, Project.model_validate_json(data), json.loads(labels),
+                                                 (Project.model_validate(below[0]), below[1]) if below else None)
         self._chat[project_id] = json.loads(chat[0]) if chat else []
         self._log[project_id] = json.loads(chat[1]) if chat else []
         return True
@@ -268,6 +275,20 @@ class ProjectStore:
         pending.labels.append(label)
         self._save_preview(project_id)
         return pending
+
+    def under_preview(self, project_id: str) -> tuple[Project, list[str]]:
+        """장르 카드를 깔 자리: 들어 보던 카드가 있으면 그것을 걷어 낸 상태, 없으면 지금 작업 중인 상태."""
+        pending = self.preview(project_id)
+        if pending is None:
+            return self.current(project_id), []
+        return pending.under or (pending.project, list(pending.labels))
+
+    def try_preview(self, project_id: str, under: tuple[Project, list[str]], project: Project, label: str) -> Preview:
+        """카드 하나를 미리보기로: 앞서 들어 보던 카드는 쌓이지 않고 바뀐다."""
+        made = Preview(self.current(project_id).version, project, [*under[1], label], under)
+        self._previews[project_id] = made
+        self._save_preview(project_id)
+        return made
 
     def apply_preview(self, project_id: str) -> Project:
         pending = self.preview(project_id)

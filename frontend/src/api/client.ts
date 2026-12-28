@@ -109,6 +109,22 @@ export async function applyPreview(projectId: string): Promise<Project> {
   return parse<Project>(await post(`/projects/${projectId}/preview/apply`))
 }
 
+/** 장르 카드를 미리보기로 깐다. 다른 카드를 들어 보던 중이면 그것과 바꾼다 */
+export async function tryGenre(
+  projectId: string,
+  style: string,
+  view: { args: Record<string, unknown>; version: number },
+  samples: SampleInfo[],
+): Promise<{ preview: Project; base_version: number }> {
+  return parse(
+    await fetch(`${BASE}/projects/${projectId}/genre`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ style, args: view.args, version: view.version, samples }),
+    }),
+  )
+}
+
 export async function cancelPreview(projectId: string): Promise<void> {
   const res = await post(`/projects/${projectId}/preview/cancel`)
   if (!res.ok) await parse(res)

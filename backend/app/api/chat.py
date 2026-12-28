@@ -113,6 +113,28 @@ def chat_stream(project_id: str, body: ChatRequest, llm: LLM = Depends(get_llm))
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+class GenreRequest(BaseModel):
+    style: str = Field(max_length=20)
+    args: dict = Field(description="카드에 담긴 arrange 인자 (도구가 다시 검사한다)")
+    version: int = Field(description="카드를 만든 버전")
+    samples: list[SampleInfo] = Field(default_factory=list, max_length=6000)
+
+
+class GenreOut(BaseModel):
+    preview: Project
+    base_version: int
+
+
+@router.post("/{project_id}/genre", response_model=GenreOut)
+def try_genre(project_id: str, body: GenreRequest) -> GenreOut:
+    """장르 카드를 미리보기로 깐다. 다른 카드를 누르면 앞의 것은 걷어 내고 바꾼다."""
+    _check(project_id)
+    if store.current(project_id).version != body.version:
+        raise _error(409, "genre_stale", "카드를 만든 뒤 곡이 바뀌었어요. 반주를 다시 부탁해 주세요.")
+    made = session.try_genre(store, project_id, body.args, body.style, body.samples)
+    return GenreOut(preview=made.project, base_version=made.base_version)
+
+
 class SessionOut(BaseModel):
     project: Project
     preview: Project | None

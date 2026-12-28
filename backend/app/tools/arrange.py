@@ -44,6 +44,7 @@ from app.harmony.harmonize import song_chords
 from app.harmony.progressions import Mood
 from app.models.project import BandPlan, Project, SampleRef, Track
 from app.models.sound import role_of
+from app.tools import genres
 from app.tools.harmony import plan_song
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.loops import LAYER_KO, TrackUse, layers, leading, pushed, settle
@@ -120,7 +121,7 @@ class ArrangeArgs(BaseModel):
 
     parts: list[PartPlan] = Field(min_length=1, max_length=8, description="깔 파트들. 순서는 상관없다 (코드가 드럼 → 멜로디 → 베이스 → 화음 순으로)")
     style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb"] | None = Field(
-        default=None, description="장르. 말이 없으면 비워 둬. jpop = J-POP 밴드 (drums · bass · keys · arp · pad를 다 넣으면 기타 넷 · 피아노 · 스트링까지 구간마다 다르게). funk = 펑크 밴드 (다섯 역할을 다 넣으면 슬랩 베이스 · 클라비넷 · 커팅 기타 · 브라스가 한 그루브로). kpop(하우스 · UK 개러지) · trap(힙합) · pop · rnb도 다섯 역할을 다 넣으면 한 그루브로 짠 밴드")
+        default=None, description="장르. 말이 없으면 비워 둬 (다섯 역할을 다 넣고 비워 두면 어울리는 장르 셋을 카드로 보여 주고 사용자가 고른다). jpop = J-POP 밴드 (drums · bass · keys · arp · pad를 다 넣으면 기타 넷 · 피아노 · 스트링까지 구간마다 다르게). funk = 펑크 밴드 (다섯 역할을 다 넣으면 슬랩 베이스 · 클라비넷 · 커팅 기타 · 브라스가 한 그루브로). kpop(하우스 · UK 개러지) · trap(힙합) · pop · rnb도 다섯 역할을 다 넣으면 한 그루브로 짠 밴드")
     mood: list[Mood] | None = Field(default=None, min_length=1, max_length=3, description=(
         "사용자가 말한 분위기에 가까운 것 (suggest_chords의 mood와 같게). style이 kpop · trap · pop · rnb면 메인 루프 · 건반 · 패드의 악기와 메인 루프의 가락이 이 분위기를 따른다. "
         "분위기를 말하지 않았으면 비워 둬"))
@@ -619,7 +620,7 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     used = {t.id for t in project.tracks}
     free = (f"t{i}" for i in range(1, 999) if f"t{i}" not in used)
     rows, new, done, tune, skipped = [], [], [], [], []
-    felt = pick_sounds(args.mood or [], args.style, f"{project.id}:{project.version}") if args.style in SHEETS else {}  # type: ignore[arg-type]
+    felt = pick_sounds(args.mood or [], args.style, f"{project.id}:{project.version}:{args.style}") if args.style in SHEETS else {}  # type: ignore[arg-type]
     loops = [t for t in project.tracks if t.use == "loop"]
     said = {p.role for p in args.parts}
     whole = {"drums", "bass"} <= said
@@ -705,7 +706,14 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     )
 
 
+def _no_genre(project: Project, args: ArrangeArgs) -> bool:
+    """장르를 말하지 않고 반주를 통째로 부탁했나 → 카드로 고르게 (3/4박자는 장르 연주가 없어 그대로 깐다)"""
+    return not args.style and not args.picked and {p.role for p in args.parts} >= {"drums", "bass", "keys", "arp", "pad"} and project.beats_per_bar == 4
+
+
 def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
+    if _no_genre(project, args):
+        return genres.offer(project, args.model_dump(mode="json", exclude_none=True), lambda p, a: arrange(p, ArrangeArgs.model_validate(a)))
     song, seen = settle(project, args.given, guess=True)
     done = _arrange(song, args)
     if not seen:

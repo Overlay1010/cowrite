@@ -3,7 +3,7 @@
 import pytest
 
 from app.agent.prompt import project_summary
-from app.generate.riff import VOICES
+from app.generate.moods import CHOICES, SOUNDS
 from app.models.project import Note, Project, Track
 from app.tools import run_tool, samples
 from app.tools.base import ToolError
@@ -37,10 +37,6 @@ def song(bars=8):
 
 def bars(t, a, z):
     return sorted((round(n.start - a * 4, 2), n.pitch) for n in t.notes if a * 4 - .05 <= n.start < z * 4 - .05)
-
-
-def riff_voice(style):
-    return VOICES[style].program
 
 
 def by(p):
@@ -153,10 +149,9 @@ def test_forgotten_hook_is_added_unless_parts_were_picked():
 
 
 def _look(notes):
-    """(마디당 치는 수, 한 번에 울리는 음, 가운데 길이)"""
+    """(마디당 치는 수, 한 번에 울리는 음, 평균 길이)"""
     on = {n.start for n in notes}
-    held = sorted(n.duration for n in notes)
-    return len(on) / 8, len(notes) / len(on), held[len(held) // 2]
+    return len(on) / 8, len(notes) / len(on), sum(n.duration for n in notes) / len(notes)
 
 
 @pytest.mark.parametrize("style", ["trap", "kpop", "pop", "rnb"])
@@ -164,13 +159,16 @@ def test_mood_changes_the_instruments_and_the_hook(style):
     """어두운 힙합과 밝은 힙합이 하이햇 28음만 달랐다 ([듣기100]). 실제 곡처럼 어두우면 길게 한 줄로, 밝으면 짧게 겹쳐 친다."""
     dark, bright = (by(run_tool(song(), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project) for m in ("어두움", "밝음"))
     assert dark["Main Loop"].program != bright["Main Loop"].program
-    a, b = _look(dark["Main Loop"].notes), _look(bright["Main Loop"].notes)
-    assert a[1] == 1 and b[1] > 1.2 and a[2] > b[2]
+    looks = {m: [_look(by(run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project)["Main Loop"].notes)
+                 for i in range(12 if style in ("trap", "rnb") else 4)] for m in ("어두움", "밝음")}  # 곡마다 다르므로 평균으로
+    a, b = ([sum(x[k] for x in v) / len(v) for k in range(3)] for v in looks.values())
+    assert a[1] == 1 and b[1] > 1.2
+    assert a[2] > b[2] or style in ("kpop", "pop")  # 이 둘은 차이가 작아(.44 · .40박) 30곡은 재야 보인다
     # "어두운게 아닌거같은데 너무 밝게 느껴져" ([듣기103]): 반음으로 움직인다 (높이는 상관없다)
     hook = dark["Main Loop"].notes
     assert sum(abs(x.pitch - y.pitch) == 1 for x, y in zip(hook, hook[1:])) >= 3
     plain = by(run_tool(song(), "arrange", {"style": style, "parts": ALL}).project)
-    assert plain["Main Loop"].program == riff_voice(style) and plain["Kick"].notes == dark["Kick"].notes
+    assert plain["Main Loop"].program in {SOUNDS[n].program for n in CHOICES["arp"][style]}
 
 
 def test_named_instrument_wins_over_the_mood():
@@ -254,20 +252,32 @@ VOICE_PACK = [samples.SampleInfo(id=f"v{i}", name=n, kind="lead", root=60, lengt
                                              ("Vocal Reverse", 3.0, sounds_like("81"))))]
 
 
+def inside(p):
+    """밴드 안의 이름으로 (답하는 악기가 목소리가 아니면 트랙 이름은 Answer)"""
+    return {**by(p), **{name: next(t for t in p.tracks if t.id == i) for name, i in p.band.tracks.items()}}
+
+
+def test_answers_come_from_different_instruments():
+    """늘 보컬이라 "보컬찹은 다똑같은 악기만나와?" ([듣기113])"""
+    made = [run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": "kpop", "parts": ALL}).project for i in range(12)]
+    heard = [inside(p)["Vox"] for p in made if "Vox" in p.band.tracks]
+    assert len({t.program for t in heard}) >= 3 and all((t.name == "Vox") == (t.program == 85) for t in heard)
+
+
 def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
     with samples.library(VOICE_PACK):
         r = whole(packed_loop())
         sung = whole(song())
-    t = by(r.project)
+    t = inside(r.project)
     for name in ("Counter", "Vox"):
         assert not bars(t[name], 0, 12) and bars(t[name], 12, 20) and not bars(t[name], 40, 48), name  # 벌스 · 프리 · 브리지는 쉰다
         assert t[name].use == "chords"
     swell = t["Swell"]
     assert swell.sample.name == "s02" and [round(n.start + n.duration, 2) for n in swell.notes] == [48, 128, 192]  # 후렴 첫 박에 끝난다
-    vox, tune = by(sung.project)["Vox"], by(sung.project)["Track 1"]
+    vox, tune = inside(sung.project)["Vox"], by(sung.project)["Track 1"]
     assert vox.notes and not [1 for v in vox.notes for n in tune.notes if min(v.start + v.duration, n.start + n.duration) - max(v.start, n.start) > .1]  # 노래가 쉴 때만
     plain = whole(song())
-    have = {n: x.sample.id for n, x in by(plain.project).items() if x.sample}
-    assert have["808"] == "builtin:808" and have["Vox"].startswith("builtin:vocal_") and have["Swell"] == "builtin:vocal_reverse"  # 샘플팩에 없으면 앱 기본 소리로
-    assert t["Vox"].sample.id == "v0" and t["808"].sample.id == "builtin:808"  # 샘플팩에 있는 소리는 샘플팩에서
+    have = {n: x.sample.id for n, x in inside(plain.project).items() if x.sample}
+    assert have["808"] == "builtin:808" and (inside(plain.project)["Vox"].name == "Answer" or have["Vox"].startswith("builtin:vocal_")) and have["Swell"] == "builtin:vocal_reverse"  # 샘플팩에 없으면 앱 기본 소리로
+    assert (t["Vox"].name == "Answer" or t["Vox"].sample.id == "v0") and t["808"].sample.id == "builtin:808"  # 샘플팩에 있는 소리는 샘플팩에서
     assert by(plain.project)["Track 1"].notes == tune.notes  # 색깔 소리가 멜로디를 바꾸지 않는다

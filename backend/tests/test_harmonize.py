@@ -169,16 +169,17 @@ def test_suggest_then_choose_is_followed_by_every_track():
 
 
 def test_mood_offers_progressions_of_real_songs():
-    """분위기를 말하면 그 분위기의 곡에 많은 진행이 나오고(반대 분위기면 1등이 다르다), 고르면 모든 트랙이 그 진행을 친다."""
+    """분위기를 말하면 그 분위기의 곡에 많은 진행이 나오고(반대 분위기면 후보가 다르다), 고르면 모든 트랙이 그 진행을 친다."""
     p = song(tune_c())
     mode = harmonize(p).key.mode
-    first = {}
+    first, offered = {}, {}
     for mood in ("잔잔함", "신남"):
         got = run_tool(p, "suggest_chords", {"mood": [mood], "style": "trap"})
         assert got.project is None
-        first[mood] = got.data["candidates"][0]["color"]
+        offered[mood] = [c["color"] for c in got.data["candidates"]]
+        first[mood] = offered[mood][0]
         assert bank()[first[mood].removeprefix("힙합: ")]["mode"] == mode
-    assert first["잔잔함"] != first["신남"]
+    assert offered["잔잔함"] != offered["신남"]
     chosen = run_tool(p, "choose_chords", {"color": first["잔잔함"]}).project
     want = [(c.start, c.name) for c in harmonize(p, color=first["잔잔함"]).chords]
     q = run_tool(chosen, "arrange", {"style": "trap", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "pad"}, {"role": "arp"}]}).project

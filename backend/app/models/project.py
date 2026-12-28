@@ -114,6 +114,7 @@ class BandPlan(BaseModel):
     tracks: dict[str, str] = Field(description="밴드 안의 이름 → 트랙 id")
     chords: list[tuple[float, float, str]] = Field(description="깔 때 따라간 코드 (시작 박, 끝 박, 이름)")
     riff: list[tuple[int, int, int]] = Field(default_factory=list, description="앱이 지은 메인 루프 (칸, 누르는 칸, 음). app/generate/riff.py")
+    grooves: dict[str, str] = Field(default_factory=dict, description="역할 → 리듬 씨앗, lock = 킥 · 베이스 (app/generate/vary.py). 비면 연주표 그대로 (예전 곡)")
     mark: str = Field(description="깐 음표의 지문 — 그대로면 사용자가 고치지 않은 연주")
 
 

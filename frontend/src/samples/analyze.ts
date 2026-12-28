@@ -28,6 +28,22 @@ export interface Tone {
   finger?: number[]
 }
 
+/** 드럼 한 번 치는 소리의 특징. 이름 없이 어떤 드럼인지 가리고, 그 장르 드럼과 닮은 것을 찾는다 (backend app/tools/samples.py) */
+export interface Hit {
+  /** 250Hz 아래 · 120Hz~1kHz · 4kHz 위의 비율 0~1 */
+  low: number
+  body: number
+  high: number
+  /** 소리가 몰린 곳(Hz)과 퍼진 폭(옥타브) */
+  center: number
+  spread: number
+  /** 잡음에 가까운 정도(dB). 0에 가까울수록 잡음, 작을수록 음 */
+  flat: number
+  /** 커지는 시간 · -20dB까지 꺼지는 시간(초) */
+  attack: number
+  fade: number
+}
+
 export interface SampleMeta {
   id: string
   name: string
@@ -47,6 +63,8 @@ export interface SampleMeta {
   gain: number
   /** 가장 큰 소리 (0~1). 드럼은 짧아서 평균 대신 이걸로 크기를 맞춘다 */
   peak: number
+  /** 드럼 원샷이면 소리 특징 */
+  hit?: Hit | null
   /** 드럼 원샷이면 역할, 아니면 null */
   drum: DrumRole | null
   /** 분석 규칙 버전. ANALYSIS_VERSION과 다르면 다시 분석한다 (samples/library.ts) */
@@ -71,10 +89,10 @@ export const DRUM_ROLE_NAMES: Record<DrumRole, string> = {
 export const PLAYABLE: SampleKind[] = ['bass', 'keys', 'pluck', 'pad', 'lead', 'bell']
 
 /** 분석 규칙을 바꾸면 올린다 → 이미 넣은 샘플도 다음에 열 때 다시 분석 (2: 드럼 역할 · 최대 크기, 3: 루프를 드럼보다 먼저) */
-export const ANALYSIS_VERSION = 10 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브, 10: 소리 지문(finger) · 이름 없는 패드를 루프로 읽던 것
+export const ANALYSIS_VERSION = 11 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브, 10: 소리 지문(finger) · 이름 없는 패드를 루프로 읽던 것, 11: 드럼의 특징(hit)
 
-/** 다시 분석해야 하는가. 8 → 9는 연주하는 소리에만 더한 것이라 루프 · 드럼(대부분)은 다시 읽지 않는다 */
-export const isStale = (m: SampleMeta) => m.v !== ANALYSIS_VERSION && !((m.v === 8 || m.v === 9) && !PLAYABLE.includes(m.kind) && m.kindFrom !== 'audio')
+/** 다시 분석해야 하는가. 8 다음은 연주하는 소리와 드럼에만 더한 것이라 루프(대부분)는 다시 읽지 않는다 */
+export const isStale = (m: SampleMeta) => m.v !== ANALYSIS_VERSION && !(m.v >= 8 && m.kind === 'loop' && m.kindFrom !== 'audio')
 
 /** 루프에 녹음된 리듬 — 격자에 맞추지 않은 그대로.
  * hits: 하이햇 타격 [루프 안 박, 세기 1~127, 열림(오래 울림) 1 · 아님 0]. cuts: 모든 타격의 박 (오디오로 깔 때 자르는 자리) */
@@ -140,11 +158,12 @@ export function drumFromName(text: string): DrumRole | null {
   return DRUM_WORDS.find(([, re]) => re.test(t))?.[0] ?? null
 }
 
-/** 이름으로 모르는 드럼 원샷: 어두우면 킥, 밝으면 짧으면 햇 · 길면 크래시, 그 사이는 스네어 */
-function drumFromSound(brightness: number, length: number): DrumRole {
-  if (brightness < 0.2) return 'kick'
-  if (brightness > 0.75) return length > 0.8 ? 'crash' : 'hat'
-  return 'snare'
+/** 이름으로 모르는 드럼 원샷. 드럼 619개의 이름을 가리고 74% 맞힌다 (밝기 · 길이만 보던 때는 36%, 스네어를 거의 다 햇으로 읽었다) */
+export function drumFromSound(h: Hit): DrumRole {
+  if (h.low > 0.5) return h.center < 95 ? 'kick' : h.center < 260 ? 'tom' : 'perc'
+  if (h.high > 0.55) return h.fade < 0.12 ? 'hat' : h.fade < 0.33 ? 'openhat' : 'crash'
+  if (h.flat > -34 && h.spread > 0.75 && h.center > 600) return h.body > 0.16 || h.low > 0.003 ? 'snare' : 'clap'
+  return 'perc'
 }
 
 const ACCIDENTAL: Record<string, number> = { '#': 1, '♯': 1, s: 1, sharp: 1, b: -1, '♭': -1, flat: -1 }
@@ -606,7 +625,64 @@ export function toneOf(full: Float32Array, side: Float32Array | null, rate: numb
   }
 }
 
+const HIT_BANDS = [20, 60, 120, 250, 500, 1000, 2000, 4000, 7000, 11000, 20000]
+
+export function hitOf(x: Float32Array, rate: number): Hit {
+  const env = rmsFrames(x, rate / 2) // 5ms마다
+  const step = Math.round((rate / 2) * FRAME_S) / rate
+  let at = 0
+  for (let f = 0; f < env.length; f++) if (env[f] > env[at]) at = f
+  const on = Math.max(0, env.findIndex((v) => v > 0.05 * env[at]))
+  let last = env.length - 1
+  while (last > at && env[last] < 0.1 * env[at]) last--
+  const n = 4096
+  const p = power(x, Math.round(on * step * rate), n)
+  const hz = (i: number) => (i * rate) / n
+  const bands = HIT_BANDS.slice(1).map((top, b) => {
+    let sum = 1e-12
+    for (let i = Math.ceil((HIT_BANDS[b] * n) / rate); i < p.length && hz(i) < top; i++) sum += p[i]
+    return sum
+  })
+  const total = bands.reduce((s, v) => s + v, 0)
+  const share = bands.map((v) => v / total)
+  const middle = HIT_BANDS.slice(1).map((top, b) => Math.log2(Math.sqrt(top * HIT_BANDS[b])))
+  const center = share.reduce((s, v, i) => s + v * middle[i], 0)
+  let logs = 0
+  let sum = 0
+  for (let i = 5; i < p.length; i++) {
+    logs += Math.log(p[i] + 1e-15)
+    sum += p[i] + 1e-15
+  }
+  const add = (from: number, to: number) => share.slice(from, to).reduce((s, v) => s + v, 0)
+  return {
+    low: round(add(0, 3), 4), body: round(add(2, 5), 4), high: round(add(7, 10), 4), center: Math.round(2 ** center),
+    spread: round(Math.sqrt(share.reduce((s, v, i) => s + v * (middle[i] - center) ** 2, 0))),
+    flat: round(10 * (logs / (p.length - 5) / Math.LN10 - Math.log10(sum / (p.length - 5))), 1),
+    attack: round((at - on) * step, 3), fade: round((last - at) * step, 3),
+  }
+}
+
 const ONE_NOTE = 0.2 // 배음이 아닌 소리가 이만큼까지면 음 하나 (패드 가운데값 0.05, 루프 0.62)
+
+/** 거의 끊겼다가 다시 커지는가 (0.13초로 고르게 편 크기). 한 음만 치는 루프 22개 중 17개가 그렇고, 떨리는 패드는 38개 중 1개만 그렇다 */
+function restarts(env: Float32Array): boolean {
+  const near = 6
+  const even = env.map((_, i) => {
+    const part = env.subarray(Math.max(0, i - near), i + near + 1)
+    return part.reduce((s, v) => s + v, 0) / (2 * near + 1)
+  })
+  const peak = even.reduce((m, v) => Math.max(m, v), 0)
+  let quiet = false
+  let count = 0
+  for (const v of even) {
+    if (v < 0.12 * peak) quiet = true
+    else if (quiet && v > 0.4 * peak) {
+      quiet = false
+      count++
+    }
+  }
+  return count >= 2 // 처음 울리는 것도 한 번으로 센다
+}
 
 /** 끝까지 한 음인가: 여러 곳에서 읽은 음이 대부분 기준음(옥타브는 무시)이다 */
 function steady(x: Float32Array, rate: number, root: number, audible: number): boolean {
@@ -686,7 +762,7 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
   if (!kind) {
     kindFrom = 'audio'
     // 음이 있는 소리는 더 길고 다른 음이 섞였을 때만: 떨리는 패드 55개 중 36개를 루프로 읽었다 (이름을 가리고 잰 것, 2026-12-28)
-    if (phrase && (root === null || (length > 3 && !(root >= 48 && toneOf(data, side, rate, root).noise <= ONE_NOTE && steady(data, rate, root, length * rate))))) kind = 'loop'
+    if (phrase && (root === null || (length > 3 && !(root >= 48 && toneOf(data, side, rate, root).noise <= ONE_NOTE && !restarts(env) && steady(data, rate, root, length * rate))))) kind = 'loop'
     else if (root === null) kind = length < 1 ? 'drum' : 'other'
     else if (root < 48 && length < 0.6) kind = 'drum' // 낮고 짧게 끝나는 소리는 베이스 원샷보다 킥 (808 · 베이스는 꼬리가 길다)
     else if (root < 48) kind = 'bass'
@@ -695,9 +771,10 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
     else if (brightness > 0.65 && length > 1.5) kind = 'bell'
     else kind = 'keys'
   }
-  const drum = kind === 'drum' ? (drumFromName(name) ?? drumFromName(folder) ?? drumFromSound(brightness, length)) : null
+  const hit = kind === 'drum' ? hitOf(data, rate) : null
+  const drum = hit && (drumFromName(name) ?? drumFromName(folder) ?? drumFromSound(hit))
   const read = kind === 'loop' ? grooveOf(data, rate, name) : null
   const groove = read ? { ...read, genre: genreOf(`${folder}/${name}`) } : null
   const tone = root !== null && PLAYABLE.includes(kind) ? toneOf(data, side, rate, root) : null
-  return { ...base, kind, kindFrom, root, rootFrom, length: round(length), sustained, brightness, tone, gain, drum, groove }
+  return { ...base, kind, kindFrom, root, rootFrom, length: round(length), sustained, brightness, tone, gain, hit, drum, groove }
 }

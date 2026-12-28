@@ -2,6 +2,7 @@ import pytest
 
 from app.generate.bass import ROOT_LOW, bass_program, kick_hits
 from app.generate.check import SCALES
+from app.generate.chords import GENRE_COMP, comp_feel, second_spots
 from app.harmony import analyze
 from app.models.project import Note, Project, Track
 from app.tools import ToolError, run_tool
@@ -84,10 +85,11 @@ def test_other_versions_keep_bass_and_keys_on_the_same_spots():
                            ("generate_bassline", {"track_id": bass_id, "version": 2})):
             q = run_tool(p, tool, args).project
             bass, keys = (next(t for t in q.tracks if t.id == i) for i in (bass_id, keys_id))
-            if genre == "soul":  # 팝 건반은 풀어 치기 · 대답이 있어 베이스보다 자리가 많다 — 첫 박 · 둘째 자리(1.5)만 같이
+            if genre == "soul":  # 팝 건반은 풀어 치기 · 대답이 있어 베이스보다 자리가 많다 — 첫 박 · 둘째 자리만 같이
                 assert {n.start for n in keys.notes} <= {n.start for n in bass.notes}, (genre, tool)
             else:
-                assert {n.start for n in keys.notes if n.start % 4 in (0, 1.5)} <= {n.start for n in bass.notes}, (genre, tool)
+                front, back = second_spots(p, genre)
+                assert {n.start for n in keys.notes if n.start % 8 in (0, front, 4, 4 + back)} <= {n.start for n in bass.notes}, (genre, tool)
 
 
 def test_other_version_leaves_the_kick_for_a_set_rhythm():
@@ -185,11 +187,21 @@ def test_pad_after_a_new_bass_stays_above_the_old_bass():
     assert min(n.pitch for n in after.notes) == min(n.pitch for n in alone.notes)
 
 
-def test_comp_changes_through_the_phrase_and_answers_the_melody_with_the_bass_along():
+def test_each_song_gets_its_own_genre_rhythm():
+    """장르가 같으면 곡이 달라도 베이스 · 반주가 늘 같은 리듬이었다 ([듣기110]). 두 마디를 모두 치고, 같은 곡은 늘 같다"""
+    songs = [keys_only().model_copy(update={"id": f"s{i}"}) for i in range(20)]
+    for genre in GENRE_COMP:
+        feels = [comp_feel(p, genre) for p in songs]
+        assert len(set(feels)) >= (1 if genre == "funk" else 4) and feels == [comp_feel(p, genre) for p in songs]
+        assert all(any(o < 4 for o, _ in f) and any(o >= 4 for o, _ in f) and all(0 <= o < 8 for o, _ in f) for f in feels)
+
+
+def test_comp_changes_through_the_phrase_and_answers_the_melody_with_the_bass_along(monkeypatch):
     """두 마디 리듬을 곡 내내 되풀이했더니 "코드만 뚝딱뚝딱 같은 리듬으로 친다" (2026-12-04): 4마디 묶음 3마디에 당겨 치기를 더하고,
     묶음 끝 마디에 멜로디가 길게 끌면 그 빈 곳을 채운다. 멜로디만 있는 곡에서도 반주 · 베이스가 같은 자리."""
     from app.generate.chords import comp_grid
 
+    monkeypatch.setattr("app.generate.chords.FEELS", {})  # 장르마다 첫 리듬으로
     tune = [Note(pitch=72 + i % 3, start=b * 4 + i, duration=1, velocity=90) for b in range(8) if b % 4 != 3 for i in range(4)]
     tune += [Note(pitch=72, start=b * 4, duration=4, velocity=90) for b in (3, 7)]  # 4 · 8마디는 온음표로 끈다
     p = Project(id="tune", tracks=[Track(id="t1", name="Melody", program=73, notes=tune)])
@@ -212,10 +224,11 @@ def test_comp_changes_through_the_phrase_and_answers_the_melody_with_the_bass_al
     assert bars(comp_grid(p, "pop", 0, 32)) == rhythm  # 베이스를 깐 뒤에도 같은 자리
 
 
-def test_bass_reads_the_genre_of_the_answering_keys():
+def test_bass_reads_the_genre_of_the_answering_keys(monkeypatch):
     """덜 치고 대답하는 건반(로파이 · 팝 · 트랩)에서도 장르를 읽는다 — 베이스 다른 버전에 장르를 빼먹어도 같은 장르로."""
     from app.generate.bass import _comp_genre
 
+    monkeypatch.setattr("app.generate.chords.FEELS", {})  # 다른 리듬끼리는 두 장르가 같은 자리일 수 있다
     tune = [Note(pitch=72 + (i * 5 + b) % 8, start=b * 4 + i, duration=1) for b in range(16) for i in (0, 1, 2)]
     for genre, tempo in (("lofi", 85), ("pop", 100), ("trap", 140)):
         for version in (1, 2, 3):

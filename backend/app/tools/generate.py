@@ -315,7 +315,7 @@ def _drums(project: Project, start: float, end: float, style: str | None, args: 
 def _with_perc(every: list[Note], plan: DrumPlan, project: Project, start: float, end: float, version: int) -> list[Note]:
     """샘플팩에 퍼커션 원샷이 있으면 퍼커션 한 겹 — 그 샘플로 들린다 (auto_samples). "샘플팩 퍼커션으로 한 겹 더" (2026-12-06).
     shortcut: 내장 퍼커션 소리가 없어 샘플팩이 없으면 깔지 않는다 — 내장 콩가 · 셰이커를 넣으면 늘 깔기"""
-    if not any(s.kind == "drum" and s.drum == "perc" for s in current_library()) or any(n.pitch == 63 for n in every):
+    if plan.style == "rock" or not any(s.kind == "drum" and s.drum == "perc" for s in current_library()) or any(n.pitch == 63 for n in every):
         return every  # 루프에 퍼커션이 이미 있으면 그대로
     layer = perc_notes(every, plan, start, end, project.beats_per_bar, f"{project.id}:{version}")
     return sorted([*every, *layer], key=lambda n: (n.start, n.pitch))

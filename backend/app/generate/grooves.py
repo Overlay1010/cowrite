@@ -80,6 +80,12 @@ def _drops_backbeat(g: Groove) -> bool:
     return 0 < len(bars) < g.bars
 
 
+def _limps(g: Groove) -> bool:
+    """2 · 4박에 햇 · 라이드가 없는 연주. 록은 손이 쉬지 않아야 달린다 (136 BPM에서 1 · 2순위가 이런 연주였다, [듣기111])"""
+    kept = {round(b) % (g.bars * 4) for b, lane, _ in g.hits if (LANE_GROUPS.get(lane) in ("hat", "ride") or lane == 46) and abs(b - round(b)) < .15}
+    return sum(b % 2 for b in kept) < .9 * g.bars * 2
+
+
 def _hollow(g: Groove, style: str) -> bool:
     """되풀이하면 박을 못 잡는 연주: 루프 첫 박에 킥이 없거나, 첫 박 킥이 마디의 반도 안 되는 것 (재즈는 킥 · 스네어 없이 햇만 있는 것).
     [듣기78] 록은 네 마디 내내 킥이 박 사이에만, 재즈는 햇만 있는 연주였다 ("리듬이 멜로디랑 안 맞아", 2026-12-23)."""
@@ -97,7 +103,7 @@ def _hollow(g: Groove, style: str) -> bool:
 def candidates(style: str, tempo: float, density: str | None = None, swing: float | None = None,
                seed: str = "") -> list[Groove]:
     """맞는 순서대로. 점수가 TIE 안쪽인 무리끼리는 seed(곡)로 섞는다."""
-    pool = sorted((g for g in library() if style in g.styles and not _hollow(g, style) and (style in ("jazz", "latin") or not _drops_backbeat(g))), key=lambda g: (_score(g, tempo, density, swing, style), g.id))
+    pool = sorted((g for g in library() if style in g.styles and not _hollow(g, style) and not (style == "rock" and _limps(g)) and (style in ("jazz", "latin") or not _drops_backbeat(g))), key=lambda g: (_score(g, tempo, density, swing, style), g.id))
     out: list[Groove] = []
     while pool:
         best = _score(pool[0], tempo, density, swing, style)

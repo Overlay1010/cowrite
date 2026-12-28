@@ -333,7 +333,7 @@ def recommend_samples(project_id: str, body: RecommendIn) -> dict[str, list[Pick
             picks[t.id] = [
                 _pick_out(p, pitch)
                 for pitch in sorted({n.pitch for n in t.notes})
-                for p in recommend_drum(pitch, body.samples, seed=f"{project.id}:{t.id}:{pitch}")[:8]
+                for p in recommend_drum(pitch, body.samples, seed=f"{project.id}:{t.id}:{pitch}", track=t)[:8]
             ]
         else:
             picks[t.id] = [_pick_out(p) for p in recommend(t, project.tempo, body.samples, project=project)[:8]]

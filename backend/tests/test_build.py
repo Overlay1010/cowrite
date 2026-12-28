@@ -25,6 +25,11 @@ def bars_of(track: Track, pitches=None) -> set[int]:
     return {int(n.start // 4) + 1 for n in track.notes if pitches is None or n.pitch in pitches}
 
 
+def heard_in(track: Track) -> set[int]:
+    """소리가 나는 마디 (두 마디를 한 번에 누르는 화음도)"""
+    return {b + 1 for n in track.notes for b in range(int(n.start // 4), int((n.start + n.duration - .01) // 4) + 1)}
+
+
 def test_levels_grow_and_the_end_is_full():
     assert levels(song(12), 12) == []
     assert levels(song(16), 16) == [1] * 8 + [2] * 4 + [3] * 4
@@ -74,11 +79,11 @@ def test_short_songs_keep_every_part_in(style, bars, monkeypatch):
 def test_what_the_user_said_wins():
     whole = {1, 8, 9, 16}
     said = ArrangeArgs(parts=ALL, style="house", lift=[{"bars": [1, 16], "energy": "higher"}])
-    assert whole <= bars_of(made(arrange(song(), said).project, "Pad"))
+    assert whole <= heard_in(made(arrange(song(), said).project, "Pad"))
     ranged = ArrangeArgs(parts=[{"role": "pad", "bars": [1, 16]}, {"role": "keys"}], style="house")
-    assert whole <= bars_of(made(arrange(song(), ranged).project, "Pad"))
+    assert whole <= heard_in(made(arrange(song(), ranged).project, "Pad"))
     only = ArrangeArgs(parts=[{"role": "bass"}, {"role": "pad"}], style="house")  # 화음이 패드뿐이면 앞에서도 친다
-    assert whole <= bars_of(made(arrange(song(), only).project, "Pad"))
+    assert whole <= heard_in(made(arrange(song(), only).project, "Pad"))
 
 
 def test_develop_drums_and_bass():

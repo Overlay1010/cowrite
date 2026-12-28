@@ -333,7 +333,7 @@ def melody_notes(
     def finish(front: dict[int, list[Note]], back: dict[int, list[Note]], until: int) -> tuple[list[Note], int]:
         notes = [n for bar in _join(song, front, back, first, until) for n in bar]
         if genre in RESTYLE and abs(bpb - 4) < 1e-6:  # 장르 반주가 당겨 치는 자리로 반 박 당긴다 (같은 템포면 팝 · 로파이 갈래가 같아서)
-            notes, moved = restyle(notes, genre, bpb)
+            notes, moved = restyle(project, notes, genre)
             return [n for n in notes if n.start >= start - 1e-6], moved
         return notes, 0
 

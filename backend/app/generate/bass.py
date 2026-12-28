@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 
 from app.generate.check import SCALES
 from app.generate.chords import (
-    ANSWER_PLAN, ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, SECOND, answer_hits, comp_grid, follow, heard_velocity,
+    ANSWER_PLAN, ELECTRONIC_KITS, GENRE_COMP, GENRE_COMP_NAMES, OVERLAP, PUSH, SECOND, answer_hits, comp_grid, follow, heard_velocity, second_spots,
 )
 from app.harmony import ChordSpan
 from app.harmony.harmonize import song_chords
@@ -229,11 +229,11 @@ def _comp_genre(project: Project, start: float, end: float, bpb: float) -> str |
         for g in GENRE_COMP:
             want = {h for h, _ in comp_grid(project, g, lo, hi)}
             score[g] = len(want & hits.keys()) / max(len(want), len(hits))
-        for g, second in SECOND.items():  # 대답하는 건반 — 풀어 치는 음이 있어 한 자리에 한 음일 때도 있다
+        for g in SECOND:  # 대답하는 건반 — 풀어 치는 음이 있어 한 자리에 한 음일 때도 있다
             if g is None:
                 continue
             for version in range(1, len(ANSWER_PLAN) + 1):
-                want = {h.beat for h in answer_hits(project, second, lo, hi, version)}
+                want = {h.beat for h in answer_hits(project, second_spots(project, g), lo, hi, version)}
                 # 마디 가운데서 바뀌는 코드마다 한 번 더 쳐서 자리가 조금 많다 — 서로 겹친 비율의 평균으로
                 score[g] = max(score[g], 2 * len(want & hits.keys()) / (len(want) + len(hits)))
         if score["lofi"] == score["trap"] and project.tempo >= TRAP_TEMPO:  # 둘은 치는 자리가 같다

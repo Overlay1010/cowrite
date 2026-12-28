@@ -29,7 +29,10 @@ STEPS = (-2, -1, -1, -1, 0, 1, 1, 1, 2)  # 5음 음계에서 몇 칸 움직이�
 TAKES = 240
 MOODY_TAKES = 1200
 ALSO = .3  # 분위기를 말했을 때 아래 음을 더하는 기본 비율. 사람 루프의 가운데값은 한 번에 1.85음
+SPREAD = .8  # 사람 곡의 표준편차의 몇 배까지 그 분위기의 가운데에서 벗어나나
+LOWEST = 62  # 음역의 바닥 (겹음의 아랫음은 더 내려갈 수 있다). 이보다 낮으면 건반 · 베이스와 높이가 겹친다 ("음역대가 베이스건반 다 비슷한거같은데")
 HELD = 1.0  # 박. 이보다 길게 누르는 음은 코드 음으로
+LOCK = 3.0  # 점. 밴드가 치지 않는 자리에서 혼자 치는 음의 비율마다 깎는다 (K-POP · 팝)
 BRUSH = .5  # 박. 어두운 가락은 이만큼 짧은 음이면 코드 음과 반음으로 스쳐도 둔다
 
 
@@ -96,20 +99,6 @@ def _rubs(pitch: int, start: float, length: float, tune: list[Note]) -> float:
     return sum(max(0.0, min(start + length, n.start + n.duration) - max(start, n.start)) for n in tune if (n.pitch - pitch) % 12 in (1, 11))
 
 
-def _draft(voice: Voice, key: KeyInfo, r: Random) -> Riff:
-    scale = sorted(p for p in range(voice.low, voice.low + 15) if (p - key.tonic) % 12 in SCALES[key.mode])
-    first = _hits(r.choice(voice.rows))
-    i = r.randrange(1, len(scale) - 1)
-    line = []
-    for _ in first:
-        line.append(i)
-        i = max(0, min(len(scale) - 1, i + r.choice(STEPS)))
-    again = list(line)
-    for k in range(max(1, len(line) - 2), len(line)):  # 두 번째 두 마디는 끝 두 음만 다르게
-        again[k] = max(0, min(len(scale) - 1, line[k] + r.choice((-2, -1, 1, 2))))
-    return [(at + 32 * n, held, scale[j]) for n, part in enumerate((line, again)) for (at, held), j in zip(first, part)]
-
-
 def _shape(line: Riff) -> dict[str, float]:
     """두 마디(32칸) 가락의 모양. 재는 법은 사람 곡을 잴 때와 같다 (scripts/build_moods.py)"""
     held = sorted(h for _, h, _ in line)
@@ -137,18 +126,52 @@ def _reshaped(row: str, goal: dict[str, float], r: Random) -> list[tuple[int, in
     return out
 
 
-def _moody(voice: Voice, key: KeyInfo, goal: dict[str, float], r: Random, dark: bool) -> Riff:
+@dataclass(frozen=True)
+class Shape:
+    """곡마다 정하는 가락의 생김새. 후보마다 정하면 점수가 늘 비슷한 것을 골라 곡이 다 같은 높이에서 같은 모양으로 오르내렸다 ("멜로디랑 음 리듬도 달라져야지", 2026-12-28)"""
+
+    form: str  # tail 두 마디 + 끝만 다른 두 마디 · answer 다른 두 마디로 답하기 · climb 같은 모양을 옮겨서 · bar 한 마디를 되풀이하다 끝에서 풀기
+    leap: float  # 멀리 뛰는 비율
+    shift: int  # 반음. 악기 자리에서 위 · 아래로
+
+
+def _shape_of(r: Random) -> Shape:
+    return Shape(r.choices(("tail", "answer", "climb", "bar"), (3, 3, 2, 2))[0], r.choice((0, .15, .3, .5)), r.choice((-7, -4, 0, 0, 3)))
+
+
+def _walk(count: int, size: int, same: float, leap: float, r: Random) -> list[int]:
+    i, line = r.randrange(1, size - 1), []
+    for _ in range(count):
+        line.append(i)
+        if r.random() >= same:
+            step = r.choice((-4, -3, 3, 4)) if r.random() < leap else r.choice([s for s in STEPS if s])
+            i = max(0, min(size - 1, i + (step if 0 <= i + step < size else -step)))
+    return line
+
+
+def _moody(voice: Voice, key: KeyInfo, goal: dict[str, float], r: Random, dark: bool, shape: Shape) -> Riff:
     tonic = key.tonic - 3 * (dark and key.mode == "major")  # 장조 곡의 어두운 루프는 나란한 단조로
     scale = sorted(p for p in range(voice.low, voice.low + 15) if (p - tonic) % 12 in (DARK if dark else SCALES[key.mode]))
+    inside = lambda i: max(0, min(len(scale) - 1, i))  # noqa: E731
     first = _reshaped(r.choice(voice.rows), goal, r)
-    i, line = r.randrange(1, len(scale) - 1), []
-    for _ in first:
-        line.append(i)
-        i = i if r.random() < goal["same"] else max(0, min(len(scale) - 1, i + r.choice([s for s in STEPS if s])))
-    again = list(line)
-    for k in range(max(1, len(line) - 2), len(line)):
-        again[k] = max(0, min(len(scale) - 1, line[k] + r.choice((-2, -1, 1, 2))))
-    return [(at + 32 * n, held, scale[j]) for n, part in enumerate((line, again)) for (at, held), j in zip(first, part)]
+    if shape.form == "bar" and any(at < 16 for at, _ in first):  # 둘째 마디도 첫 마디의 리듬으로
+        first = [(at + 16 * n, min(held, 16 - at)) for n in (0, 1) for at, held in first if at < 16]
+    line = _walk(len(first), len(scale), goal["same"], shape.leap, r)
+    if shape.form == "bar":
+        half = len(first) // 2
+        line = line[:half] * 2
+        line[-1] = inside(line[-1] + r.choice((-2, -1, 1, 2)))
+    second, again = first, list(line)
+    if shape.form == "answer":
+        second = _reshaped(r.choice(voice.rows), goal, r)
+        again = _walk(len(second), len(scale), goal["same"], shape.leap, r)
+    elif shape.form == "climb":
+        up = r.choice((-2, -1, 1, 2))
+        again = [inside(j + up) for j in line]
+    else:
+        for k in range(max(1, len(line) - 2), len(line)):
+            again[k] = inside(line[k] + r.choice((-2, -1, 1, 2)))
+    return [(at + 32 * n, held, scale[j]) for n, (spots, part) in enumerate(((first, line), (second, again))) for (at, held), j in zip(spots, part)]
 
 
 def _off_goal(riff: Riff, goal: dict[str, float]) -> float:
@@ -182,20 +205,23 @@ def _step(voice: Voice, tempo: float) -> float:
 
 
 def compose(style: str, project: Project, chords: list[ChordSpan], kinds: list[str], key: KeyInfo, moods: list[str] | None = None,
-            low: int | None = None) -> Riff:
-    """moods를 주면 그 분위기의 모양으로. low: 고른 악기의 자리"""
+            low: int | None = None, beats: set[float] | None = None) -> Riff:
+    """그 장르의 모양으로, moods를 주면 그 분위기만큼 옮겨서. low: 고른 악기의 자리. beats: 밴드가 치는 자리(네 마디 안의 박), 주면 거기에 맞물리게"""
     voice, z = VOICES[style], _Band(project, chords, kinds)
     step = _step(voice, project.tempo)
-    if not moods:
-        drafts = [_draft(voice, key, Random(f"{project.id}:riff:{style}:{k}")) for k in range(TAKES)]
-        return max(drafts, key=lambda d: _score(d, z, step))
+    said, moods = bool(moods), moods or []
     dark = "어두움" in moods
-    voice = replace(voice, low=(low or voice.low) + max(-5, min(5, round(feel.lean(moods, "height")))))
-    goal = _goal(voice, moods)
-    seed = f"{project.id}:riff:{style}:{'·'.join(moods)}"
-    drafts = [_moody(voice, key, goal, Random(f"{seed}:{k}"), dark) for k in range(MOODY_TAKES)]
-    near = sorted(drafts, key=lambda d: _off_goal(d, goal))[:TAKES]  # 모양이 가까운 것들 가운데 곡에 맞는 것
-    best = max(near, key=lambda d: _score(d, z, step) - _off_goal(d, goal))
+    seed = f"{project.id}:{project.version}:riff:{style}:{'·'.join(moods)}"
+    own = Random(f"{seed}:shape")
+    shape = _shape_of(own)
+    voice = replace(voice, low=max(LOWEST, (low or voice.low) + shape.shift + max(-5, min(5, round(feel.lean(moods, "height"))))))
+    goal = {k: max(0.0, v + own.uniform(-1, 1) * SPREAD * feel.WIDTH[k]) for k, v in _goal(voice, moods).items()}  # 곡마다 촘촘하거나 성기게
+    drafts = [_moody(voice, key, goal, Random(f"{seed}:{k}"), dark, shape) for k in range(MOODY_TAKES)]
+    alone = lambda d: LOCK * sum(at * step not in beats for at, _, _ in d) / len(d) if beats else 0.0  # noqa: E731
+    near = sorted(drafts, key=lambda d: _off_goal(d, goal) + alone(d))[:TAKES]  # 모양이 가까운 것들 가운데 곡에 맞는 것
+    best = max(near, key=lambda d: _score(d, z, step) - _off_goal(d, goal) - alone(d))
+    if not said:
+        return best
     r, share = Random(seed), feel.lean(moods, "voices") + ALSO  # 센박부터 아래 음을 하나 더 (밝은 곡은 화음으로, 어두운 곡은 한 줄로)
     return sorted(best + [(at, held, p - r.choice((3, 4, 5, 7))) for at, held, p in best if r.random() < share * (1.3 if at % 4 == 0 else .7)])
 

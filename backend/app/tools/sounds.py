@@ -109,7 +109,7 @@ def list_sounds(project: Project, args: ListSoundsArgs) -> ToolResult:
             row["kit"] = f"kit:{t.program} {kit_name(t.program)}"
             row["lanes"] = []
             for lane, pitches in _lanes(t).items():
-                picks = recommend_drum(pitches[0], pool)
+                picks = recommend_drum(pitches[0], pool, track=t)
                 good = [p.sample for p in picks if p.score > picks[0].score - 10]  # 이름에 그 소리가 안 적힌 것(하이햇에 총 장전 소리)은 뺀다
                 now = t.drum_samples.get(pitches[0])
                 row["lanes"].append({

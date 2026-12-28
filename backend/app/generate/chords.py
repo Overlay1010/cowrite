@@ -291,10 +291,10 @@ STAB_RHYTHMS = [
     ((0, 1), (1.5, 0.5), (2.5, 1)),  # 당겨서
     ((0, 0.75), (1.5, 0.75), (3, 0.5)),  # 3-3-2
 ]
-ARP_STYLES = [("up", 0.5), ("updown", 0.5), ("up", 0.25), ("updown", 0.25)]  # 아르페지오: (순서, 한 음 길이 박)
+ARP_STYLES = [("up", 0.5), ("updown", 0.5), ("up", 0.25), ("updown", 0.25), ("down", 0.5), ("skip", 0.5)]  # 아르페지오: (순서, 한 음 길이 박)
 # 결과 요약에 적을 리듬 (LLM이 짐작해 말하지 않게)
 STAB_NAMES = ["박마다", "뒷박", "당겨서", "3-3-2"]
-ARP_NAMES = ["8분음표 올라가기", "8분음표 오르내리기", "16분음표 올라가기", "16분음표 오르내리기"]
+ARP_NAMES = ["8분음표 올라가기", "8분음표 오르내리기", "16분음표 올라가기", "16분음표 오르내리기", "8분음표 내려가기", "8분음표 건너뛰기"]
 # 장르별 반주 리듬: 두 마디(4/4 여덟 박) 안의 (시작 박, 길이). 장르를 말하면 위 리듬 대신 (버전마다 다음 것).
 # "소울 느낌으로 피아노 반주"에 박마다 8분음표로 뚝뚝 끊어 쳐서 "절대 소울 느낌이 아닌데"를 들었다 (2026-11-15).
 # 다음 코드 바로 앞(반 박 안)에서 시작해 코드가 바뀌는 자리를 넘어 끄는 음은 다음 코드를 미리 친다 (당겨 치기)
@@ -311,6 +311,23 @@ GENRE_COMP: dict[str, list[tuple[tuple[float, float], ...]]] = {
     "house": [tuple((i + 0.5, 0.5) for i in range(8))],  # 뒷박
     "trap": [((0, 2.0), (2.5, 1.5), (4, 4.0))],
     "latin": [((0, 0.5), (1.5, 0.5), (3, 0.5), (5, 0.5), (6, 0.5), (7.5, 1.0))],  # 클라베 자리
+}
+# 같은 장르의 다른 리듬: 곡마다 앞 마디 · 뒤 마디를 따로 골라 쓴다 (comp_feel). 하나뿐이라 장르가 같으면 베이스 · 반주가 늘 같은 리듬이었다 ([듣기110])
+FEELS: dict[str, list[tuple[tuple[float, float], ...]]] = {
+    "soul": [((0, 2.0), (2.5, 1.0), (3.5, 1.0), (4, 1.5), (5.5, 1.5), (7, 1.0)), ((0, 1.5), (1.5, 1.5), (3, 1.0), (4, 2.5), (6.5, 1.5))],
+    "jazz": [((1.5, 0.5), (3.5, 1.0), (4, 1.0), (5.5, 0.5)), ((0, 0.5), (2.5, 1.0), (5.5, 1.0), (7.5, 1.0)), ((1, 1.0), (2.5, 0.5), (4.5, 1.0), (7, 0.5))],
+    "lofi": [((0, 1.5), (1.5, 2.5), (4, 2.5), (6.5, 1.5)), ((0, 3.0), (3, 1.0), (4, 1.5), (5.5, 2.5)), ((0, 2.0), (2, 2.0), (4, 4.0))],
+    "boombap": [((0, 2.5), (2.5, 1.5), (4, 1.5), (5.5, 2.5)), ((0, 1.0), (1, 1.5), (2.5, 1.5), (4, 3.0), (7, 1.0)), ((0, 3.5), (3.5, 0.5), (4, 2.0), (6, 2.0))],
+    "pop": [((0, 1.5), (1.5, 1.5), (3, 1.0), (4, 1.5), (5.5, 1.5), (7, 1.0)), ((0, 2.5), (2.5, 1.5), (4, 2.5), (6.5, 1.0), (7.5, 1.0))],
+    "rock": [((0, 1.0), (1, 0.5), (1.5, 0.5), (2, 1.0), (3, 0.5), (3.5, 0.5), (4, 1.0), (5, 0.5), (5.5, 0.5), (6, 1.0), (7, 0.5), (7.5, 0.5)),
+             ((0, 0.5), (0.5, 1.0), (1.5, 0.5), (2, 0.5), (2.5, 1.0), (3.5, 0.5), (4, 0.5), (4.5, 1.0), (5.5, 0.5), (6, 0.5), (6.5, 0.5), (7, 1.0)),
+             ((0, 1.5), (1.5, 0.5), (2, 1.0), (3, 0.5), (3.5, 0.5), (4, 1.5), (5.5, 1.0), (6.5, 0.5), (7, 0.5), (7.5, 0.5))],
+    "house": [((0.5, 0.5), (1.5, 0.5), (2.25, 0.25), (3.5, 0.5), (4.5, 0.5), (5.5, 0.5), (6.25, 0.25), (7.5, 0.5)),
+              ((0, 0.5), (0.75, 0.5), (1.5, 0.5), (2.5, 0.5), (3.5, 0.5), (4.5, 0.5), (5.25, 0.25), (6.5, 0.5), (7.5, 0.5)),
+              ((0.5, 0.5), (1.25, 0.25), (2.5, 0.5), (3.5, 0.5), (4, 0.5), (4.75, 0.5), (5.5, 0.5), (6.5, 0.5), (7.25, 0.25))],
+    "trap": [((0, 3.5), (3.5, 0.5), (4, 2.5), (6.5, 1.5)), ((0, 1.5), (1.5, 2.5), (4, 3.0), (7, 1.0))],
+    "latin": [((0, 0.5), (1.5, 0.5), (3, 1.0), (4, 0.5), (5.5, 0.5), (7, 1.0)), ((1, 0.5), (2, 0.5), (3.5, 0.5), (4, 0.5), (5.5, 0.5), (7, 0.5)),
+              ((0, 0.5), (1, 0.5), (2.5, 0.5), (3.5, 0.5), (4.5, 0.5), (6, 0.5), (7.5, 1.0))],
 }
 GENRE_COMP_NAMES = {
     "soul": "소울 당겨 치기", "jazz": "재즈 컴핑(찰스턴)", "funk": "펑크 16분 끊어 치기", "lofi": "로파이 길게 늘어지게",
@@ -349,15 +366,29 @@ def lead_ids(project: Project) -> set[str]:
                                        key=lambda t: mean(n.pitch for n in t.notes), default=Track(id="", name="")).id}
 
 
+def comp_feel(project: Project, genre: str) -> tuple[tuple[float, float], ...]:
+    """이 곡이 쓰는 그 장르의 두 마디 리듬: 앞 마디와 뒤 마디를 곡마다 고른다. 베이스와 반주가 따로 깔려도 같게 곡 번호로만 정한다"""
+    options = [GENRE_COMP[genre][0], *FEELS.get(genre, ())]
+    r = Random(f"{project.id}:{genre}:comp")
+    first, second = r.choice(options), r.choice(options)
+    return (*((o, d) for o, d in first if o < 4), *((o, d) for o, d in second if o >= 4))
+
+
+def second_spots(project: Project, genre: str) -> tuple[float, float]:
+    """대답하는 건반이 첫 박 다음에 칠 자리 (앞 마디, 뒤 마디): 베이스가 치는 그 곡의 리듬에서"""
+    feel = [o for o, _ in comp_feel(project, genre)]
+    return tuple(next((o - bar for o in feel if 1.25 <= o - bar <= 3), SECOND[genre]) for bar in (0, 4))  # type: ignore[return-value]
+
+
 def comp_grid(project: Project, genre: str, start: float, end: float) -> list[tuple[float, float]]:
-    """장르 반주(GENRE_COMP 첫 리듬)의 치는 자리 [(박, 길이)] — 4마디 묶음 안에서 마디마다 바꾸고 멜로디와 주고받는다 (4/4).
+    """장르 반주(comp_feel)의 치는 자리 [(박, 길이)] — 4마디 묶음 안에서 마디마다 바꾸고 멜로디와 주고받는다 (4/4).
     두 마디 리듬을 곡 내내 되풀이했더니 "코드만 뚝딱뚝딱 같은 리듬으로 친다" (2026-12-04, 팝은 16마디 내내 마디 리듬 1가지).
     - 묶음 1 · 2마디: 장르 리듬 그대로 (장르가 들리게). 3마디: 멜로디가 바쁘면 가운데 자리를 빼고, 아니면 4박 뒤 반 박에 당겨 치기를 더한다.
     - 묶음 끝 마디: 멜로디가 뒤쪽에서 FREE박 넘게 쉬거나 끌면 그 빈 곳을 8분음표로 채우고(최대 셋), 아니면 첫 박에 길게.
     - 멜로디가 바쁜 마디(BUSY)는 첫 박 · 당겨 치는 자리 말고 멜로디가 새 음을 내는 자리를 비킨다.
     베이스(bass_notes genre)도 이 자리를 같이 친다 — 반주와 베이스가 같은 자리를 치는 건 그대로."""
     bpb = project.beats_per_bar
-    rhythm = GENRE_COMP[genre][0]
+    rhythm = comp_feel(project, genre)
     halves = [[(o, d) for o, d in rhythm if o < bpb - 1e-6], [(o - bpb, d) for o, d in rhythm if o >= bpb - 1e-6]]
     melody = lead_ids(project)
     onsets = sorted(n.start for t in project.tracks if t.id in melody for n in t.notes)
@@ -427,7 +458,7 @@ class _Hit:
     rolls: bool = False  # 풀어 치는 음 — 다음 음이 나와도 이어 울린다
 
 
-def answer_hits(project: Project, second: float, start: float, end: float, version: int = 1) -> list[_Hit]:
+def answer_hits(project: Project, second: tuple[float, float], start: float, end: float, version: int = 1) -> list[_Hit]:
     """대답하는 건반이 치는 자리 (4/4). 버전마다 4마디 줄의 순서가 바뀐다. 베이스가 반주 장르를 알아낼 때도 쓴다."""
     bpb, melody = 4, lead_ids(project)
     onsets = sorted(n.start for t in project.tracks if t.id in melody for n in t.notes)
@@ -443,7 +474,7 @@ def answer_hits(project: Project, second: float, start: float, end: float, versi
         if kind == "hold":
             hits.append(_Hit(0, "hold", 2))
         if "B" in kind:
-            hits.append(_Hit(second, "upper" if kind == "AB" else "all", -8))
+            hits.append(_Hit(second[(first + k) % 2], "upper" if kind == "AB" else "all", -8))
         if kind == "r":
             hits += [_Hit(0, "low", -2, True), _Hit(0.5, "mid", -8, True), _Hit(1, "high", -5, True)]
         if kind.endswith("?") and bpb - tail >= FREE:
@@ -457,16 +488,16 @@ def answer_hits(project: Project, second: float, start: float, end: float, versi
     return out
 
 
-def _second(project: Project, style: str | None, start: float, end: float) -> float:
+def _second(project: Project, style: str | None, start: float, end: float) -> tuple[float, float]:
     """첫 박 다음에 칠 자리. 장르 말이 없으면 베이스가 1.25 ~ 3박 사이에 가장 자주 치는 자리, 베이스가 없으면 1.5박."""
     if SECOND[style] is not None:
-        return SECOND[style]
+        return second_spots(project, style)  # type: ignore[arg-type]
     spots = [h % 4 for h in _bass_hits(project, start, end) or [] if 1.25 <= h % 4 < 3]
-    return max(sorted(set(spots)), key=spots.count) if spots else 1.5
+    return (max(sorted(set(spots)), key=spots.count) if spots else 1.5,) * 2  # type: ignore[return-value]
 
 
 def _answer(project: Project, chords: list[ChordSpan], voiced: list[list[int]], windows: list[tuple[int, int]],
-            start: float, end: float, second: float, version: int, velocity: int, shift: int, limits: tuple[int, int],
+            start: float, end: float, second: tuple[float, float], version: int, velocity: int, shift: int, limits: tuple[int, int],
             rooted: bool) -> list[Note]:
     """answer_hits 자리에 화음. 같은 코드가 다시 와도 음이름은 그대로 두고 옥타브 자리를 바꿔 다른 모양으로 친다.
     rooted면 맨 아래 근음(곡에 베이스가 없음)을 늘 같이 친다."""
@@ -474,7 +505,7 @@ def _answer(project: Project, chords: list[ChordSpan], voiced: list[list[int]], 
     others = [n for t in project.tracks if not t.is_drum for n in t.notes]
     melody = lead_ids(project)
     tune = [n for t in project.tracks if t.id in melody for n in t.notes]
-    ring = RING + (0.25 if second >= 2 else 0)
+    ring = RING + (0.25 if max(second) >= 2 else 0)
     hits = answer_hits(project, second, start, end, version)
     at = lambda beat: next((i for i, c in enumerate(chords) if c.start - 1e-6 <= beat < c.end - 1e-6), None)  # noqa: E731
     # 칠 자리가 하나도 없는 코드(반 마디 코드)는 첫 박에 한 번
@@ -765,7 +796,7 @@ def _arpeggio(chords: list[ChordSpan], voiced: list[list[int]], start: float, en
     order, rate = ARP_STYLES[(version - 1) % len(ARP_STYLES)]
     notes = []
     for c, v in zip(chords, voiced):
-        seq = v + v[-2:0:-1] if order == "updown" else v
+        seq = v + v[-2:0:-1] if order == "updown" else v[::-1] if order == "down" else [*v[::2], *v[1::2]] if order == "skip" else v
         s, e = max(c.start, start), min(c.end, end)
         k, t = 0, s
         while t < e - 1e-6:

@@ -7,7 +7,7 @@ from app.agent.prompt import system_prompt
 from app.main import app
 from app.models.project import Note, Project, SampleRef, Track
 from app.tools import ToolError, run_tool
-from app.tools.samples import Character, SampleInfo, Tone, auto_samples, library, recommend, recommend_drum, role_of
+from app.tools.samples import Character, Hit, SampleInfo, Tone, auto_samples, drum_prints, library, recommend, recommend_drum, role_of
 
 from tests.conftest import sounds_like
 from tests.test_agent import FakeLLM, calls, lofi, say, upload_lofi  # noqa: F401 (lofi는 fixture)
@@ -173,6 +173,26 @@ def test_snare_lane_takes_a_real_snare_before_a_rimshot():
     for seed in "abcdefgh":  # 같은 1등이라 무작위로 림샷이 뽑히던 것 (2026-12-10)
         assert [p.sample.name for p in recommend_drum(38, pack, seed=seed)] == ["Snare - Love", "Rimshot - Delivery", "Clap"]
     assert recommend_drum(37, pack, seed="a")[0].sample.name == "Rimshot - Delivery"  # 사이드 스틱 레인엔 림샷
+
+
+def test_drums_are_picked_by_sound_not_by_name():
+    """같은 역할이면 무작위로 뽑아 거꾸로 돌린 하이햇이 열린 햇 자리에 왔다 ([듣기106])"""
+    kits, sounds = drum_prints()
+    hit = lambda name, role, like, **more: info(name, "drum", None, drum=role).model_copy(update={"hit": sounds[like].model_copy(update=more)})  # noqa: E731
+    kit = lambda program: Track(id="t1", name="Drums", program=program, is_drum=True)  # noqa: E731
+    kicks = [hit("Lofi Kick 1", "kick", kits["25"]["36"]), hit("a", "kick", kits["26"]["36"]), hit("Trap Kick", "kick", kits["28"]["36"])]
+    for seed in "abcdef":
+        assert recommend_drum(36, kicks, seed=seed, track=kit(26), genre="lofi")[0].sample.name == "a"
+        assert recommend_drum(36, kicks, seed=seed, track=kit(25))[0].sample.name == "Lofi Kick 1"
+    hats = [hit("Open Hat", "openhat", kits["26"]["46"], attack=.22), hit("b", "openhat", kits["26"]["46"], center=7000)]
+    assert recommend_drum(46, hats, seed="a", track=kit(26))[0].sample.name == "b"  # 늦게 커지는 소리는 뒤로
+    snares = [hit("c", "snare", "snare_soft", fade=.02), hit("d", "snare", "snare_soft", fade=.09)]  # 이름에 Rim이 없어도
+    assert recommend_drum(37, snares, seed="a")[0].sample.name == "c" and recommend_drum(38, snares, seed="a", track=kit(24))[0].sample.name == "d"
+
+
+def test_every_kit_lane_has_a_drum_print():
+    kits, sounds = drum_prints()
+    assert all(s in sounds for lanes in kits.values() for s in lanes.values()) and all(isinstance(h, Hit) for h in sounds.values())
 
 
 def test_chat_passes_the_pack_to_the_tools(client):
@@ -545,3 +565,16 @@ def test_opposite_moods_do_not_share_a_sound_when_every_box_is_filled():
     assert recommend(chord, 120, pads, want=dark)[0].sample.name == "PAD Dark"
     song = Project(id="s", name="s", tempo=120, tracks=[chord, chord.model_copy(update={"id": "q", "sample": SampleRef(id="pad-dark", name="PAD Dark")})])
     assert recommend(chord, 120, pads, project=song, want=dark)[0].sample.name != "PAD Dark"  # 다른 트랙이 쓰는 소리는 피한다
+
+
+def test_rock_keeps_its_own_drums(lofi):
+    """샘플 드럼과 견줘 들어 보고 앱 드럼을 기본으로 ("록은 아직 가쪽이 괜찮은거같아", [듣기113]). 말하면 샘플로 바꿀 수 있다. 2 · 4박에 햇이 없는 연주는 안 고른다"""
+    from app.generate.grooves import _limps, candidates
+    assert candidates("rock", 136) and not any(_limps(g) for g in candidates("rock", 136))
+    with library([info("Boom", "drum", None, drum="kick"), info("Tik", "drum", None, drum="perc")]):
+        made = run_tool(lofi, "arrange", {"style": "rock", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "keys"}]}).project
+        new = [t for t in made.tracks if t.id not in {x.id for x in lofi.tracks}]
+        kick = next(t for t in new if t.name.startswith("Kick"))
+        asked = run_tool(made, "use_sample", {"track_ids": [kick.id]}).project
+    assert not any(t.drum_samples for t in new) and "Perc" not in {t.name for t in new}
+    assert next(t for t in asked.tracks if t.id == kick.id).drum_samples

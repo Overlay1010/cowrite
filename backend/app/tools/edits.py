@@ -209,11 +209,11 @@ def restyle_melody(project: Project, args: RestyleMelodyArgs) -> ToolResult:
         if track.id not in ids or track.is_drum:
             continue
         picked = [n for n in track.notes if args.has(n, bpb)]
-        styled, moved = restyle(picked, args.genre, bpb)
+        styled, moved = restyle(project, picked, args.genre)
         if moved:
             track.notes = sorted([n for n in track.notes if not args.has(n, bpb)] + styled, key=lambda n: (n.start, n.pitch))
             counts.append((track.name, moved))
-    spots = " · ".join(f"{x:g}" for x in sorted({b % bpb + 0.5 for b in pushed_spots(args.genre, bpb)}))  # 당긴 자리 (1부터 센 박)
+    spots = " · ".join(f"{x:g}" for x in sorted({b % bpb + 0.5 for b in pushed_spots(project, args.genre)}))  # 당긴 자리 (1부터 센 박)
     name = STYLE_NAMES[args.genre]
     return result(new, counts, f"을 {name} 리듬으로 반 박씩 당겼어요 ({name} 반주가 당겨 치는 {spots}박 자리 — 음 높이 · 순서는 그대로).",
                   f"{name} 반주가 당겨 치는 {spots}박 바로 뒤 박에 멜로디 음이 없거나 이미 당겨져 있어 바뀐 게 없어요.")

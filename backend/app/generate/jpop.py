@@ -5,12 +5,14 @@
 - 기타 둘이 좌우에서 1 · 2.5 · 4박과 다음 코드를 반 박 당겨 치고(8분음표로 밀지 않는다), 피아노 · 베이스도 같은 자리에서 당긴다
 - 벌스는 디스토션 기타를 쉬고 클린 기타 아르페지오와 피아노, 프리에서 쌓고 반 마디 멈췄다가, 후렴에 다 같이 들어온다
 - 후렴 위에서 스트링이 멜로디와 다른 선율을 길게, 호른이 가운데를 받친다
+기타 · 피아노의 사이 박, 킥, 베이스의 뛰는 자리, 클린 기타의 순서, 스트링 선율은 곡마다 다르게 고른다 (_Feel, 2026-12-28).
 구간은 이은 송폼이 있으면 그것, 없으면 멜로디 높이로 읽는다. 높이 차이가 없는 짧은 곡은 처음부터 끝까지 후렴처럼 (넣고 빼지 않는다).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from itertools import product
 from random import Random
 
@@ -34,6 +36,56 @@ TRACKS: dict[str, list[tuple[str, int, int, int]]] = {
     "drums": [("Kick", 16, 110, 0), ("Snare", 16, 108, 0), ("Hats", 16, 108, 0), ("Drum FX", 16, 100, 0)],
 }
 KICKS = ((0, .5, 2, 2.5, 3.5), (0, 2.5, 3.5), (0, .5, 2, 2.5, 3.5), (0, .5, 2.5, 3.5))  # 네 마디
+
+
+@dataclass(frozen=True)
+class _Feel:
+    """곡마다 고르는 것. 기본값이 [듣기85]의 밴드 (예전에 깐 곡은 이대로). 1박 · 2.5박과 다음 코드를 당기는 자리는 바꾸지 않는다"""
+    kicks: tuple[tuple[float, ...], ...] = KICKS
+    leap: tuple[int, int | None] = (6, None)  # 후렴 베이스가 옥타브 · 5음으로 뛰는 8분 자리 (앞은 마디마다 옥타브 ↔ 5음, 뒤는 5음)
+    rest: int | None = None  # 후렴 베이스가 쉬고 앞 음을 이어 끄는 8분 자리
+    strums: tuple[tuple[float, float, int, bool], ...] = ((1.5, 1.4, 100, False), (3, .42, 90, True))  # 디스토션 기타: 1박과 당기는 자리 사이 (박, 길이, 세기, 올려 치기)
+    comp: tuple[tuple[float, float, int, bool], ...] = ((1.5, 1.0, 78, False), (2.5, .5, 70, True))  # 후렴 피아노 (…, 윗음만)
+    verse: tuple[tuple[float, float, int, bool], ...] = ((0, 2.4, 74, False), (2.5, 1.4, 62, True))  # 벌스 피아노
+    pick: tuple[int, ...] = (0, 1, 2, 3, 2, 1, 4, 1)  # 클린 기타가 뜯는 순서 (0 근음 · 1 5음 · 2 옥타브 · 3 9음 · 4 높은 3음)
+    accents: tuple[int, ...] = (0, 3, 6)
+    line: tuple[float, ...] = (0,) * 12  # 스트링 선율이 음 이름마다 갖는 취향
+    ride: bool = False  # 후렴 햇: 박마다 오픈햇 대신 8분 햇에 뒷박 오픈햇
+    fill: int = 0
+
+
+ALL_KICKS = (KICKS, ((0, 1.5, 2.5, 3.5), (0, 1.5, 2, 3.5), (0, 1.5, 2.5, 3.5), (0, 1.5, 2, 2.5, 3.5)), ((0, .5, 1.5, 2.5, 3.5), (0, 1.5, 2.5, 3.5), (0, .5, 1.5, 2.5), (0, 1.5, 3.5)),
+             ((0, 1.5, 2, 3.5), (0, .5, 2.5, 3.5), (0, 1.5, 2, 3.5), (0, .5, 2, 2.5, 3.5)), ((0, 2, 2.5), (0, .5, 2.5, 3.5), (0, 2, 2.5), (0, 2.5, 3, 3.5)))
+ALL_STRUMS = (_Feel.strums, ((1.5, .9, 100, False), (2.5, .9, 94, False)), ((1.5, 1.9, 102, False),), ((1.5, .42, 96, False), (2, .9, 98, False), (3, .42, 90, True)))
+ALL_COMPS = (_Feel.comp, ((1.5, 1.4, 78, False), (3, .5, 70, True)), ((1, .5, 66, True), (1.5, 1.0, 80, False), (2.5, .9, 72, True)), ((1.5, .5, 78, False), (2, .9, 74, True), (3, .5, 68, True)))
+ALL_VERSES = (_Feel.verse, ((0, 1.4, 74, False), (1.5, 1.4, 64, True), (3, .9, 60, True)), ((0, 1.9, 74, False), (2, 1.9, 64, True)), ((0, 1.4, 74, False), (1.5, 2.4, 66, True)))
+ALL_PICKS = (_Feel.pick, (0, 2, 1, 4, 3, 2, 1, 2), (0, 1, 4, 2, 3, 4, 2, 1), (0, 1, 2, 4, 3, 4, 2, 1), (0, 2, 4, 1, 2, 3, 2, 1))
+FILLS = (  # 필인: (스네어, 탐) = (박, 세기), (음, 박, 세기)
+    (((2, 92), (2.25, 74), (2.5, 96)), ((48, 2.75, 88), (48, 3, 98), (45, 3.25, 92), (45, 3.5, 100), (43, 3.75, 104))),
+    (((2, 90), (2.5, 94), (3, 98), (3.25, 84), (3.5, 102), (3.75, 106)), ()),
+    (((3, 96), (3.25, 84)), ((48, 2, 92), (48, 2.5, 94), (45, 3.5, 100), (43, 3.75, 104))),
+)
+
+
+def _feel(seeds: dict[str, str]) -> _Feel:
+    """씨앗이 있는 역할만 새로 고른다"""
+    out: dict = {}
+    if s := seeds.get("lock"):
+        r = Random(f"{s}:lock")
+        out |= {"kicks": r.choice(ALL_KICKS), "leap": (r.choice((6, 5, 3)), r.choice((None, None, 7, 2))), "rest": r.choice((None, None, 1, 4, 5))}
+    if s := seeds.get("keys"):
+        r = Random(f"{s}:keys")
+        out |= {"strums": r.choice(ALL_STRUMS), "comp": r.choice(ALL_COMPS), "verse": r.choice(ALL_VERSES)}
+    if s := seeds.get("arp"):
+        r = Random(f"{s}:arp")
+        out |= {"pick": r.choice(ALL_PICKS), "accents": r.choice(((0, 3, 6), (0, 4), (0, 3, 4, 7), (0, 2, 5)))}
+    if s := seeds.get("pad"):
+        r = Random(f"{s}:pad")
+        out["line"] = tuple(r.uniform(0, 4) for _ in range(12))
+    if s := seeds.get("drums"):
+        r = Random(f"{s}:drums")
+        out |= {"ride": r.random() < .4, "fill": r.randrange(len(FILLS))}
+    return _Feel(**out)
 
 
 FORM_KINDS = {"intro": "intro", "verse": "verse", "pre": "pre", "bridge": "pre"}  # 송폼의 구간 → 밴드가 치는 구간 (나머지는 후렴)
@@ -76,7 +128,8 @@ def _first_bar(tune: list[Note], bar: int) -> tuple[tuple[int, int], ...]:
 
 
 class _Band:
-    def __init__(self, project: Project, chords: list[ChordSpan], kinds: list[str]):
+    def __init__(self, project: Project, chords: list[ChordSpan], kinds: list[str], feel: _Feel = _Feel()):  # noqa: B008
+        self.feel = feel
         self.chords, self.kinds, self.n = [c for c in chords if c.root is not None], kinds, len(kinds)
         self.seed = project.id
         lead = melody_ids(project)
@@ -157,6 +210,7 @@ def _dist(z: _Band, r: Random, late: float) -> list[Note]:
     for b in range(z.n):
         s = b * BAR + late + r.uniform(-.006, .012)
         one, two, end = (power(z.heard(b * BAR + x)) for x in (0, 1.5, 3))
+        beat = b * BAR
         if z.closing(b):
             if not z.pushed(b):
                 strum(one, s, 1.4, 104)
@@ -165,8 +219,8 @@ def _dist(z: _Band, r: Random, late: float) -> list[Note]:
         elif z.full(b):
             if not z.pushed(b):
                 strum(one, s, 1.42, 108)
-            strum(two, s + 1.5, 1.4, 100)
-            strum(end, s + 3, .42, 90, True)
+            for x, d, v, up in z.feel.strums:
+                strum(power(z.heard(beat + x)), s + x, d, v, up)
             if z.pushes(b):
                 strum(power(z.at((b + 1) * BAR)), s + 3.5, 1.95, 106)
             else:
@@ -188,7 +242,7 @@ def _mute(z: _Band, r: Random) -> list[Note]:
             for i in range(8):
                 root, _, fifth = _tones(z.at(b * BAR + i * .5))
                 low = _near(root, 40)
-                t, v = b * BAR + i * .5 + r.uniform(0, .012), (84 if i in (0, 3, 6) else 66) + r.randint(-4, 4)
+                t, v = b * BAR + i * .5 + r.uniform(0, .012), (84 if i in z.feel.accents else 66) + r.randint(-4, 4)
                 out += [_note(p, t, .28, v) for p in (low, low + (fifth - root) % 12)]
     return out
 
@@ -208,7 +262,7 @@ def _clean(z: _Band, r: Random) -> list[Note]:
             low = _near(root, 41)
             fifth, high = low + (_tones(c)[2] - root) % 12, _near(third, 52)
             nine = low + 14 if z.rub(low + 14, b * BAR, (b + 1) * BAR) < .5 and c.quality in ("", "maj7", "7") else low + 12
-            p = [low, fifth, low + 12, nine, low + 12, fifth, high, fifth][i]
+            p = (low, fifth, low + 12, nine, high)[z.feel.pick[i]]
             out.append(_note(p, t + r.uniform(0, .015), min(1.4, 4 - i * .5, left), (74 if i % 3 == 0 else 62) + r.randint(-4, 4)))
     return out
 
@@ -225,16 +279,22 @@ def _bass(z: _Band, r: Random) -> list[Note]:
             out += [_note(low(s + i * .5), s + i * .5, .45, 96) for i in range(4)]
             continue
         softer = 0 if z.full(b) else 16 if z.kinds[b] == "verse" else 8
+        leap, fifth = z.feel.leap
         for i in range(8):
+            if z.full(b) and i == z.feel.rest:
+                continue
             t = s + i * .5
             c = z.heard(t)
             p = _near(_tones(c)[0], 28)
             if z.full(b):
-                if i == 6:
+                if i == leap:
                     p = p + 12 if b % 2 else p + (_tones(c)[2] - _tones(c)[0]) % 12
+                elif i == fifth:
+                    p += (_tones(c)[2] - _tones(c)[0]) % 12
             elif i == 6 and b % 2:
                 p += (_tones(c)[2] - _tones(c)[0]) % 12
-            out.append(_note(p, t + r.uniform(0, .01), .46, (102 if i in (0, 3, 7) else 90) - softer + r.randint(-4, 4)))
+            held = .96 if z.full(b) and i + 1 == z.feel.rest and z.heard(t + .5) is c else .46
+            out.append(_note(p, t + r.uniform(0, .01), held, (102 if i in (0, 3, 7) else 90) - softer + r.randint(-4, 4)))
     return out
 
 
@@ -255,13 +315,13 @@ def _piano(z: _Band, r: Random) -> list[Note]:
         elif z.full(b):
             if not z.pushed(b):
                 hit(s, s, 1.4, 88, low)
-            hit(s + 1.5, s + 1.5, 1.0, 78, low)
-            hit(s + 2.5, s + 2.5, .5, 70, low, True)
+            for x, d, v, top in z.feel.comp:
+                hit(s + x, s + x, d, v, low, top)
             if z.pushes(b):
                 hit(s + BAR, s + 3.5, 1.9, 88, low)
         elif z.kinds[b] == "verse":
-            hit(s, s, 2.4 if b % 2 == 0 else 1.4, 74, 52)
-            hit(s + 2.5, s + 2.5, 1.4, 62, 52, True)
+            for x, d, v, top in z.feel.verse:
+                hit(s + x, s + x, min(d, 1.4) if b % 2 and x == 0 else d, v, 52, top)
         else:
             for i in range(2 if z.stop(b) else 4):
                 hit(s + i, s + i, .9, 74 + 5 * min(3, z.into[b]), 52)
@@ -292,7 +352,7 @@ def _strings_high(z: _Band, r: Random) -> list[Note]:
         for a, z_ in parts:
             here = prev
             p = min((x for x in range(low, high + 1) if x % 12 in pcs),
-                    key=lambda x: 6 * z.rub(x, a, z_) + 1.2 * z.rub(x, a, z_, (2, 10)) + .5 * abs(x - here) + (2 if x == here else 0))
+                    key=lambda x: z.feel.line[(x - z.at(0).root) % 12] + 6 * z.rub(x, a, z_) + 1.2 * z.rub(x, a, z_, (2, 10)) + .5 * abs(x - here) + (2 if x == here else 0))
             v = 64 + 9 * min(3, z.into[b]) if z.kinds[b] == "pre" else 88 if z.into[b] < 8 else 94
             out.append(_note(p, a - EARLY, z_ - a + .05, v + r.randint(-3, 3)))
             prev = p
@@ -355,19 +415,23 @@ def _drums(z: _Band, r: Random) -> dict[str, list[Note]]:
                 hit("Snare", 38, s + x, v)
             continue
         fill = b + 1 < z.n and z.fresh[b + 1] and z.kinds[b + 1] != "pre" or (b + 1 < z.n and z.kinds[b] == "verse" and z.kinds[b + 1] == "pre")
-        for x in KICKS[b % 4]:
+        for x in z.feel.kicks[b % 4]:
             if not (fill and x >= 2):
                 hit("Kick", 36, s + x, 104 if x == 0 else 94)
         hit("Snare", 38, s + 1, 102)
         if fill:
-            for x, v in ((2, 92), (2.25, 74), (2.5, 96)):
+            snare, toms = FILLS[z.feel.fill]
+            for x, v in snare:
                 hit("Snare", 38, s + x, v)
-            for p, x, v in ((48, 2.75, 88), (48, 3, 98), (45, 3.25, 92), (45, 3.5, 100), (43, 3.75, 104)):
+            for p, x, v in toms:
                 hit("Drum FX", p, s + x, v)
         else:
             hit("Snare", 38, s + 3, 104)
         for x in range(2 if fill else 4):
-            if z.full(b):
+            if z.full(b) and z.feel.ride:
+                hit("Hats", 42, s + x, 90)
+                hit("Hats", 46, s + x + .5, 80)
+            elif z.full(b):
                 hit("Hats", 46, s + x, 92 if x % 2 == 0 else 84)
             else:
                 hit("Hats", 42, s + x, 88)
@@ -376,9 +440,9 @@ def _drums(z: _Band, r: Random) -> dict[str, list[Note]]:
     return out
 
 
-def band(project: Project, chords: list[ChordSpan], kinds: list[str], roles: list[str], ids: Callable[[], str]) -> list[Track]:
-    """roles(drums · bass · keys · arp · pad)의 트랙들. kinds는 마디마다 구간(sections), ids()는 새 트랙 번호."""
-    z = _Band(project, chords, kinds)
+def band(project: Project, chords: list[ChordSpan], kinds: list[str], roles: list[str], ids: Callable[[], str], seeds: dict[str, str] | None = None) -> list[Track]:
+    """roles(drums · bass · keys · arp · pad)의 트랙들. kinds는 마디마다 구간(sections), ids()는 새 트랙 번호, seeds는 역할 → 씨앗 (vary.fresh와 같음)."""
+    z = _Band(project, chords, kinds, _feel(seeds or {}))
     r = lambda name: Random(f"{project.id}:jpop:{name}")  # noqa: E731
     notes: dict[str, list[Note]] = {}
     if "keys" in roles:

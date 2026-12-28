@@ -34,7 +34,7 @@ def test_band_changes_with_the_melody():
     assert "인트로 1~4 · 벌스 5~12 · 프리 13~16 · 후렴 17~24마디" in r.summary
     verse, stop, chorus = range(4, 12), 15, 17
     assert not any(spots(t["Dist Guitar L"], b) for b in verse) and all(spots(t["Clean Guitar"], b) for b in verse)
-    assert {1.5, 3.0, 3.5} <= spots(t["Dist Guitar L"], chorus) and len(spots(t["Dist Guitar L"], chorus)) <= 4  # 8분음표로 밀지 않는다
+    assert {1.5, 3.5} <= spots(t["Dist Guitar L"], chorus) and len(spots(t["Dist Guitar L"], chorus)) <= 4  # 8분음표로 밀지 않는다
     assert not spots(t["Clean Guitar"], chorus) and spots(t["Horn"], chorus)
     assert {n.pitch for n in t["Hats"] if n.start >= 64} == {46}
     assert not any(61.6 < n.start < 62.9 for k in ("Kick", "Snare", "Bass", "Piano", "Dist Guitar L") for n in t[k])

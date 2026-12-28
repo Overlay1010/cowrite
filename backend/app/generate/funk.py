@@ -7,14 +7,17 @@
 - 베이스는 근음 · 옥타브 · 7음을 짧게 끊고, 다음 코드 앞에서 반음 아래로 다가간다
 - 클라비넷과 커팅 기타가 서로 빈자리를 채운다 (같은 자리를 치지 않는다)
 자리는 모두 16분음표 칸(0~15)이고 한 표에서 같이 정한다 — 따로 정하면 셋이 다 다른 리듬이 된다 ([듣기78]).
+표는 본보기고 곡마다 위 다섯을 지키면서 자리를 옮긴다 (_tables, 2026-12-28).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from random import Random
+from types import SimpleNamespace
 
 from app.generate.jpop import BAR, _Band, _near, _note
+from app.generate.vary import Moves, moves_for
 from app.harmony import ChordSpan
 from app.harmony.reharm import INTERVALS
 from app.models.project import Note, Project, Track
@@ -46,6 +49,40 @@ CUT, SCRATCH = (2, 5, 10, 13), (0, 1, 4, 8, 12, 15)  # 커팅 기타: 울리는 
 MUTE = ({0: "R", 2: "R", 3: "7", 6: "R", 8: "5", 10: "7", 11: "R"}, {0: "R", 2: "R", 3: "7", 6: "R", 8: "O", 10: "7", 11: "5", 14: "7"})
 BRASS = {1: ((10, .2, 100), (13, .2, 88), (14, .3, 108)), 3: ((6, .2, 96), (10, .2, 100), (11, .2, 90), (14, .4, 110))}
 
+FORMS = ((0, 1, 2, 3), (0, 1, 0, 1), (0, 3, 0, 3), (0, 3, 0, 1), (1, 0, 1, 3), (0, 0, 0, 3))  # 네 마디에 어느 마디를 칠까
+STABS = (BRASS, {1: ((2, .2, 100), (3, .2, 88), (6, .3, 108)), 3: ((10, .2, 98), (14, .4, 110))}, {3: ((8, .2, 92), (10, .2, 98), (11, .2, 92), (14, .5, 112))},
+         {0: ((14, .4, 104),), 2: ((14, .4, 104),), 3: ((6, .2, 96), (7, .2, 90), (10, .4, 110))}, {1: ((6, .7, 104),), 3: ((6, .2, 98), (9, .2, 90), (10, .7, 108))})
+BEATS = {0, 4, 8, 12}
+
+
+def _tables(seeds: dict[str, str]) -> SimpleNamespace:
+    """이 곡의 표. 킥과 베이스는 같은 자리로(lock), 클라비넷과 커팅 기타도 한 표로 옮겨 서로 겹치지 않는다. 씨앗이 없는 역할은 본보기 그대로 (예전에 깐 곡)"""
+    t = SimpleNamespace(bass=BASS, kick=KICK, ghost=GHOST, open=OPEN, clav=CLAV, clav_low=CLAV_LOW, cut=CUT, scratch=SCRATCH, mute=MUTE, brass=BRASS)
+    put = lambda steps, m: tuple(sorted(m.get(i, i) for i in steps))  # noqa: E731
+    if seed := seeds.get("lock"):
+        r = Random(f"{seed}:lock")
+        m: Moves = moves_for(r, BEATS - {8}, [set(b) for b in BASS] + [set(k) for k in KICK])
+        form, names = r.choice(FORMS), {i: r.choice("RO57") for i in r.sample((3, 7, 9, 11, 13), 2)}
+        t.bass = [{m.get(i, i): (names.get(i, n) if n in "R57" else n, d, v) for i, (n, d, v) in sorted(BASS[k].items(), key=lambda x: m.get(x[0], x[0]))} for k in form]
+        t.kick = [put(KICK[k], m) for k in form]
+    if seed := seeds.get("drums"):
+        r = Random(f"{seed}:drums")
+        t.ghost = r.sample(((7, 9, 15), (7, 9), (3, 7, 9), (7, 9, 13), (9, 15), (7, 10, 15)), 4)
+        t.open = r.choice((OPEN, (14, 14, 14, 14), (None, None, None, 14), (None, 6, None, 14), (10, None, 10, None)))
+    if seed := seeds.get("keys"):
+        r = Random(f"{seed}:keys")
+        m = moves_for(r, BEATS, [set(c) | set(CUT) for c in CLAV])
+        t.clav, t.cut = [put(CLAV[k], m) for k in r.choice(FORMS)], put(CUT, m)
+        t.clav_low = [put(row, moves_for(r, {0}, [set(row)])) for row in r.sample(CLAV_LOW, 4)]
+        t.scratch = tuple(sorted({*BEATS, *r.sample(sorted(set(range(1, 16)) - BEATS - set(t.cut)), 2)}))
+    if seed := seeds.get("arp"):
+        r = Random(f"{seed}:arp")
+        m, names = moves_for(r, {0}, [set(x) for x in MUTE]), {i: r.choice("RO57") for i in r.sample((2, 3, 6, 8, 10, 11), 3)}
+        t.mute = [{m.get(i, i): names.get(i, n) for i, n in row.items()} for row in MUTE]
+    if seed := seeds.get("pad"):
+        t.brass = Random(f"{seed}:pad").choice(STABS)
+    return t
+
 
 def _tone(c: ChordSpan, name: str) -> int:
     """음 이름. 7음이 없는 코드(멜로디와 반음이라 뺀 것)면 5음"""
@@ -56,8 +93,8 @@ def _tone(c: ChordSpan, name: str) -> int:
 
 
 class _Groove:
-    def __init__(self, z: _Band, r: Random, late: float = 0.0):
-        self.z, self.r, self.late = z, r, late
+    def __init__(self, z: _Band, t: SimpleNamespace, r: Random, late: float = 0.0):
+        self.z, self.t, self.r, self.late = z, t, r, late
 
     def bars(self):  # noqa: ANN201
         """(마디, 네 마디 안의 자리, 그 칸까지만 친다). 근음으로 끝나는 곡의 마지막 마디는 3박에 다 같이 끊는다"""
@@ -75,7 +112,7 @@ class _Groove:
 def _bass(g: _Groove) -> list[Note]:
     out = []
     for b, k, stop in g.bars():
-        for step, (name, length, v) in BASS[k].items():
+        for step, (name, length, v) in g.t.bass[k].items():
             if step >= stop:
                 continue
             c = g.chord(b, step)
@@ -96,12 +133,12 @@ def _bass(g: _Groove) -> list[Note]:
 def _clav(g: _Groove) -> list[Note]:
     out = []
     for b, k, stop in g.bars():
-        for step in CLAV[k]:
+        for step in g.t.clav[k]:
             if step < stop:
                 c = g.chord(b, step)
                 low = _near(_tone(c, "3"), 58)
                 out += [g.note(p, b, step, .2, 100 if step in (6, 14) else 88) for p in (low, _near(_tone(c, "7"), low + 1))]
-        for step in CLAV_LOW[k]:
+        for step in g.t.clav_low[k]:
             if step < stop:
                 out.append(g.note(_near(_tone(g.chord(b, step), "R"), 48), b, step, .12, 62))
         if stop < 16:
@@ -115,12 +152,12 @@ def _cut(g: _Groove) -> list[Note]:
     out = []
     for b, _, stop in g.bars():
         for step in range(stop):
-            if step not in CUT and step not in SCRATCH:
+            if step not in g.t.cut and step not in g.t.scratch:
                 continue
             c = g.chord(b, step)
             ps = sorted(_near(_tone(c, x), 64) for x in ("3", "5", "7"))
-            hit = step in CUT
-            out += [g.note(p, b, step, .16 if hit else .05, (96 if step in (2, 10) else 88) if hit else 40) for p in dict.fromkeys(ps)]
+            hit = step in g.t.cut
+            out += [g.note(p, b, step, .16 if hit else .05, (96 if g.t.cut.index(step) % 2 == 0 else 88) if hit else 40) for p in dict.fromkeys(ps)]
         if stop < 16:
             out += [g.note(_near(_tone(g.chord(b, 8), x), 64), b, 8, .8, 100) for x in ("3", "5", "7")]
     return out
@@ -130,7 +167,7 @@ def _mute(g: _Groove) -> list[Note]:
     """손바닥으로 막은 한 줄짜리 되풀이"""
     out = []
     for b, k, stop in g.bars():
-        for step, name in MUTE[k % 2].items():
+        for step, name in g.t.mute[k % 2].items():
             if step < stop:
                 c = g.chord(b, step)
                 low = _near(_tone(c, "R"), 52)
@@ -144,7 +181,7 @@ def _brass(g: _Groove) -> list[Note]:
     for b, k, stop in g.bars():
         if g.z.kinds[b] in ("verse", "pre"):
             continue
-        for step, length, v in ((8, .8, 112),) if stop < 16 else BRASS.get(k, ()):
+        for step, length, v in ((8, .8, 112),) if stop < 16 else g.t.brass.get(k, ()):
             c = g.chord(b, step)
             low = _near(_tone(c, "3"), 60)
             out += [g.note(p, b, step, length, v) for p in (low, _near(_tone(c, "7"), low + 1), _near(_tone(c, "R"), low + 7))]
@@ -162,19 +199,19 @@ def _drums(g: _Groove) -> dict[str, list[Note]]:
         fill = stop == 16 and b + 1 < z.n and (z.fresh[b + 1] or (b + 1) % 8 == 0)
         if z.start[b]:
             hit("Drum FX", 49, b, 0, 104)
-        for step in KICK[k]:
+        for step in g.t.kick[k]:
             if step < stop:
                 hit("Kick", 36, b, step, 118 if step == 0 else 98)
         for step in (4, 12):
             if step < stop:
                 hit("Snare", 38, b, step, 112)
-        for step in GHOST[k]:
+        for step in g.t.ghost[k]:
             if step < stop and not (fill and step > 12):
                 hit("Snare", 38, b, step, 38)
         for step in range(12 if fill else stop):
-            if step == OPEN[k]:
+            if step == g.t.open[k]:
                 hit("Hats", 46, b, step, 84)
-            elif step - 1 != OPEN[k] or step % 4 == 0:
+            elif step - 1 != g.t.open[k] or step % 4 == 0:
                 hit("Hats", 42, b, step, 92 if step % 4 == 0 else 74 if step % 2 == 0 else 46)
         if fill:
             for step, v in ((13, 74), (14, 90), (15, 104)):
@@ -185,10 +222,10 @@ def _drums(g: _Groove) -> dict[str, list[Note]]:
     return out
 
 
-def band(project: Project, chords: list[ChordSpan], kinds: list[str], roles: list[str], ids: Callable[[], str]) -> list[Track]:
-    """roles(drums · bass · keys · arp · pad)의 트랙들 (jpop.band와 같은 모양)."""
-    z = _Band(project, chords, kinds)
-    g = lambda name, late=0.0: _Groove(z, Random(f"{project.id}:funk:{name}"), late)  # noqa: E731
+def band(project: Project, chords: list[ChordSpan], kinds: list[str], roles: list[str], ids: Callable[[], str], seeds: dict[str, str] | None = None) -> list[Track]:
+    """roles(drums · bass · keys · arp · pad)의 트랙들 (jpop.band와 같은 모양). seeds는 vary.fresh와 같음."""
+    z, t = _Band(project, chords, kinds), _tables(seeds or {})
+    g = lambda name, late=0.0: _Groove(z, t, Random(f"{project.id}:funk:{name}"), late)  # noqa: E731
     notes: dict[str, list[Note]] = {}
     if "keys" in roles:
         notes |= {"Clav": _clav(g("clav")), "Cut Guitar": _cut(g("cut", .006))}

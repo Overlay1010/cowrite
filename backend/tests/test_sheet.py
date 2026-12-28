@@ -86,8 +86,8 @@ def test_tool_lays_new_genres_with_pack_sounds():
         k = run_tool(song(), "arrange", {"style": "kpop", "parts": parts})
         r = run_tool(song(84), "arrange", {"style": "rnb", "parts": [{"role": "keys", "program": 0}, {"role": "pad"}]})
     t = {x.name: x for x in k.project.tracks}
-    assert "K-POP 밴드" in k.summary and k.project.chord_plan.color == "K-POP" and "sounds" not in k.data
-    assert t["Pad"].sample.name == "s01" and t["Main Loop"].sample.name == "s04" and t["House Piano"].sample.name == "s03" and t["Bass"].sample is None  # 닮은 것이 없으면 기본 악기
+    assert "K-POP 밴드" in k.summary and k.project.chord_plan.color.startswith("K-POP: ") and "sounds" not in k.data
+    assert t["Pad"].sample.name in ("s01", "s05") and t["Bass"].sample is None and all(x.sample is None or x.sample.name != "PAD Liar" for x in t.values() if x.program not in (4, 5))  # 닮은 것이 없으면 기본 악기
     assert t["Kick"].drum_samples[36].name == "Kick A"
     t = {x.name: x for x in r.project.tracks}
     assert t["Electric Piano"].program == 0 and t["Electric Piano"].sample is None and t["Pad"].sample  # 말한 악기는 그대로

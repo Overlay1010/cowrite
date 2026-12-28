@@ -45,6 +45,8 @@ class Part:
     late: float = 0.0  # 박. 뒤로 밀어 치기
     strum: float = 0.0  # 박. 화음을 아래부터 훑기
     answer: bool = False  # 멜로디가 노래하는 동안은 쉰다
+    reply: tuple[tuple[float, str], ...] = ((0, "2"), (.5, "3"))  # 노래가 쉬는 자리에 답하는 모양: (쉼이 시작하고 몇 박, 몇째 화음 음)
+    skip: int = 1  # 쉬는 자리 몇 번에 한 번 답하나
     tone: dict[str, int] = field(default_factory=dict)  # 바라는 소리 성격 (app/tools/samples.py Character). LLM이 적으면 그쪽이 먼저
     sample: str = ""  # program 말고 이 소리와 닮은 것을 찾는다 (808 · pluck · voice, app/tools/samples.py prints)
 
@@ -103,14 +105,17 @@ class _Player:
                     lag = (self.sheet.swing if i % 2 else 0) + part.late
                     yield b, b * BAR + (half * 16 + i) * self.step + lag, ch, min(held * self.step * part.gate, held * self.step - lag)
 
-    def replies(self):  # noqa: ANN201
-        """노래가 한 숨(REST) 넘게 쉬는 자리마다 두 음으로 짧게 답한다 (cells와 같은 모양)"""
+    def replies(self, part: Part):  # noqa: ANN201
+        """노래가 한 숨(REST) 넘게 쉬는 자리에 짧게 답한다 (cells와 같은 모양)"""
         tune = sorted(self.z.tune, key=lambda n: n.start)
-        until = 0.0
+        until, gaps = 0.0, 0
         for n in tune:
             if REST <= n.start - until < 2 * BAR and until:
                 t = ceil(until * 2 + .3) / 2
-                yield from ((min(self.z.n - 1, int(x // BAR)), x, ch, .45 if i == 0 else min(1.0, n.start - x - .05)) for i, (x, ch) in enumerate(((t, "2"), (t + .5, "3"))))
+                gaps += 1
+                spots = [(t + x, ch) for x, ch in part.reply if t + x < n.start - .2] if (gaps - 1) % part.skip == 0 else []
+                ends = [*(x - .05 for x, _ in spots[1:]), n.start - .05]
+                yield from ((min(self.z.n - 1, int(x // BAR)), x, ch, min(1.0, end - x)) for (x, ch), end in zip(spots, ends))
             until = max(until, n.start + n.duration)
 
     def voicing(self, part: Part, c: ChordSpan, start: float, end: float) -> list[int]:
@@ -130,7 +135,7 @@ class _Player:
     def play(self, part: Part, r: Random) -> list[Note]:
         out: list[Note] = []
         z = self.z
-        for b, t, ch, length in self.replies() if part.role == "color" and part.answer and z.sung else self.cells(part):
+        for b, t, ch, length in self.replies(part) if part.role == "color" and part.answer and z.sung else self.cells(part):
             weight = 1.08 if abs(t % BAR) < 0.1 else 1.0 if round(t / self.step) % 2 == 0 else 0.9
             t += r.uniform(-0.004, 0.004) if t > 0.01 else 0
             soft = SOFT.get(z.kinds[b], 1.0) if part.kind in ("chord", "arp") else 1.0
@@ -185,7 +190,7 @@ def band(sheet: Sheet, project: Project, chords: list[ChordSpan], kinds: list[st
             drum = part.kind == "drum"
             out.append(Track(id=ids(), name=part.name, program=sheet.kit if drum else part.program, program_set=True, is_drum=drum,
                              volume=part.volume, pan=part.pan, drum_sounds=sheet.sounds if drum else {},
-                             use="chords" if part.role == "color" else None,  # 멜로디로 읽지 않게
+                             use="chords" if part.role == "color" or (part.role == "keys" and part.kind == "arp") else None,  # 멜로디로 읽지 않게
                              notes=sorted(kept, key=lambda n: (n.start, n.pitch))))
     if "drums" in roles and out:
         crash = [_note(49, b * BAR, .2, 96) for b in range(z.n) if z.start[b] and z.kinds[b] != "pre"]

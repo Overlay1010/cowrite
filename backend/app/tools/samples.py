@@ -67,6 +67,25 @@ class Tone(BaseModel):
                 "moving": self.motion, "wide": max(-30.0, self.width), "rough": self.noise}
 
 
+class Hit(BaseModel):
+    """드럼 한 번 치는 소리의 특징 (frontend/src/samples/analyze.ts hitOf)"""
+
+    low: float = Field(description="250Hz 아래의 비율")
+    body: float = Field(description="120Hz ~ 1kHz의 비율")
+    high: float = Field(description="4kHz 위의 비율")
+    center: float = Field(ge=0, description="소리가 몰린 곳(Hz)")
+    spread: float = Field(description="퍼진 폭(옥타브)")
+    flat: float = Field(description="잡음에 가까운 정도(dB)")
+    attack: float = Field(ge=0, description="커지는 시간(초)")
+    fade: float = Field(ge=0, description="-20dB까지 꺼지는 시간(초)")
+
+    def away(self, other: Hit) -> float:
+        """귀에 다르게 들리는 만큼 크기를 맞춘 거리. 같은 역할끼리는 대개 0.5 ~ 2"""
+        log = lambda x, low: math.log2(max(low, x))  # noqa: E731
+        spots = lambda h: (h.low * 3, h.body * 2, h.high * 3, log(h.center, 20) / .8, h.spread * 1.2, max(-60.0, h.flat) / 14, log(h.attack, .005) / 2, log(h.fade, .01))  # noqa: E731
+        return math.dist(spots(self), spots(other))
+
+
 Level = Annotated[int, Field(ge=1, le=5)]
 
 
@@ -97,6 +116,7 @@ class SampleInfo(BaseModel):
     drum: Literal["kick", "snare", "clap", "hat", "openhat", "tom", "crash", "ride", "perc"] | None = Field(
         default=None, description="드럼 원샷이면 역할 (킥 · 스네어 · 클랩 · 닫힌 햇 · 열린 햇 · 탐 · 크래시 · 라이드 · 퍼커션)"
     )
+    hit: Hit | None = Field(default=None, description="드럼 원샷만: 소리의 특징")
     groove: Groove | None = Field(default=None, description="루프만: 녹음된 리듬")
 
 
@@ -134,6 +154,8 @@ BUILTIN = (
 # 피아노 · 기타는 있어도 안 썼다. 앱 기본 악기의 소리(prints.json, scripts/sound_prints.py)와 샘플의 소리를 견줘 닮은 것을 찾는다.
 
 ALIKE = 1.8  # 이보다 멀면 그 악기 자리에 안 쓴다 (기본 악기로 둔다)
+NEAR = 1.15  # K-POP · 팝의 건반 · 기타 · 메인 루프는 이만큼 닮아야: 피아노 자리에 1.7, 커팅 기타 자리에 1.4 떨어진 신스가 들어가 이상했다 ([듣기111])
+SUNG = 2.2  # 보컬 찹: 이 안의 짧은 리드 소리는 열에 아홉이 목소리다. 1.8로는 여덟뿐이고 늘 두 샘플만 뽑혔다
 REACH = 18  # 반음. 녹음된 음이 트랙 가운데 음에서 이보다 멀면 그 악기로 안 들린다
 SAME = .4  # 거리 차이가 이만큼 안이면 똑같이 닮은 것 — 곡마다 다르게 고른다 (안 그랬더니 여섯 곡이 모두 같은 보컬 샘플이었다)
 LIKE = 40  # 점. 거리 1마다 깎는다
@@ -161,14 +183,17 @@ def unlike(sample: SampleInfo, sound: str) -> float | None:
     return min(math.dist(mine, r) for r in refs) if mine and refs else None
 
 
-def alike(sound: str, track: Track) -> list[SampleInfo]:
+VOICE = re.compile(r"vocal|\bvox\b|보컬", re.I)
+
+
+def alike(sound: str, track: Track, limit: float = ALIKE) -> list[SampleInfo]:
     """이 악기와 닮고 음역도 맞는 소리: 내 샘플팩에서, 없으면 앱 기본 원샷에서. 배음 비율만 보면 808이 피아노 · 하프와 닮았다"""
     middle, near = _middle(track), []
     for s in current_library():
         d = unlike(s, sound)
-        if d is None or d > ALIKE or s.root is None or abs(s.root - middle) > REACH:
+        if d is None or d > limit or s.root is None or abs(s.root - middle) > REACH:
             continue
-        if sound == "voice" or unlike(s, "voice") >= d:  # type: ignore[operator]  # 피아노 자리에 보컬 원샷이 뽑혔다
+        if sound == "voice" or unlike(s, "voice") >= d and not VOICE.search(s.name):  # type: ignore[operator]  # 피아노 자리에 보컬 원샷이 뽑혔다
             near.append(s)
     return near or [s for s in BUILTIN if s.id.split(":")[1].split("_")[0] == {"voice": "vocal"}.get(sound, sound) and "reverse" not in s.id]
 
@@ -192,7 +217,7 @@ NOT_PLAYED_COST = 60
 # 장르 취향. 차분한 장르는 어두운 소리부터, 808은 트랩 말고는 뒤로 (로파이 베이스 후보가 전부 808이었다)
 MELLOW = {"lofi", "jazz", "soul", "boombap", "rnb"}
 MELLOW_BONUS = 30
-NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house"}
+NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house", "kpop"}
 GENRE_WORDS = {"lofi": re.compile(r"\blo-?fi\b|\bvinyl\b|\bdusty\b", re.I)}
 
 
@@ -240,6 +265,8 @@ def score(sample: SampleInfo, role: Role, track: Track, tempo: float, prefer: Pr
     if track.notes:
         low, high = track.pitch_range or (sample.root, sample.root)
         stretch = max(abs(low - sample.root), abs(high - sample.root))
+        if role == "bass" and far is not None:  # 가끔 옥타브로 뛰는 음 하나 때문에 다른 베이스가 모두 떨어져 늘 같은 샘플이었다 → 열에 여덟 음이 드는 거리
+            stretch = sorted(abs(n.pitch - sample.root) for n in track.notes)[int(len(track.notes) * .8)]
         value -= 3 * max(0, stretch - STRETCH_OK) + 6 * max(0, stretch - STRETCH_MAX)
         # 음은 트랙 그대로 연주된다. 녹음된 음에서 멀리 옮길수록 소리 빛깔 · 길이가 달라질 뿐 (그때만 알린다 —
         # "기준음 A5"를 늘 적었더니 LLM이 "리드보다 높게 들릴 수 있어요"라고 틀리게 풀었다)
@@ -383,29 +410,56 @@ DRUM_NAMES = {
     "openhat": r"hat|\bhh|햇", "crash": r"crash|cymbal|크래시|심벌", "ride": r"ride|라이드", "tom": r"tom|탐",
 }
 NAMELESS = 0.9
+RIM_FADE = .03  # 초. 림샷 40개 중 29개가 이 안에 꺼지고, 스네어는 대개 이보다 길다
+LATE = {"crash": .25, "ride": .25, "perc": .25}  # 초. 이보다 늦게 커지면 치는 소리가 아니다 — 거꾸로 돌린 하이햇이 열린 햇 자리에 뽑혔다
+LATE_HIT, HIT_FAR, HIT_SAME = .13, 20, 12  # 나머지 드럼의 늦음 · 거리 1마다 깎는 점수 · 이 안이면 똑같이 어울림
+
+
+@cache
+def drum_prints() -> tuple[dict[str, dict[str, str]], dict[str, Hit]]:
+    """(킷 → 음 번호 → 소리 id, 소리 id → 특징). scripts/drum_prints.mjs가 앱 기본 드럼을 재서 만든다"""
+    data = json.loads(Path(__file__).with_name("drum_prints.json").read_text(encoding="utf-8"))
+    return data["kits"], {k: Hit(**v) for k, v in data["sounds"].items()}
+
+
+def _lane_print(track: Track | None, pitch: int) -> Hit | None:
+    """이 레인에서 지금 나는 킷 소리의 특징"""
+    if track is None:
+        return None
+    kits, sounds = drum_prints()
+    kit = kits.get(str(track.program), kits["0"])
+    return sounds.get(track.drum_sounds.get(pitch) or "") or sounds.get(kit.get(str(pitch), ""))
 
 
 def recommend_drum(pitch: int, samples: tuple[SampleInfo, ...] | list[SampleInfo], prefer: Prefer | None = None,
-                   seed: str | None = None, genre: str | None = None) -> list[Pick]:
+                   seed: str | None = None, genre: str | None = None, track: Track | None = None) -> list[Pick]:
     """드럼 레인(음 번호) 하나에 어울리는 내 드럼 샘플 순서. 같은 점수면 이름 순.
+    track을 주면 그 트랙의 킷 소리와 닮은 쪽부터 (무작위로 뽑아 장르에 안 맞는 드럼이 섞였다, 2026-12-28).
     seed를 주면 같은 점수끼리 그 값마다 순서를 바꾼다 (메뉴에 늘 이름이 앞선 샘플만 나오지 않게)."""
     role = ROLES.get(pitch)
+    kit = _lane_print(track, pitch) if pitch != SIDE_STICK else None  # 킷의 사이드 스틱은 스네어를 높인 것이라 기준이 못 된다
     picks = []
     for s in samples:
         fit = DRUM_FIT.get(role or "", {}).get(s.drum or "", 0.0) if s.kind == "drum" else 0.0
-        if role == s.drum == "snare" and bool(RIM_NAME.search(s.name)) != (pitch == SIDE_STICK):
+        if role == s.drum == "snare" and (s.hit.fade <= RIM_FADE if s.hit else bool(RIM_NAME.search(s.name))) != (pitch == SIDE_STICK):
             fit = OTHER_SNARE
         if fit:
-            if s.drum in DRUM_NAMES and not re.search(DRUM_NAMES[s.drum], s.name, re.I):
+            if not s.hit and s.drum in DRUM_NAMES and not re.search(DRUM_NAMES[s.drum], s.name, re.I):
                 fit *= NAMELESS
             bonus, why = _prefer(s, prefer)
             if (words := GENRE_WORDS.get(genre or "")) and words.search(s.name):
                 bonus += 5
+            if s.hit and s.hit.attack > LATE.get(s.drum or "", LATE_HIT):
+                bonus -= NOT_PLAYED_COST
+            if s.hit and kit:
+                bonus -= HIT_FAR * s.hit.away(kit)
             picks.append(Pick(sample=s, score=round(100 * fit + bonus, 1), reason=" · ".join([f"{DRUM_KO[s.drum]} 샘플", *why])))
     ordered = sorted(picks, key=lambda p: p.sample.name)
     if seed is not None:
         Random(seed).shuffle(ordered)
-    return sorted(ordered, key=lambda p: -p.score)  # 안정 정렬이라 같은 점수끼리는 위 순서 그대로
+    top = max((p.score for p in ordered), default=0)
+    same = HIT_SAME if kit and seed is not None else 0  # 비슷하게 어울리면 곡마다 다르게
+    return sorted(ordered, key=lambda p: -min(p.score, top - same))  # 안정 정렬이라 같은 점수끼리는 위 순서 그대로
 
 
 # ---------- 도구 ----------
@@ -469,7 +523,7 @@ def _use_on_drums(t: Track, args: UseSampleArgs, pool: tuple[SampleInfo, ...]) -
     shown: dict[str, str] = {}  # 역할 → 고른 샘플 이름 (탐 여러 레인은 한 번만)
     missing: list[int] = []
     for p in lanes:
-        picks = recommend_drum(p, pool, args.prefer)
+        picks = recommend_drum(p, pool, args.prefer, track=t)
         if args.different and p in t.drum_samples:
             picks = [x for x in picks if x.sample.id != t.drum_samples[p].id] or picks
         if not picks:
@@ -562,6 +616,18 @@ def use_sample(project: Project, args: UseSampleArgs) -> ToolResult:
     )
 
 
+POOR = -15
+# 실제 악기로 치는 장르: 가락 악기는 앱 기본 악기(녹음) 그대로. 재즈 콘트라베이스 자리에 소리 지문이 비슷한 808이 들어갔고 (2026-12-28),
+# LLM도 이 장르들은 모두 기본 악기로 바꿨다 ([듣기78])
+PLAYED = {"rock", "soul", "jazz", "latin"}
+
+
+def usable(picks: list[Pick]) -> list[Pick]:
+    """앱이 스스로 넣을 만한 것만. 점수가 이보다 낮으면 샘플 하나를 한 옥타브 반 넘게 늘려야 하는 소리다 — 로파이 피아노 자리에 -50점짜리 보컬
+    원샷이 들어갔다 (2026-12-28). 없으면 앱 기본 악기 그대로"""
+    return [p for p in picks if p.score > POOR]
+
+
 def auto_samples(project: Project, ids: list[str], genre: str | None = None) -> tuple[Project, str]:
     """새로 깐 트랙에 샘플팩에서 어울리는 소리를 바로 넣는다 — "내가 가진 샘플로 확실하게, 드럼 소리라던지" (2026-12-06).
     드럼은 샘플이 없는 레인만 채우고(다시 깔 때 이미 고른 샘플은 그대로), 멜로디 트랙은 샘플이 없을 때만.
@@ -571,20 +637,23 @@ def auto_samples(project: Project, ids: list[str], genre: str | None = None) -> 
         return project, ""
     tracks = {t.id: t for t in project.tracks}
     said: list[str] = []
+    printed = any(s.tone for s in pool)  # 소리를 잰 샘플팩이면 닮은 것만 (종류만 보고 골라 로파이 피아노 자리에 보컬이 들어갔다)
     for tid in ids:
         t = tracks[tid]
         if t.is_drum:
+            if genre == "rock":  # 닮은 샘플(거리 1.6 안)로도 들어 봤지만 "록은 아직 가쪽이 괜찮은거같아 그래도 취향차이라서" ([듣기113]) → 앱 드럼, 말하면(use_sample) 샘플로
+                continue
             chosen: dict[int, SampleRef] = {}
             for p in _lanes(t, None):
                 # 같은 점수끼리는 곡 · 트랙마다 순서를 바꾼다 (모든 곡이 이름이 앞선 킥 하나로 같아지지 않게, 같은 곡이면 늘 같음)
-                picks = [] if p in t.drum_samples else recommend_drum(p, pool, seed=f"{project.id}:{t.id}", genre=genre)
+                picks = [] if p in t.drum_samples else recommend_drum(p, pool, seed=f"{project.id}:{project.version}:{t.id}", genre=genre, track=t)
                 if picks:
                     chosen[p] = SampleRef(id=picks[0].sample.id, name=picks[0].sample.name)
             if chosen:
                 tracks[tid] = t.model_copy(update={"drum_samples": {**t.drum_samples, **chosen}})
                 names = dict.fromkeys(f"{ROLE_NAMES[ROLES[p]]} '{s.name}'" for p, s in sorted(chosen.items()))
                 said.append(f"{t.name} " + ", ".join(names))
-        elif t.sample is None and (picks := recommend(t, project.tempo, pool, None, project, genre)):
+        elif t.sample is None and not (printed and genre in PLAYED) and (picks := usable(recommend(t, project.tempo, alike(str(heard_program(t)), t) if printed else pool, None, project, genre))):
             tracks[tid] = t.model_copy(update={"sample": SampleRef(id=picks[0].sample.id, name=picks[0].sample.name, leveled=True)})
             said.append(f"{t.name} '{picks[0].sample.name}'")
     if not said:

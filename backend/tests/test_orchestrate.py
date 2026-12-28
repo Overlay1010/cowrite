@@ -153,7 +153,7 @@ def test_lift_that_drums_cannot_fill_gets_a_layer():
     """하이햇만 촘촘하게 해서는 안 차면 코드가 그 구간에만 화음 한 겹을 더한다 — 로파이 반주는 일부러 성기게 쳐서
     8분음표 아르페지오부터. 이 곡은 멜로디가 9~12마디에서 쉬는데, 예전엔 읽을 코드가 없어 화음 · 베이스가 비고 드럼만 남았다
     — 이제 13~16마디 진행을 되풀이해 채워서 실제로 꽉 찬다."""
-    song = lofi("Lead")
+    song = lofi("Lead").model_copy(update={"id": "a"})  # 곡마다 달라서, 드럼만으로 이미 차는 곡도 있다
     r = run_tool(song, "arrange", {"style": "lofi", "parts": [{"role": "drums"}, {"role": "bass"}, {"role": "pad"}],
                                    "lift": [{"bars": [9, 16], "energy": "higher"}]})
     auto = [p for p in r.view["arrange"]["parts"] if p.get("auto")]
@@ -428,9 +428,9 @@ def test_genre_sets_its_loop():
     tune = [Note(pitch=p, start=i * 2.0, duration=2, velocity=90) for i, p in enumerate([69, 72, 71, 74, 67, 71, 72, 69] * 2)]
     p = Project(id="band", tempo=170, tracks=[Track(id="t1", name="Melody", program=80, notes=tune)])
     parts = [{"role": r} for r in ("drums", "bass", "keys")]
-    assert run_tool(p, "arrange", {"style": "jpop", "parts": parts}).project.chord_plan.color == "J-POP"
-    assert run_tool(p, "arrange", {"style": "jazz", "parts": parts}).project.chord_plan.color == "재즈"
-    assert run_tool(p, "arrange", {"style": "pop", "parts": parts}).project.chord_plan is None  # 괜찮다고 한 장르는 그대로
+    assert run_tool(p, "arrange", {"style": "jpop", "parts": parts}).project.chord_plan.color.startswith("J-POP")
+    assert run_tool(p, "arrange", {"style": "jazz", "parts": parts}).project.chord_plan.color.startswith("재즈")
+    assert run_tool(p, "arrange", {"style": "rock", "parts": parts}).project.chord_plan.color.startswith("록: ")  # 곡마다 다른 진행 (2026-12-28)
     mood = run_tool(p, "choose_chords", {"color": "어둡게"}).project
     assert run_tool(mood, "arrange", {"style": "jazz", "parts": parts}).project.chord_plan.color == "어둡게"
 

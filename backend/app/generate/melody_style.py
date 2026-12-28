@@ -8,8 +8,8 @@
 
 from __future__ import annotations
 
-from app.generate.chords import GENRE_COMP, ON_BEAT
-from app.models.project import Note
+from app.generate.chords import GENRE_COMP, ON_BEAT, comp_feel
+from app.models.project import Note, Project
 
 # 당겨 치는 리듬이 있는 장르. 록(8분 고르게) · 하우스(뒷박마다)는 모든 박을 당기게 돼서 뺀다
 RESTYLE = {"pop", "lofi", "trap", "boombap", "soul", "funk", "jazz", "latin"}
@@ -17,17 +17,20 @@ PUSH = 0.5  # 박. 이만큼 당긴다
 SHORTEST = 0.25  # 박. 앞 음을 줄여도 이만큼은 남긴다 (못 남기면 그 음은 안 당긴다)
 
 
-def pushed_spots(genre: str, bpb: float) -> set[float]:
-    """두 마디 안에서 멜로디를 당길 박 (그 박 바로 앞 반 박을 반주가 치고, 그 박은 안 치는 자리)."""
-    cycle = 2 * bpb
-    hits = {round(o % cycle, 4) for o, _ in GENRE_COMP[genre][0]}
-    return {float(b) for b in range(int(cycle)) if round((b - PUSH) % cycle, 4) in hits and float(b) not in hits}
+def pushed_spots(project: Project, genre: str) -> set[float]:
+    """두 마디 안에서 멜로디를 당길 박 (그 박 바로 앞 반 박을 반주가 치고, 그 박은 안 치는 자리). 이 곡의 반주 리듬에 없으면 장르의 첫 리듬에서."""
+    cycle = 2 * project.beats_per_bar
+
+    def spots(rhythm: tuple[tuple[float, float], ...]) -> set[float]:
+        hits = {round(o % cycle, 4) for o, _ in rhythm}
+        return {float(b) for b in range(int(cycle)) if round((b - PUSH) % cycle, 4) in hits and float(b) not in hits}
+    return spots(comp_feel(project, genre)) or spots(GENRE_COMP[genre][0])
 
 
-def restyle(notes: list[Note], genre: str, bpb: float) -> tuple[list[Note], int]:
+def restyle(project: Project, notes: list[Note], genre: str) -> tuple[list[Note], int]:
     """notes(한 트랙, 고른 범위)를 genre 리듬으로. 박 위 음 중 pushed_spots 박의 음을 반 박 당기고(끝은 그대로 — 길어진다),
     그 사이에 다른 음이 있으면 건너뛴다. 당긴 자리에 걸치는 앞 음은 거기서 끊는다. (새 음들, 당긴 음 수)."""
-    spots, cycle = pushed_spots(genre, bpb), 2 * bpb
+    spots, cycle = pushed_spots(project, genre), 2 * project.beats_per_bar
     out = sorted((n.model_copy() for n in notes), key=lambda n: (n.start, n.pitch))
     onsets = sorted({n.start for n in out})
     moved = 0

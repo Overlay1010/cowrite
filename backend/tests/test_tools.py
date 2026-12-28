@@ -846,7 +846,8 @@ def test_direct_edit_with_preview_on_other_track(client):
     assert locked.status_code == 409 and locked.json()["error"]["code"] == "preview_pending"
 
 
-def test_restyle_melody_pushes_onto_the_genre_comp_spots():
+def test_restyle_melody_pushes_onto_the_genre_comp_spots(monkeypatch):
+    monkeypatch.setattr("app.generate.chords.FEELS", {})  # 장르마다 첫 리듬으로
     # "멜로디도 장르대로 바꿔서 해봐" (2026-12-07): 반주가 박 바로 앞 반 박을 치고 그 박은 안 치는 자리로 멜로디 음을 반 박 당긴다.
     # 팝(3-3-2, 1 · 2.5 · 3.5박)이면 4분음표 마디 0 1 2 3 → 0 1 1.5 2.5, 트랩(1 · 3.5박 / 한 마디 끌기)이면 첫 마디 4박만 → 0 1 2 2.5
     quarters = song(track("t1", *[(60 + i, b * 4 + i, 1, 90) for b in range(2) for i in range(4)], name="Melody"))

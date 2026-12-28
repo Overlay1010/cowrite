@@ -185,8 +185,8 @@ export const sampleMeta = (id: string) => (builtinUrl(id) ? BUILTIN : useSamples
 
 /** 서버에 보내는 이름표 (backend app/tools/samples.py SampleInfo) — 소리 파일은 보내지 않는다. 루프는 리듬(치는 자리 · 세기)도 */
 export const sampleInfos = () =>
-  useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, tone, drum, groove }) => ({
-    id, name, kind, root, length, sustained, brightness, tone: tone ?? null, drum: drum ?? null,
+  useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, tone, hit, drum, groove }) => ({
+    id, name, kind, root, length, sustained, brightness, tone: tone ?? null, hit: hit ?? null, drum: drum ?? null,
     // 자르는 자리(cuts)는 브라우저 재생에만 쓰여 서버에는 보내지 않는다
     groove: kind === 'loop' && groove ? { bpm: groove.bpm, beats: groove.beats, hits: groove.hits, role: groove.role ?? null, set: groove.set ?? null, genre: groove.genre ?? null } : null,
   }))

@@ -14,14 +14,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from random import Random
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.harmony import ChordSpan
 from app.harmony.analyze import family
-from app.harmony.harmonize import COLORS, harmonize, known_color, loop, needs_harmony, read_chords
-from app.harmony.progressions import GENRE, Mood, bank, ranked
+from app.harmony.harmonize import COLORS, GENRE_COLOR, GENRE_LOOPS, harmonize, known_color, loop, needs_harmony, plan_genre, read_chords
+from app.harmony.progressions import GENRE, Mood, bank, ranked, rare, turn
 from app.harmony.reharm import INTERVALS, Suggestion, suggest
 from app.harmony.voicing import apply_progression
 from app.models.project import ChordPlan, Project
@@ -322,7 +323,7 @@ def _on_chord(project: Project, chords: list[ChordSpan]) -> float:
     return on / total if total else 0.0
 
 
-def _learned(project: Project, args: SuggestChordsArgs) -> ToolResult | None:
+def _learned(project: Project, args: SuggestChordsArgs, least: int = AT_LEAST) -> ToolResult | None:
     """분위기 · 장르에 맞는 진행 중 이 멜로디에 거의 그대로 깔리는 것. 하나도 없으면 None."""
     bpb = project.beats_per_bar
     genre = GENRE.get(args.style or "", "")
@@ -330,17 +331,17 @@ def _learned(project: Project, args: SuggestChordsArgs) -> ToolResult | None:
     key, floor = plain.key, _on_chord(project, plain.chords) - WORSE
     items: list[dict] = []
     spare: list[tuple[float, dict]] = []
-    seen = set()
-    for name in ranked(key.mode, args.mood or [], args.style):
+    seen: set = set()
+    for name in ranked(key.mode, args.mood or [], args.style, f"{project.id}:{project.version}"):
         color = f"{genre}: {name}" if genre else name
         a = harmonize(project, key=key, color=color)
         real = [c for c in a.chords if c.root is not None]
         want = [(key.tonic + root) % 12 for root, _ in loop(name)]
         same = sum(c.end - c.start for c in _by_half(real, bpb) if c.root == want[round(c.start / bpb * 2) % 8])
         bars, on = _bar_names(a.chords, bpb), _on_chord(project, real)
-        if same < KEPT * sum(c.end - c.start for c in real) or bars in seen:
+        if same < KEPT * sum(c.end - c.start for c in real) or bars in seen or turn(name) in seen:  # 시작하는 마디만 다른 것은 이 멜로디에 깔리는 앞선 하나만
             continue
-        seen.add(bars)
+        seen |= {bars, turn(name)}
         minor = sum(c.end - c.start for c in real if family(c.quality) == "min") / sum(c.end - c.start for c in real)
         item = {"color": color, "bars": bars, "단화음 비율": f"{minor:.0%}", "이 진행이 되풀이되는 곡": bank()[name]["songs"],
                 "멜로디가 코드 음 위에 있는 비율": f"{on:.0%}", "reasons": _reasons(project, a.chords, bpb)}
@@ -350,16 +351,59 @@ def _learned(project: Project, args: SuggestChordsArgs) -> ToolResult | None:
             spare.append((on, item))
         if len(items) == MAX_CANDIDATES:
             break
-    if len(items) < AT_LEAST:
-        items += [i for _, i in sorted(spare, key=lambda x: -x[0])[:AT_LEAST - len(items)]]
+    if len(items) < least:
+        best = max((on for on, _ in spare), default=0)  # 가장 맞는 것과 비슷하면 분위기 순서대로 — 맞는 순서로만 채우면 어떤 분위기든 같은 셋이었다
+        items += [i for _, i in sorted(spare, key=lambda x: x[0] < best - WORSE)[:least - len(items)]]
     if not items:
         return None
     return ToolResult(
         summary=f"조성 {key.name} · {' · '.join(args.mood or [])} 분위기의 곡에 많은 코드 진행 후보 {len(items)}개",
         data={"key": key.name, "candidates": items, "now": project.chord_plan.color if project.chord_plan else "안 고름",
-              "note": "아직 아무것도 안 바뀌었어요. 앞에 있을수록 말한 분위기의 곡에 더 많이 나오는 진행이에요. 어두운 쪽이면 단화음 비율이 높은 것이 더 어둡게 들려요. 사용자의 말에 맞는 하나를 골라 choose_chords로 정하고, "
+              "note": "아직 아무것도 안 바뀌었어요. 말한 분위기의 곡에 많이 나오는 진행들이고, 비슷하게 어울리면 곡마다 순서가 달라요. 어두운 쪽이면 단화음 비율이 높은 것이 더 어둡게 들려요. 사용자의 말에 맞는 하나를 골라 choose_chords로 정하고, "
                       "같은 차례에 arrange나 generate_로 깔아 (progression은 비워 둬). 답에서 고른 까닭은 이 결과만 근거로 한두 문장"},
     )
+
+
+ENOUGH = 5  # 후보가 이만큼은 있어야 곡마다 다르게 들린다
+FIT = 5  # %p. 멜로디가 코드 음 위에 있는 비율이 가장 맞는 진행보다 이만큼 넘게 낮으면 안 쓴다
+FIT_OWN = 8  # 자료가 없어 손으로 짠 틀만 있는 장르는 후보가 적어 더 넓게 (5로는 라틴 여섯 곡이 모두 같은 코드)
+
+
+def _own(project: Project, genre: str | None) -> list[dict]:
+    """자료에서 못 고를 때(J-POP · 펑크 · 소울 · 재즈 · 라틴은 자료에 없다): 그 장르의 틀 하나씩과 틀을 섞어 멜로디에 맞춘 것, 틀도 없는 장르는 코드 색"""
+    key = harmonize(project).key
+    out = []
+    for color in (genre, *(f"{genre}: {text}" for text in GENRE_LOOPS[genre][key.mode])) if genre else COLORS:
+        a = harmonize(project, key=key, color=color)
+        real = [c for c in a.chords if c.root is not None]
+        if not real:
+            continue
+        minor = sum(c.end - c.start for c in real if family(c.quality) == "min") / sum(c.end - c.start for c in real)
+        out.append({"color": color, "단화음 비율": f"{minor:.0%}", "멜로디가 코드 음 위에 있는 비율": f"{_on_chord(project, real):.0%}"})
+    return out
+
+
+def plan_song(project: Project, style: str | None, mood: list[Mood] | None) -> Project:
+    """코드를 안 고르고 바로 까는 곡: 장르의 틀 하나로 정하면 같은 노래에 늘 같은 코드라, 그 분위기 · 장르의 진행 가운데 곡마다 하나 (2026-12-28)"""
+    plain = plan_genre(project, style if style in GENRE_COLOR else "kpop")  # 틀이 없는 장르는 따라갈 화음이 있는지만 본다
+    if not style or project.chord_plan or not plain.chord_plan:  # 이미 골랐거나 따라갈 화음 · 베이스가 있다
+        return project
+    percent = lambda c, what: int(c[what].rstrip("%"))  # noqa: E731
+    found = _learned(project, SuggestChordsArgs(mood=mood, style=style), MAX_CANDIDATES) if style in GENRE else None  # type: ignore[arg-type]
+    picks = found.data["candidates"] if found else []
+    picks = [c for c in picks if not rare(c["color"].rpartition(": ")[2], style)] or picks
+    if len(picks) < ENOUGH:
+        picks = [*picks, *(c for c in _own(project, GENRE_COLOR.get(style)) if c["color"] != "어둡게" or not {"밝음", "신남"} & set(mood or []))]
+    if not picks:
+        return project
+    best = max(percent(c, "멜로디가 코드 음 위에 있는 비율") for c in picks)
+    picks = sorted(picks, key=lambda c: -percent(c, "멜로디가 코드 음 위에 있는 비율"))
+    fit = FIT if style in GENRE else FIT_OWN
+    picks = [c for i, c in enumerate(picks) if percent(c, "멜로디가 코드 음 위에 있는 비율") >= best - (fit if i >= ENOUGH else 2 * fit)]  # 다섯까지는 조금 덜 맞아도
+    if "어두움" in (mood or []):  # 단화음이 많은 셋 가운데 하나
+        picks = sorted(picks, key=lambda c: -percent(c, "단화음 비율"))[:3]
+    color = Random(f"{project.id}:{project.version}:chords").choice(picks)["color"]
+    return project.model_copy(update={"chord_plan": plain.chord_plan.model_copy(update={"color": color})})
 
 
 def _by_half(chords: list[ChordSpan], bpb: float) -> list[ChordSpan]:

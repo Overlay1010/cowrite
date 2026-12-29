@@ -1,11 +1,14 @@
 """연주표 틀 (app/generate/sheet.py · sheets.py): "더많은 장르가있는데 이걸 다 할순없나???" (2026-12-23)."""
 
 import re
+from random import Random
 
 import pytest
 
 from app.arrange.review import review
 from app.generate.jpop import sections
+from app.generate.chords import place
+from app.generate.guitar import OPEN, grip, play
 from app.generate.sheet import LOUD, band
 from app.generate.sheets import SHEETS
 from app.harmony.harmonize import harmonize
@@ -37,7 +40,7 @@ def steps(track, bar):
 
 @pytest.mark.parametrize("style", SHEETS)
 def test_every_row_is_one_bar_of_known_marks(style):
-    marks = {"drum": set(LOUD), "line": set("RO3579>"), "chord": set("xog"), "arp": set("123456")}
+    marks = {"drum": set(LOUD), "line": set("RO3579>"), "chord": set("xog"), "arp": set("123456"), "guitar": set("BDU#Tt123Ph")}
     for part in SHEETS[style].parts:
         for rows in part.rows.values():
             for row in rows:
@@ -110,3 +113,26 @@ def test_trap_rock_guitars_play_like_guitars():
     for left in ("Dist Guitar L", "Dist Guitar R"):
         roots = sorted(t[left].notes, key=lambda n: n.start)[:3]
         assert roots[2].pitch - roots[0].pitch == 12  # 근음 · 5음 · 옥타브
+
+
+def test_guitar_grips_are_the_ones_people_play():
+    """ "통기타연주법도따로있는데" (2026-12-30): 카포 없이 짚으면 기타 코드표 그대로"""
+    book = {"G": "320003", "C": "x32010", "Am": "x02210", "Em": "022000", "D": "xx0232", "E": "022100", "A": "x02220", "Dm": "xx0231",
+            "F": "133211", "Bm": "x24432", "Cmaj7": "x32000", "G7": "320001", "Am7": "x02010", "D7": "xx0212"}
+    for name, frets in book.items():
+        assert "".join("x" if p is None else str(p - o) for p, o in zip(grip(place([name], 0, 4, 4)[0], 0), OPEN)) == frets, name
+
+
+def test_acoustic_guitar_picks_and_strums():
+    chords = place(["C", "G"], 0, 8, 4)
+    hit = lambda cells: play(cells, chords, 0, 80, 100, 8, {0, 2, 4, 5, 7, 9, 11}, Random(1))  # noqa: E731
+    down, up = hit([(0, "D", 1)]), hit([(0, "U", 1)])
+    assert [n.pitch for n in down[:5]] == sorted(n.pitch for n in down[:5]) and len({n.start for n in down[:5]}) == 5  # 굵은 줄부터 차례로
+    assert [n.pitch for n in up[:3]] == sorted((n.pitch for n in up[:3]), reverse=True)  # 올려칠 때는 가는 줄부터
+    held = [n for n in down if n.start < 1]
+    assert all(n.start + n.duration <= 4 for n in held) and any(n.start == 4 or abs(n.start - 4) < .1 for n in down)  # 코드가 바뀌면 새로 짚는다
+    muted = hit([(0, "D", 1), (1, "#", 1)])
+    assert all(n.start + n.duration <= 1.01 for n in muted if n.start < .5) and all(n.velocity <= 24 for n in muted if 1 <= n.start < 1.5)
+    before, after = hit([(0, "h", 1)])[:2]
+    assert 1 <= after.pitch - before.pitch <= 2 and after.velocity < before.velocity and after.start - before.start < .25
+

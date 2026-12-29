@@ -106,7 +106,7 @@ POP = Sheet("팝 밴드", kit=24, parts=(
         "stop": ("R.O.R.O.R.......",)}),
     Part("Keys", "keys", "chord", program=4, low=57, voice=("1", "3", "5", "7"), volume=76, velocity=84, gate=.8, pan=-16, rows={
         "all": ("x-..x-.x-...x-..", "x-..x-.x-..x-.x-"), "verse": ("x-----..x---....",), "stop": ("x-..x-..x.......",)}),
-    Part("Cut Guitar", "arp", "chord", program=27, low=64, voice=("3", "5", "7", "1"), volume=74, velocity=84, gate=.45, strum=.008, pan=34, rows={
+    Part("Cut Guitar", "arp", "chord", program=27, low=64, voice=("3", "5", "7", "1"), volume=74, velocity=84, gate=.45, strum=.02, pan=34, rows={
         "all": ("..xo..x..ox..xo.", "..xo..x..ox.x.o."), "verse": ("..x...o...x...o.",)}),
     Part("Pad", "pad", "chord", program=90, low=55, voice=("1", "3", "5"), volume=61, velocity=74, gate=1.0, tone={"bright": 3, "slow": 3, "moving": 2, "wide": 3, "rough": 2}, rows={
         "all": ("x---------------",)}),

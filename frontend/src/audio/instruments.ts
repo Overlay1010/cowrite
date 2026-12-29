@@ -159,26 +159,31 @@ class SampledVoice implements Voice {
   }
 }
 
-// ---------- 일렉 기타: 여러 번 나눠 친 녹음을 기타처럼 ----------
+// ---------- 기타: 여러 번 나눠 친 녹음을 기타처럼 ----------
 
 /**
  * 음마다 한 번 녹음한 기타를 그대로 틀면 세게 · 여리게 · 되풀이해도 같은 소리라 가짜로 들렸다 ("기타소리가 너무 촌스럽고 가짜같은데", 2026-12-30).
  * - 같은 음을 다시 치면 다른 녹음으로, 세기에 따라 세게 · 여리게 친 녹음으로
  * - 같은 줄(두 반음 안)을 다시 뜯으면 앞 소리가 끊기고, 다른 줄은 같이 울린다
  * - 아주 여린 음(연주표의 g)과 뮤트 기타(28번)는 손날로 줄을 누른 소리: 짧고 먹먹하게
- * 녹음: FreePats Electric Guitar FSBS (CC0), scripts/get_sounds.py. 파일이 없으면 고른 소리 세트의 기타로.
+ * 통기타 · 나일론은 한 번씩만 녹음됐지만 프렛마다 있어서, 되풀이하면 옆 프렛의 녹음을 반음 옮겨 번갈아 쓴다.
+ * 녹음: FreePats Electric Guitar FSBS · Meta Steel / Nylon Guitar (모두 CC0), scripts/get_sounds.py. 파일이 없으면 고른 소리 세트의 기타로.
  */
-const GUITARS: Record<number, 'clean' | 'dist'> = { 26: 'clean', 27: 'clean', 28: 'clean', 29: 'dist', 30: 'dist' }
+type Guitar = 'clean' | 'dist' | 'nylon' | 'steel'
+const GUITARS: Record<number, Guitar> = { 24: 'nylon', 25: 'steel', 26: 'clean', 27: 'clean', 28: 'clean', 29: 'dist', 30: 'dist' }
 const TAKES = {
   clean: { h: [36, 40, 41, 45, 48, 50, 52, 55, 59, 61, 64, 67, 71, 72, 74, 77], s: [36, 40, 41, 45, 48, 50, 52, 55, 59, 61, 64] },
   dist: { h: [36, 40, 41, 45, 48, 50, 52, 55, 59, 61, 64], s: [] as number[] },
 }
-const GUITAR_DB = { clean: -13.5, dist: -22 } // 예전 기타와 같은 크기로 들리게 음원으로 재서 맞춘 값
+const FRETS = [40, 83] // 통기타 · 나일론을 녹음한 음
+const GUITAR_DB = { clean: -13, dist: -20.5, nylon: -6.5, steel: -3 } // 예전 기타와 같은 크기로 들리게 음원으로 재서 맞춘 값
 // 톤 손잡이: 브리지 픽업 녹음이라 사람이 친 기타 루프보다 2 ~ 5kHz가 9 ~ 15dB 밝았다. 세게 칠수록 조금 밝게 (바탕, 세기만큼 더하는 Hz)
-const TONE = { clean: [1000, 1800], dist: [2600, 1200] }
-const MUTED_AT = 44 // 이 세기까지는 손날로 누른다
+const TONE = { clean: [900, 1300], dist: [1700, 800], nylon: [1400, 1300], steel: [1700, 1800] }
+const BRIGHTEST = 88 // 이보다 세게 쳐도 더 밝아지지는 않는다: 후렴의 센 스트럼 · 커팅이 "너무 쨍한데" (2026-12-30)
+const MUTED_AT = { clean: 44, dist: 44, nylon: 24, steel: 24 } // 이 세기까지는 손날로 누른다. 통기타는 "척" 막는 소리만 (backend guitar.py CHUCK)
 const HARD_AT = 88 // 이 세기부터 세게 친 녹음
-const MUTE = { clean: { hz: 1500, fade: 0.09, lift: 3 }, dist: { hz: 2200, fade: 0.07, lift: 5.5 } } // lift: 누르면 울림이 사라져 훨씬 작게 들려서 키우는 배수
+const ACOUSTIC_LAYERS = { nylon: [112, 128], steel: [64, 104] } // 세 단계: 이 세기부터 보통, 세게
+const MUTE = { clean: { hz: 1500, fade: 0.09, lift: 3 }, dist: { hz: 2200, fade: 0.07, lift: 5.5 }, nylon: { hz: 1800, fade: 0.03, lift: 6 }, steel: { hz: 2200, fade: 0.025, lift: 6 } } // lift: 누르면 울림이 사라져 훨씬 작게 들려서 키우는 배수
 const SAME_STRING = 2 // 반음
 const DAMP = 0.05 // 초. 줄에서 손을 뗄 때 줄어드는 시간
 
@@ -186,7 +191,7 @@ class GuitarVoice implements Voice {
   output = new Tone.Gain()
   ready: Promise<void>
   fallback = false
-  private kind: 'clean' | 'dist'
+  private kind: Guitar
   private muted: boolean
   private takes = new Map<string, Tone.ToneAudioBuffer>()
   private inner: SampledVoice | null = null
@@ -201,7 +206,7 @@ class GuitarVoice implements Voice {
   private turns = new Map<string, number>()
   private disposed = false
 
-  constructor(track: Track, kind: 'clean' | 'dist') {
+  constructor(track: Track, kind: Guitar) {
     this.kind = kind
     this.muted = gmProgramOf(track) === 28
     this.first = Number(track.pan > 0) // 좌우 기타가 같은 녹음을 같이 틀지 않게
@@ -224,6 +229,12 @@ class GuitarVoice implements Voice {
 
   /** 이 음 · 세기로 칠 때 쓰는 녹음들 */
   private files(pitch: number, velocity: number): string[] {
+    if (this.kind === 'nylon' || this.kind === 'steel') {
+      const [middle, hard] = ACOUSTIC_LAYERS[this.kind]
+      const how = velocity < middle ? 's' : velocity < hard ? 'm' : 'h'
+      const fret = Math.min(FRETS[1] - 1, Math.max(FRETS[0] + 1, pitch))
+      return [fret, fret + 1, fret - 1].map((f) => `${f}_${how}`)
+    }
     const soft = TAKES[this.kind].s
     const how = velocity < HARD_AT && soft.length && pitch <= soft[soft.length - 1] + 1 ? 's' : 'h'
     const near = TAKES[this.kind][how].reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a))
@@ -240,14 +251,14 @@ class GuitarVoice implements Voice {
     const buffer = this.takes.get(file)
     if (!buffer) return // 재생 중에 새로 넣은 음: 다음 재생부터
     const wobble = (((this.struck++ + this.first * 5) * 7919) % 17) / 8 - 1 // -1 ~ 1. 손은 늘 조금씩 다르다
-    const mute = this.muted || velocity <= MUTED_AT
+    const mute = this.muted || velocity <= MUTED_AT[this.kind]
     const fade = mute ? MUTE[this.kind].fade : DAMP
     const end = time + this.output.toSeconds(duration)
     const near = this.strings.find((x) => x.end > time && time - x.time > 0.02 && Math.abs(x.pitch - pitch) <= SAME_STRING)
     const string = near ?? this.strings.reduce((a, b) => (b.end < a.end ? b : a))
     string.source?.stop(time)
     const loud = Math.pow(velocity / 127, 1.4) * Tone.dbToGain(GUITAR_DB[this.kind]) * (mute ? MUTE[this.kind].lift : 1)
-    const hz = mute ? MUTE[this.kind].hz : TONE[this.kind][0] + TONE[this.kind][1] * Math.pow(velocity / 127, 2)
+    const hz = mute ? MUTE[this.kind].hz : TONE[this.kind][0] + TONE[this.kind][1] * Math.pow(Math.min(velocity, BRIGHTEST) / 127, 2)
     string.tone.frequency.setValueAtTime(hz * (1 + wobble * 0.1), time)
     string.env.gain.cancelScheduledValues(time)
     string.env.gain.setValueAtTime(loud * (1 + wobble * 0.06), time)

@@ -86,8 +86,18 @@ BALLAD = Sheet("발라드 밴드", kit=0, parts=(
     _pad(48, 92, ("1", "3", "5"), slow=4), replace(COUNTER, program=40, volume=78), VOX,
 ))
 
-STRUM = {"all": ("x---x-o---o-x-o-", "x---x-o---o-x-oo"), "verse": ("x-------x---o---", "x-------x---o-o-"), "stop": ("x---x-o-x.......",)}
-STRUMMED = Part("Strum Guitar", "keys", "chord", program=25, low=50, voice=("1", "5", "3"), volume=67, velocity=80, gate=.95, strum=.012, pan=-42, rows=STRUM)
+# 통기타 두 대: 벌스는 왼쪽이 손가락으로 뜯고 오른쪽은 마디마다 한 번 훑는다. 후렴은 둘 다 스트럼, 카포 자리가 달라 같은 코드가 다른 높이에서 울린다 (글자는 guitar.py)
+STRUMMED = Part("Strum Guitar", "keys", "guitar", program=25, low=0, volume=67, velocity=80, pan=-42, rows={
+    "all": ("B---D-U---U-D-U-",), "verse": ("P---t-2-T-3-t-1-",), "pre": ("B-------D---U-U-", "B-------D-U-D-U-"), "stop": ("B---D-U-#.......",)})
+PICKS = (  # 네 박에 엄지가 굵은 줄을 오가는 것(트래비스)부터 차례로 펼치는 것까지
+    ("P---t-2-T-3-t-1-", "T---t-2-T-h-t-1-"), ("T-3-2-1-2-3-2-3-", "T-3-2-1-t-h-1-2-"), ("P---3-2-t---3-2-", "P---3-2-t-h-1-2-"),
+    ("T-3-2-1-t-3-2-1-", "T-h-2-1-t-3-2-1-"), ("P-3-2-3-t-3-2-3-", "P-3-2-3-t-3-1-2-"), ("T---3-2-1---2-3-", "T---h-1-2---3-2-"))
+
+
+def _strums(kick: tuple[str, ...], bass: tuple[str, ...], strum: tuple[str, ...]) -> list[dict[str, tuple[str, ...]]]:
+    return [{"Kick": kick, "Bass": bass, "Strum Guitar": strum, "Strum Guitar R": strum, "Strum Guitar/verse": p} for p in PICKS]
+
+
 ACOUSTIC = Sheet("어쿠스틱 팝 밴드", kit=0, swing=.02, parts=(
     Part("Kick", "drums", "drum", low=KICK, volume=100, velocity=100, rows={
         "all": ("X.....x.x.......", "X.....x.x.....x."), "verse": ("X.......x.......",), "pre": ("X.......x.......",) * 4 + ("X.....x.x.......",) * 4, "fill": ("X.....x.x.......",), "stop": ("X.....x.x.......",)}),
@@ -97,16 +107,17 @@ ACOUSTIC = Sheet("어쿠스틱 팝 밴드", kit=0, swing=.02, parts=(
     Part("Shaker", "drums", "drum", low=SHAKER, volume=74, velocity=70, rows={"all": ("o.xoo.xoo.xoo.xo",)}),
     Part("Bass", "bass", "line", program=33, low=28, volume=106, velocity=94, gate=.92, rows={
         "all": ("R-----R-R-------", "R-----R-R---5-->"), "verse": ("R-------R-------", "R-------R-----5-"), "stop": ("R-----R-R.......",)}),
-    STRUMMED, replace(STRUMMED, name="Strum Guitar R", low=57, voice=("1", "3", "5"), volume=88, velocity=76, late=.015, pan=42, follow="Strum Guitar"),
-    Part("Picked Guitar", "arp", "arp", program=24, low=64, volume=86, velocity=74, gate=.95, rows={"all": ("1.2.3.2.4.2.3.2.",)}),
+    STRUMMED, replace(STRUMMED, name="Strum Guitar R", low=5, velocity=76, late=.015, pan=42, rows={**STRUMMED.rows, "verse": ("D---------------",)}),
+    Part("Picked Guitar", "arp", "arp", program=24, low=64, volume=86, velocity=74, gate=.95, ring=True, rows={"all": ("1.2.3.2.4.2.3.2.",)}),
     _pad(48, 66, ("1", "5"), slow=4), replace(COUNTER, program=40, volume=72), VOX,
-), sets=({},
-    {"Kick": ("X.......X.......", "X.......X.....x."), "Bass": ("R-------R-------", "R-------R---5-7-"), "Strum Guitar": ("x---x-o-x---x-o-", "x---x-o-x-o-x-o-")},
-    {"Kick": ("X.....x...x.....", "X.....x...x....."), "Bass": ("R-----R---R-----", "R-----R---R-5---"), "Strum Guitar": ("x-----x---x---o-", "x-----x---x-o-o-")},
-    {"Kick": ("X......xx.......", "X......xx.....x."), "Bass": ("R------RR-------", "R------RR-----5-"), "Strum Guitar": ("x---x--ox---x--o", "x---x--ox---x-oo")},
-    {"Kick": ("X...X...X...X...", "X...X...X...X..."), "Bass": ("R---R---R---R---", "R---R---R---5---"), "Strum Guitar": ("x-o-x-o-x-o-x-o-", "x-o-x-oox-o-x-oo")},
-    {"Kick": ("X.....x.x.....x.", "X.....x.x..x...."), "Bass": ("R-----R-R-----R-", "R-----R-R--5----"), "Strum Guitar": ("x---o-x-o---x-o-", "x---o-x-o-o-x-o-")},
-    {"Kick": ("X..x....X..x....", "X..x....X..x..x."), "Bass": ("R--R----R--R----", "R--R----R--R--5-"), "Strum Guitar": ("x--ox-o-x--ox-o-", "x--ox-o-x--ox-oo")}))
+), sets=(
+    *_strums(("X.....x.x.......", "X.....x.x.....x."), ("R-----R-R-------", "R-----R-R---5-->"), ("B---D-U---U-D-U-", "B---D-U---U-D-UU")),
+    *_strums(("X.......X.......", "X.......X.....x."), ("R-------R-------", "R-------R---5-7-"), ("B---D-U-B---D-U-", "B---D-U-B-U-D-U-")),
+    *_strums(("X.....x...x.....", "X.....x...x....."), ("R-----R---R-----", "R-----R---R-5---"), ("B-----U---U---U-", "B-----U---U-D-U-")),
+    *_strums(("X......xx.......", "X......xx.....x."), ("R------RR-------", "R------RR-----5-"), ("B---#--UD---#--U", "B---#--UD---#-UU")),
+    *_strums(("X...X...X...X...", "X...X...X...X..."), ("R---R---R---R---", "R---R---R---5---"), ("B-U-D-U-B-U-D-U-", "B-U-D-UUB-U-D-UU")),
+    *_strums(("X.....x.x.....x.", "X.....x.x..x...."), ("R-----R-R-----R-", "R-----R-R--5----"), ("B---#-U-B---#-U-", "B---#-U-B-U-#-U-")),
+    *_strums(("X..x....X..x....", "X..x....X..x..x."), ("R--R----R--R----", "R--R----R--R--5-"), ("B--UD-U-B--UD-U-", "B--UD-U-B--UD-UU"))))
 
 TRAPSOUL = Sheet("트랩소울 밴드", kit=25, half=True, sounds={KICK: "kick_soft"}, parts=(
     Part("Kick", "drums", "drum", low=KICK, volume=98, velocity=104, rows={
@@ -122,7 +133,7 @@ TRAPSOUL = Sheet("트랩소울 밴드", kit=25, half=True, sounds={KICK: "kick_s
         "pre": ("R---------------",) * 4 + ("R---------R-----",) * 4, "fill": ("R---------R-----",), "stop": ("R--R------------",)}),
     Part("Soft Keys", "keys", "chord", program=4, low=55, voice=("3", "5", "7", "9"), volume=70, velocity=76, gate=.97, strum=.02, pan=-12, rows={
         "all": ("x---------x-----", "x-------------x-"), "verse": ("x---------------",)}),
-    Part("Clean Guitar", "arp", "arp", program=27, low=64, voice=("1", "3", "5", "7"), volume=82, velocity=72, gate=.95, pan=26, rows={"all": ("1---3---2---4---",)}),
+    Part("Clean Guitar", "arp", "arp", program=27, low=64, voice=("1", "3", "5", "7"), volume=82, velocity=72, gate=.95, ring=True, pan=26, rows={"all": ("1---3---2---4---",)}),
     _pad(89, 78, ("1", "5", "7"), slow=4, moving=4), COUNTER,
     replace(VOX, rows={**VOX.rows, "all": ("............3-2-", "................", "......1---2-....", "................")}),
 ))

@@ -31,7 +31,7 @@ EARLY = 0.3  # 박. 스트링은 늦게 커져서 먼저 켠다
 # 디스토션 기타는 80 · 74였는데 그 뒤 앰프 처리(audio/mix.ts)로 7.3dB 커져 그만큼 내렸다 — 기타가 앞서면 그냥 록으로 들린다
 TRACKS: dict[str, list[tuple[str, int, int, int]]] = {
     "keys": [("Dist Guitar L", 30, 53, -46), ("Dist Guitar R", 29, 49, 46), ("Piano", 0, 62, -8)],
-    "arp": [("Clean Guitar", 27, 80, 26), ("Mute Guitar", 28, 44, -24)],
+    "arp": [("Clean Guitar", 27, 68, 26), ("Mute Guitar", 28, 44, -24)],
     "bass": [("Bass", 34, 82, 0)],
     "pad": [("Strings High", 48, 80, 14), ("Strings Low", 48, 76, -18), ("Horn", 60, 80, -30)],
     "drums": [("Kick", 16, 110, 0), ("Snare", 16, 108, 0), ("Hats", 16, 108, 0), ("Drum FX", 16, 100, 0)],

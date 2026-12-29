@@ -1,4 +1,4 @@
-"""앱 기본 소리를 채운다: 드럼 44개(frontend/public/samples/drums)와 원샷 9개(frontend/public/samples/oneshots), 일렉 기타(frontend/public/samples/guitar).
+"""앱 기본 소리를 채운다: 드럼 44개(frontend/public/samples/drums)와 원샷 9개(frontend/public/samples/oneshots), 기타(frontend/public/samples/guitar).
 소리 파일은 저장소에 올리지 않는다 (2026-12-26). 이미 있는 파일은 그대로 둔다. 신스 패드는 받지 않고 앱이 주소에서 바로 읽는다(scripts/hq_soundset.py).
 
 - 드럼 42개: Sonic Pi(CC0). 클랩 둘은 직접 합성(저작권 없음): 잡음을 손뼉처럼 10ms 남짓 간격으로 서너 번 터뜨리고 짧은 꼬리를 붙인다.
@@ -8,12 +8,16 @@
   Freesound는 로그인해야 받을 수 있어, 네 토막으로 나눠 다시 올린 CC0 저장소(XSXB-Band-Samples)에서 받는다.
 - 일렉 기타: FreePats "Electric Guitar FSBS"의 clean · dist2(CC0). 한 음을 세게 · 여리게 여러 번 친 녹음이라, 되풀이해도 같은 소리가 나지 않는다
   — 음마다 한 번 녹음한 기타는 "기타소리가 너무 촌스럽고 가짜같은데" (2026-12-30). 116MB를 받아 앞을 자르고 6초만 남긴 mp3로 줄인다.
+- 통기타 · 나일론 기타: Meta "Meta Steel Guitar" · "Meta Nylon Guitar"(CC0). 여섯 줄을 프렛마다 세 가지 세기로 친 녹음. 압축본 42MB를 받아 음마다 한 줄씩 고르고,
+  20 ~ 40센트 어긋난 나일론 음은 재서 바로잡는다.
 실행: backend\\compose_venv\\Scripts\\python scripts\\get_sounds.py
 """
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 from urllib.request import urlopen
+from zipfile import ZipFile
 
 import numpy as np
 import soundfile as sf
@@ -34,6 +38,9 @@ GUITARS = "https://raw.githubusercontent.com/freepats/electric-guitar-FSBS-{}/{}
 GUITAR_AT = {"clean": "192cf0d9bf2c4ba6ead8e3524ba3f78818e4fe91", "dist": "21261b8bcb02d1cbf52dc02f1b1636df52d4a947"}
 STRUCK = {36: "C2_s1", 40: "E2_s1", 41: "F2_s1", 45: "A2_s2", 48: "C3_s2", 50: "D3_s3", 52: "E3_s3", 55: "G3_s4", 59: "B3_s5", 61: "C#4_s5", 64: "E4_s6",
           67: "G4_s6", 71: "B4_s6", 72: "C5_s6", 74: "D5_s6", 77: "F5_s6"}  # 음 → 파일 이름 (뒤는 몇 번째 줄에서 쳤나)
+ACOUSTIC = "https://github.com/facebookincubator/Meta-open-sound/releases/download/meta-{0}-guitar-v1.0.1/meta-open-sound-meta-{0}-guitar-ogg.zip"
+OPEN = {"LowE": 40, "A": 45, "D": 50, "G": 55, "B": 59, "HighE": 64}  # 줄 → 아무것도 안 짚은 음
+LAYERS = {"s": "Vel01", "m": "Vel02", "h": "Vel03"}
 SOFT_TOP, DIST_TOP = 64, 64  # 여리게 친 녹음 · 디스토션 녹음은 이 음까지만 쓴다
 
 
@@ -58,12 +65,55 @@ def guitar(name: str, url: str) -> None:
         return
     with urlopen(url, timeout=60) as r:
         x, rate = sf.read(BytesIO(r.read()), always_2d=True)
+    save_guitar(path, x, rate, .8 / np.abs(x).max())
+
+
+def save_guitar(path: Path, x: np.ndarray, rate: int, gain: float) -> None:
+    """앞의 빈 곳을 자르고 6초만 남긴다"""
     loud = np.abs(x).max(axis=1)
     first = max(0, int(np.argmax(loud > loud.max() * .05)) - round(rate * .003))
     x = x[first:first + round(rate * 6)]
     x[-round(rate * .8):] *= np.linspace(1, 0, round(rate * .8))[:, None]
     path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(path, x / np.abs(x).max() * .8, rate)
+    sf.write(path, x * gain, rate)
+
+
+@cache
+def acoustic_zip(kind: str) -> ZipFile:
+    with urlopen(ACOUSTIC.format(kind), timeout=60) as r:
+        return ZipFile(BytesIO(r.read()))
+
+
+def acoustic(kind: str, note: int, how: str) -> None:
+    """kind: steel · nylon. 그 음이 나는 줄 가운데 가장 가는 줄 — 손이 낮은 프렛에 있을 때 나는 소리"""
+    if (path := SAMPLES / "guitar" / kind / f"{note}_{how}.mp3").exists():
+        return
+    string = max((s for s in OPEN if OPEN[s] <= note), key=OPEN.get)
+    name = f"{'C Cs D Ds E F Fs G Gs A As B'.split()[note % 12]}{note // 12 - 1}_01.ogg"
+    files = acoustic_zip(kind)
+    x, rate = sf.read(BytesIO(files.read(next(f for f in files.namelist() if f"_String{string}_{LAYERS[how]}" in f and f.endswith(f"_{name}")))), always_2d=True)
+    n = round(len(x) * 2 ** (cents(x[:, 0], rate, note) / 1200))
+    # 여린 녹음은 방 울림 · 손 소리가 음만큼 크다 (B4에서 -2dB): 제 음보다 낮은 소리를 뺀다
+    low = .7 * 440 * 2 ** ((note - 69) / 12) / (np.fft.rfftfreq(len(x), 1 / rate) + 1e-6)
+    spectrum = np.fft.rfft(x, axis=0) / np.sqrt(1 + low[:, None] ** 12)
+    fixed = np.zeros((n // 2 + 1, x.shape[1]), complex)
+    fixed[:len(spectrum)] = spectrum[:len(fixed)]
+    x = np.fft.irfft(fixed, n, axis=0)
+    at = int(np.argmax(np.abs(x[:, 0]) > np.abs(x[:, 0]).max() * .05))
+    body = np.sqrt((x[at:at + rate // 2] ** 2).mean())  # 음마다 봉우리가 달라 울림 크기로 맞춘다 (옆 음의 녹음과 번갈아 쓰므로)
+    save_guitar(path, x, rate, min(.09 / body, .95 / np.abs(x).max()))
+
+
+def cents(x: np.ndarray, rate: int, note: int) -> float:
+    """제 음에서 얼마나 벗어났나 (+면 높다)"""
+    at = int(np.argmax(np.abs(x) > np.abs(x).max() * .05)) + round(rate * .15)
+    y, size, want = x[at:at + rate], 1 << 18, 440 * 2 ** ((note - 69) / 12)
+    level, f = np.abs(np.fft.rfft(y * np.hanning(len(y)), size)), np.fft.rfftfreq(size, 1 / rate)
+    heard = []
+    for k in (1, 2):  # 낮은 음은 배음이 더 크다
+        near = (f > k * want * .94) & (f < k * want * 1.06)
+        heard.append((level[near].max(), f[near][level[near].argmax()] / k))
+    return 1200 * np.log2(max(heard)[1] / want)
 
 
 def band(x: np.ndarray, low: float, high: float, order: int) -> np.ndarray:
@@ -195,5 +245,9 @@ if __name__ == "__main__":
             sf.write(path, (make() * 32767).astype("<i2"), SR)
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(lambda kv: guitar(*kv), guitar_files().items()))
+    for kind in ("steel", "nylon"):
+        for note in range(40, 84):
+            for how in LAYERS:
+                acoustic(kind, note, how)
     print(f"기타 {len(list((SAMPLES / 'guitar').glob('*/*.mp3')))}개")
     print(f"드럼 {len(list(OUT.glob('*.flac')))}개 · 원샷 {len(list(SHOTS.glob('*.flac')))}개 준비됨: {SAMPLES}")

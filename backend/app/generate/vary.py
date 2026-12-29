@@ -187,11 +187,12 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
         r = Random(f"{seeds['lock']}:set")
         mine = r.choice(sets)
         sheet = replace(sheet, parts=tuple(replace(p, rows={**p.rows, "all": mine[p.name]}) if p.fixed and p.name in mine else p for p in sheet.parts))
-        band = [p for p in sheet.parts if p.name == "Kick" or p.kind != "drum" and p.role in ("bass", "keys", "arp")]
+        band = [p for p in sheet.parts if p.name == "Kick" or p.kind not in ("drum", "guitar") and p.role in ("bass", "keys", "arp")]
         rest = [replace(p, rows={k: v for k, v in p.rows.items() if k != "all"}) for p in band]
         moves = _moves(r, keep, rest)
         told = lambda p: {k.partition("/")[2]: rows for k, rows in mine.items() if k.startswith(f"{p.name}/")}  # noqa: E731  # "기타/verse" = 후렴 말고 그 구간의 줄
         new = {p.name: replace(p, rows={**_moved(q, moves).rows, "all": mine.get(p.name, p.rows["all"]), **told(p)}) for p, q in zip(band, rest)}
+        new |= {p.name: replace(p, rows={**p.rows, "all": mine.get(p.name, p.rows["all"]), **told(p)}) for p in sheet.parts if p.kind == "guitar"}  # 손이 오가는 순서가 있어 자리를 옮기지 않는다
         sheet = replace(sheet, parts=tuple(new.get(p.name, p) for p in sheet.parts))
     locked = [p for p in sheet.parts if p.name == "Kick" or p.role == "bass"]
     kick = next(p for p in sheet.parts if p.name == "Kick")

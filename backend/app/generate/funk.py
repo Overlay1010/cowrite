@@ -26,7 +26,7 @@ STEP = 0.25
 SWING = 0.02  # 짝 없는 16분을 살짝 늦게 (박)
 TRACKS: dict[str, list[tuple[str, int, int, int]]] = {  # (이름, GM, 볼륨, 팬). 볼륨은 트랙마다 뽑아 재고 맞춤 (16분 햇이 묻히지 않게)
     "keys": [("Clav", 7, 84, -28), ("Cut Guitar", 27, 80, 34)],
-    "arp": [("Mute Guitar", 28, 66, -44)],
+    "arp": [("Mute Guitar", 28, 57, -44)],
     "bass": [("Bass", 36, 84, 0)],
     "pad": [("Brass", 61, 74, 16)],
     "drums": [("Kick", 24, 106, 0), ("Snare", 24, 112, 0), ("Hats", 24, 124, 0), ("Drum FX", 24, 92, 0)],

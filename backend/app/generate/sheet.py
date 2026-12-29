@@ -6,6 +6,7 @@
 - line : R 근음 · O 옥타브 위 · 3 5 7 코드 음 · 9 옥타브 위의 9음 (곡에 없는 음이면 5음) · > 다음 근음으로 다가가는 음 · - 이어 누름
 - chord: x 세게 · o 여리게 · g 아주 여리게 · - 이어 누름 (음은 voice)
 - arp  : 1~6 코드 음을 아래부터 센 번호 · - 이어 누름
+- guitar: 통기타의 오른손 (글자는 guitar.py)
 음 높이 · 멜로디와 부딪힘은 여기서 맡고, 표에는 적지 않는다.
 """
 
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 from math import ceil
 from random import Random
 
+from app.generate import guitar
 from app.generate.jpop import BAR, _Band, _near, _note
 from app.generate.links import TOMS, link
 from app.harmony import ChordSpan
@@ -35,13 +37,13 @@ RUB = 0.4  # 박. 멜로디와 반음으로 이만큼 겹치는 7 · 9음은 뺀
 class Part:
     name: str
     role: str  # arrange의 역할 (drums · bass · keys · arp · pad), 밴드 전체를 깔 때만 더하는 것: color = 후렴의 색깔 소리 (대선율 · 보컬 찹), extra = 처음부터 끝까지 치는 악기 (extras.py)
-    kind: str  # drum · line · chord · arp
+    kind: str  # drum · line · chord · arp · guitar
     rows: dict[str, tuple[str, ...]]
     program: int = 0
     volume: int = 90
     pan: int = 0
     velocity: int = 92
-    low: int = 48  # 이 음부터 한 옥타브 안에서 (드럼은 음 번호)
+    low: int = 48  # 이 음부터 한 옥타브 안에서 (드럼은 음 번호, guitar는 카포를 끼울 수 있는 첫 프렛)
     voice: tuple[str, ...] = ("1", "3", "5")
     gate: float = 0.9  # 적은 길이 가운데 실제로 누르는 비율
     late: float = 0.0  # 박. 뒤로 밀어 치기
@@ -52,7 +54,7 @@ class Part:
     tone: dict[str, int] = field(default_factory=dict)  # 바라는 소리 성격 (app/tools/samples.py Character). LLM이 적으면 그쪽이 먼저
     fixed: bool = False  # 그 장르의 얼굴이 되는 리듬 (레게톤의 뎀보 …). 곡마다 다르게 할 때 옮기지 않는다
     slide: bool = False  # line만: 이어 누르다 다른 음(O 5 7 >)으로 갈 때 미끄러진다. 앞 음을 다음 음과 겹쳐 두면 화면이 다시 치지 않고 음 높이만 옮긴다 (instruments.ts)
-    ring: bool = False  # line만: 기타처럼 뜯은 줄이 계속 울린다 (같은 줄을 다시 뜯거나 코드가 바뀔 때까지)
+    ring: bool = False  # line · arp만: 기타처럼 뜯은 줄이 계속 울린다 (같은 줄을 다시 뜯거나 코드가 바뀔 때까지)
     shape: str = ""  # chord만: 기타로 짚는 모양 (voice 대신). barre = 다섯 줄(1 5 1 3 5), 뒷박은 가는 세 줄만 올려 친다 · power = 근음 · 5음 · 옥타브
     follow: str = ""  # 이 이름의 파트와 같은 리듬으로 (드릴의 리드 베이스 = 808)
     sample: str = ""  # program 말고 이 소리와 닮은 것을 찾는다 (808 · pluck · voice, app/tools/samples.py prints)
@@ -100,7 +102,7 @@ def _colored(part: Part, c: ChordSpan) -> tuple[str, ...]:
 
 class _Player:
     def __init__(self, z: _Band, sheet: Sheet, tempo: float):
-        self.z, self.sheet = z, sheet
+        self.z, self.sheet, self.tempo = z, sheet, tempo
         self.squeeze = 2 if sheet.half and tempo < SLOW else 1  # 한 마디에 표 몇 줄
         self.step = 0.25 / self.squeeze
         self.key = {p for c in z.chords for n in ("1", "3", "5", "7") if (p := tone(c, n)) is not None}  # 9음은 곡에 나오는 음일 때만
@@ -153,6 +155,8 @@ class _Player:
         above = self.sheet.parts[:self.sheet.parts.index(part)]
         others = {tone(c, n) for p in above if p.kind == "chord" for n in _colored(p, c)} - {None}
         mine = {(c.root + i) % 12 for i in INTERVALS.get(c.quality, (0, 4, 7))}  # type: ignore[operator]
+        if any(p.kind == "guitar" for p in above):  # 통기타는 코드 음을 다 친다
+            others |= mine
         for name in _colored(part, c):
             pc = tone(c, name)
             if pc is None or (name == "9" and pc not in self.key and 2 not in INTERVALS.get(c.quality, ())) or (name in "79" and self.z.rub(pc, start, end, chord=mine) >= RUB):
@@ -166,6 +170,9 @@ class _Player:
     def play(self, part: Part, r: Random) -> list[Note]:
         out: list[Note] = []
         z = self.z
+        if part.kind == "guitar":
+            cells = [(t, ch, SOFT.get(z.kinds[b], 1.0) * (1.08 if abs(t % BAR) < .1 else 1)) for b, t, ch, _ in self.cells(part)]
+            return guitar.play(cells, z.chords, part.low, part.velocity, self.tempo, z.n * BAR, self.key, r)
         for b, t, ch, length in self.replies(part) if part.role == "color" and part.answer and z.sung else self.cells(part):
             weight = 1.08 if abs(t % BAR) < 0.1 else 1.0 if round(t / self.step) % 2 == 0 else 0.9
             t += r.uniform(-0.004, 0.004) if t > 0.01 else 0
@@ -252,7 +259,7 @@ def band(sheet: Sheet, project: Project, chords: list[ChordSpan], kinds: list[st
             drum = part.kind == "drum"
             out.append(Track(id=ids(), name=part.name, program=sheet.kit if drum else part.program, program_set=True, is_drum=drum,
                              volume=part.volume, pan=part.pan, drum_sounds=sheet.sounds if drum else {},
-                             use="chords" if part.role in ("color", "extra") and not drum or (part.role == "keys" and part.kind in ("arp", "line")) else None,  # 멜로디로 읽지 않게
+                             use="chords" if part.role in ("color", "extra") and not drum or (part.role == "keys" and part.kind in ("arp", "line", "guitar")) else None,  # 멜로디로 읽지 않게
                              notes=sorted(kept, key=lambda n: (n.start, n.pitch))))
     if "drums" in roles and out:
         turns = [(b, link(project.id, b, z.kinds[b])) for b in range(z.n) if z.start[b]]

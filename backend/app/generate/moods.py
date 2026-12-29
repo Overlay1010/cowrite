@@ -92,18 +92,25 @@ CHOICES["reply"] = {"trap": ("보컬", "벨", "플루트", "플럭", "어쿠스�
                     "ballad": ("보컬", "플루트", "하프", "벨"), "acoustic": ("보컬", "플루트", "벨", "하프"), "trapsoul": ("보컬", "플루트", "벨", "전자 피아노"), "neosoul": ("보컬", "플루트", "벨", "일렉 기타"), "traprock": ("보컬", "벨", "플럭")}
 # 그 장르 메인 루프에 자주 나오는 악기는 앞세운다. 없으면 어두운 드릴 200곡 중 135곡이 피아노였다 ("드릴에는 스트링루프 … 많이들어가고", 2026-12-29)
 OFTEN = {"drill": {"스트링": .9, "바이올린": .7, "피치카토": .7}}
-PULL, COMMON, USUAL, CHANCE = 2.5, .2, .3, 1.6  # 분위기 · 흔한 정도(크게 하면 피아노만 나온다) · 장르에서 쓰던 악기 · 곡마다 다르게
+# 목록 밖의 악기도 곡에 따라 나온다. 목록만 쓰던 때는 24장르 가운데 18장르가 여덟 곡 모두 팩 소리였고 멜로딕 트랩 · 붐뱁 · 발라드의 메인 루프는 늘 피아노였다
+# — "모든곡에는 자유도를 줘야하는거아니야 우선??" (2026-12-30)
+OPEN = {"arp": ("피아노", "전자 피아노", "어쿠스틱 기타", "일렉 기타", "뮤트 기타", "플럭", "벨"), "keys": ("어쿠스틱 기타",)}
+SHUT = {("arp", "pop"): ("일렉 기타", "뮤트 기타")}  # 커팅 기타와 엉킨다
+GUITARS, KEYBOARDS = ("어쿠스틱 기타", "일렉 기타", "뮤트 기타"), ("피아노", "전자 피아노")
+AWAY = .3  # 목록 밖의 악기는 이만큼 뒤로
+PULL, COMMON, USUAL, CHANCE = 2.5, .1, .15, 1.6  # 분위기 · 흔한 정도(크게 하면 피아노만 나온다) · 장르에서 쓰던 악기 · 곡마다 다르게
 
 
-def pick_sounds(moods: list[str], style: str, seed: str) -> dict[str, str]:
-    """역할(arp · keys · pad · color) → 악기 이름. 앞 역할이 고른 악기는 다시 쓰지 않는다."""
+def pick_sounds(moods: list[str], style: str, seed: str, single: bool = False) -> dict[str, str]:
+    """역할(arp · keys · pad · color) → 악기 이름. 앞 역할이 고른 악기는 다시 쓰지 않는다. single: 메인 루프를 밴드의 리듬에 맞춰 한 줄로만 치는 장르 — 목록에 없던 건반(두 손)은 부르지 않는다"""
     out: dict[str, str] = {}
     for role, by_style in CHOICES.items():
-        names = by_style[style]
+        own = by_style[style]
+        names = [*own, *(n for n in OPEN.get(role, ()) if n not in own and n not in SHUT.get((role, style), ()) and not (single and n in KEYBOARDS))]
 
         def fit(name: str) -> float:
             lift = sum(LIFT[m].get(name, 0) for m in moods) / max(1, len(moods))
-            return PULL * lift + COMMON * log(SHARE[name]) + USUAL * (name == names[0] and role not in ("color", "reply")) + CHANCE * Random(f"{seed}:{role}:{name}").random() + (OFTEN.get(style, {}).get(name, 0) if role == "arp" else 0)
+            return PULL * lift + COMMON * log(SHARE[name]) + USUAL * (name == own[0] and role not in ("color", "reply")) - AWAY * (name not in own) + CHANCE * Random(f"{seed}:{role}:{name}").random() + (OFTEN.get(style, {}).get(name, 0) if role == "arp" else 0)
         out[role] = max((n for n in names if n not in out.values()), key=fit)
     return out
 
@@ -141,4 +148,4 @@ def lean(moods: list[str], what: str) -> float:
     return MORE * WIDTH[what] * sum(LINE[m].get(what, 0.0) for m in moods)
 
 
-__all__ = ["CHOICES", "SHAPE", "SOUNDS", "Sound", "WIDTH", "lean", "other_loop", "pick_sounds"]
+__all__ = ["CHOICES", "GUITARS", "KEYBOARDS", "SHAPE", "SOUNDS", "Sound", "WIDTH", "lean", "other_loop", "pick_sounds"]

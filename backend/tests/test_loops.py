@@ -1,13 +1,17 @@
 """메인 루프: 올린 것이 무엇인지 가리고, 구간마다 그대로 · 새 코드로 · 쉼 (2026-12-24)."""
 
+from collections import Counter
 from statistics import median
 
 import pytest
 
 from app.agent.prompt import project_summary
-from app.generate.moods import CHOICES, SOUNDS, pick_sounds
+from app.generate.moods import CHOICES, GUITARS, KEYBOARDS, OPEN, SOUNDS, pick_sounds
+from app.generate.riff import VOICES
+from app.generate.sheets import SHEETS
 from app.models.project import Note, Project, SampleRef, Track
 from app.tools import arrange, form, run_tool, samples
+from app.tools.arrange import SINGLE, face_of
 from app.tools.base import ToolError
 from app.tools.loops import candidates, guess_use, layers, repeats
 from app.tools.samples import SampleInfo
@@ -198,17 +202,51 @@ def test_mood_changes_the_instruments_and_the_hook(style):
     """어두운 힙합과 밝은 힙합이 하이햇 28음만 달랐다 ([듣기100]). 실제 곡처럼 어두우면 길게 한 줄로, 밝으면 짧게 겹쳐 친다."""
     picks = [[pick_sounds([m], style, f"s{i}")["arp"] for i in range(100)] for m in ("어두움", "밝음")]
     assert sum(a != b for a, b in zip(*picks)) >= 40  # 분위기가 아무 일도 안 하면 0. 곡마다 뽑으니 우연히 같은 곡도 있다
-    looks = {m: [_look(by(run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project)["Main Loop"].notes)
-                 for i in range(12 if style in ("trap", "rnb") else 4)] for m in ("어두움", "밝음")}  # 곡마다 다르므로 평균으로
+    single = lambda p: not VOICES[face_of(p.band)].hands  # noqa: E731  # 두 손 건반은 늘 겹쳐 친다
+    looks = {m: [_look(by(p)["Main Loop"].notes) for i in range(20 if style in ("trap", "rnb") else 4)
+                 if single(p := run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project)] for m in ("어두움", "밝음")}  # 곡마다 다르므로 평균으로
     a, b = ([sum(x[k] for x in v) / len(v) for k in range(3)] for v in looks.values())
     assert a[1] == 1 and b[1] > 1.2
     assert a[2] > b[2] or style in ("kpop", "pop")  # 이 둘은 차이가 작아(.44 · .40박) 30곡은 재야 보인다
     # "어두운게 아닌거같은데 너무 밝게 느껴져" ([듣기103]): 반음으로 움직인다 (높이는 상관없다)
-    hooks = [by(run_tool(song().model_copy(update={"id": f"d{i}"}), "arrange", {"style": style, "parts": ALL, "mood": ["어두움"]}).project)["Main Loop"].notes for i in range(6)]
+    hooks = [by(p)["Main Loop"].notes for i in range(24 if style == "trap" else 10) if single(p := run_tool(song().model_copy(update={"id": f"d{i}"}), "arrange", {"style": style, "parts": ALL, "mood": ["어두움"]}).project)]
     moves = [abs(x.pitch - y.pitch) for h in hooks for x, y in zip(h, h[1:])]
     assert sum(m == 1 for m in moves) / len(moves) > .1  # 사람이 만든 단조 루프는 15 ~ 25%
     plain = by(run_tool(song(), "arrange", {"style": style, "parts": ALL}).project)
-    assert plain["Main Loop"].program in {SOUNDS[n].program for n in CHOICES["arp"][style]}
+    assert plain["Main Loop"].program in {SOUNDS[n].program for n in (*CHOICES["arp"][style], *OPEN["arp"])}
+
+
+def test_every_genre_is_free_to_pick_other_instruments():
+    """ "모든곡에는 자유도를 줘야하는거아니야 우선??" (2026-12-30): 24장르 가운데 18장르가 여덟 곡 모두 팩 소리였고 셋은 늘 피아노였다"""
+    for style in SHEETS:
+        picks = [pick_sounds(m, style, f"s{i}", style in SINGLE) for m in ([], ["어두움"], ["밝음"], ["잔잔함"]) for i in range(30)]
+        assert len({p["arp"] for p in picks}) >= 5 and max(Counter(p["arp"] for p in picks).values()) <= 80, style
+        assert any(p["arp"] in GUITARS for p in picks), style
+        if style in SINGLE:  # 밴드의 리듬에 맞춰 한 줄로 치는 장르는 목록에 없던 두 손 건반을 부르지 않는다
+            assert all(p["arp"] in CHOICES["arp"][style] for p in picks if p["arp"] in KEYBOARDS), style
+
+
+def test_a_picked_guitar_stays_a_guitar_through_the_song():
+    """샘플팩이 있어도 뽑힌 기타는 팩 소리로 덮이지 않고, 구간을 이어도 같은 손으로 친다"""
+    pack = [SampleInfo(id=f"p{i}", name=f"PLUCK {i}", kind="pluck", root=60, length=2, brightness=.3, tone=sounds_like("24")) for i in range(25)]
+    seen = set()
+    for i in range(24):
+        with samples.library(pack):
+            p = run_tool(song().model_copy(update={"id": f"g{i}"}), "arrange", {"style": "rnb", "parts": ALL}).project
+            t = by(p)
+            strum, loop = t.get("Strum Guitar"), t["Main Loop"]
+            guitar = loop.program in {SOUNDS[n].program for n in GUITARS}
+            assert not guitar or loop.sample is None
+            assert ("strum" in p.band.grooves) >= bool(strum) and (not strum or strum.program == 25 and strum.sample is None)
+            if not strum or "strum" in seen:
+                continue
+            seen.add("strum")
+            q = run_tool(p, "add_sections", {"sections": ["pre", "chorus"], "style": "rnb", "verse_end": p.bar_count}).project
+            more = next(x for x in q.tracks if x.id == strum.id)
+            late = [n for n in more.notes if n.start >= p.bar_count * 4]
+            assert more.program == 25 and late and q.band.grooves["face"] == p.band.grooves["face"]
+            assert len({n.start for n in late}) > .8 * len(late)  # 줄을 하나씩 훑거나 뜯는다
+    assert seen
 
 
 def test_named_instrument_wins_over_the_mood():

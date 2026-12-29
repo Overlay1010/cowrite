@@ -15,6 +15,7 @@
 
 from dataclasses import replace
 
+from app.generate import guitar
 from app.generate.sheet import CLAP, COUNTER, HAT, KICK, RIM, SNARE, VOX, Part, Sheet
 
 CONGA, SHAKER, OPEN, TOM = 63, 44, 46, 45
@@ -89,13 +90,10 @@ BALLAD = Sheet("발라드 밴드", kit=0, parts=(
 # 통기타 두 대: 벌스는 왼쪽이 손가락으로 뜯고 오른쪽은 마디마다 한 번 훑는다. 후렴은 둘 다 스트럼, 카포 자리가 달라 같은 코드가 다른 높이에서 울린다 (글자는 guitar.py)
 STRUMMED = Part("Strum Guitar", "keys", "guitar", program=25, low=0, volume=67, velocity=80, pan=-42, rows={
     "all": ("B---D-U---U-D-U-",), "verse": ("P---t-2-T-3-t-1-",), "pre": ("B-------D---U-U-", "B-------D-U-D-U-"), "stop": ("B---D-U-#.......",)})
-PICKS = (  # 네 박에 엄지가 굵은 줄을 오가는 것(트래비스)부터 차례로 펼치는 것까지
-    ("P---t-2-T-3-t-1-", "T---t-2-T-h-t-1-"), ("T-3-2-1-2-3-2-3-", "T-3-2-1-t-h-1-2-"), ("P---3-2-t---3-2-", "P---3-2-t-h-1-2-"),
-    ("T-3-2-1-t-3-2-1-", "T-h-2-1-t-3-2-1-"), ("P-3-2-3-t-3-2-3-", "P-3-2-3-t-3-1-2-"), ("T---3-2-1---2-3-", "T---h-1-2---3-2-"))
 
 
 def _strums(kick: tuple[str, ...], bass: tuple[str, ...], strum: tuple[str, ...]) -> list[dict[str, tuple[str, ...]]]:
-    return [{"Kick": kick, "Bass": bass, "Strum Guitar": strum, "Strum Guitar R": strum, "Strum Guitar/verse": p} for p in PICKS]
+    return [{"Kick": kick, "Bass": bass, "Strum Guitar": strum, "Strum Guitar R": strum, "Strum Guitar/verse": p} for p in guitar.PICKS]
 
 
 ACOUSTIC = Sheet("어쿠스틱 팝 밴드", kit=0, swing=.02, parts=(

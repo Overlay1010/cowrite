@@ -66,7 +66,7 @@ from app.harmony.reharm import INTERVALS
 from app.harmony.voicing import apply_progression
 from app.models.project import BandPlan, Note, Project, SampleRef, SongPart, Track
 from app.models.sound import heard_program, role_of
-from app.tools.arrange import BORROW, LOCKED, LOOP_TRACK, band_mark, continue_band, loop_sound, struck
+from app.tools.arrange import BORROW, LOCKED, LOOP_TRACK, band_mark, continue_band, face_of, loop_sound, struck
 from app.tools.base import Bar, ToolError, ToolResult
 from app.tools.instrument import display_name
 from app.tools.loops import TrackUse, candidates, pushed, settle
@@ -509,11 +509,11 @@ def _next_tune(song: Project, plan: BandPlan, turn: str, kind: str, a: float, z:
     spans = [replace(c, start=max(0.0, c.start - a), end=min(z, c.end) - a) for c in chords if c.end > a + 1e-6 and c.start < z - 1e-6]
     kinds = [FORM_KINDS.get(kind, "chorus")] * round((z - a) / BAR)
     if turn == "vary":
-        return riff.renote(plan.style, here, spans, kinds, key, plan.riff), plan.under
+        return riff.renote(face_of(plan), here, spans, kinds, key, plan.riff), plan.under
     pack = {s.name: s.phrase for s in current_library() if s.phrase and s.name != plan.hook} if plan.hook else {}
     if found := riff.borrow(plan.style, here, spans, kinds, key, pack, plan.moods):
         return found[1:]
-    return riff.compose(plan.style, here, spans, kinds, key, plan.moods, min(max(p for at, _, p in plan.riff if at == x) for x, _, _ in plan.riff) + LOOP_UP[kind], struck(verse) if plan.style in LOCKED else None), []
+    return riff.compose(face_of(plan), here, spans, kinds, key, plan.moods, min(max(p for at, _, p in plan.riff if at == x) for x, _, _ in plan.riff) + LOOP_UP[kind], struck(verse) if plan.style in LOCKED else None), []
 
 
 def _drum(song: Project, ids: set[str], turn: str, a: float, z: float) -> Project:
@@ -707,7 +707,7 @@ def _relay(song: Project, loops: set[str], mine: set[str], pitched: list[Track],
             continue
         plays = [FORM_KINDS.get(p.kind, "chorus") for p in form for _ in range(p.start, p.end + 1)]
         others = song.model_copy(update={"tracks": [x for x in song.tracks if x.id not in mine]})
-        made = riff.play(song.band.style, song.band.riff, others, heard, plays, t.id, song.band.under)  # type: ignore[union-attr]
+        made = riff.play(face_of(song.band), song.band.riff, others, heard, plays, t.id, song.band.under)  # type: ignore[union-attr]
         song = _with(song, t.id, [n for n in made.notes if a - .05 <= n.start < z - .05])
     return song
 
@@ -928,7 +928,7 @@ def _append(project: Project, args: AddSectionsArgs, ahead: int = 0) -> ToolResu
         rows.append(row)
 
     swaps, gaps = ([] if not loops else usual if (told := getattr(args.loop, k, None)) is None else told for k, usual in ((k, planned[k]) for k in ("swap", "gap")))
-    hands = bool(band and band.style in SHEETS and loops & mine and riff.VOICES[band.style].hands)
+    hands = bool(band and band.style in SHEETS and loops & mine and riff.VOICES[face_of(band)].hands)
     if hands and not getattr(args.loop, "swap", None):
         swaps = []  # 두 손으로 치는 화음을 다른 악기 한 대에 그대로 옮기면 어색하다
     for slot, turn, a, z in dressed:

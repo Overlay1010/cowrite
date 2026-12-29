@@ -39,7 +39,7 @@ from app.generate import funk, jpop, riff, sheet, vary
 from app.generate.chords import ARP_STYLES, GENRE_COMP, follow, place
 from app.generate.extras import LEAD_BASS, SAMPLED
 from app.generate.jpop import SHORT, describe, sections
-from app.generate.moods import SOUNDS, Sound, pick_sounds
+from app.generate.moods import GUITARS, SOUNDS, Sound, pick_sounds
 from app.generate.sheet import Part
 from app.generate.sheets import SHEETS
 from app.generate.stack import ASIDE_SOUND, DARKER, KEYS, LEAD, SYNTHS, TUNE_KINDS, TUNES, WANTED, Wanted
@@ -87,6 +87,7 @@ GENRE_PAD = {"lofi": 89, "rock": 18}  # 록에 신스 패드가 깔렸다 ([듣�
 LOCKING = ("House Piano", "Keys", "Stab", "Chop Keys", "Soft Keys", "Cut Guitar")  # 아래 장르에서 베이스와 맞물려 치는 화음 악기
 LOCKED = {"kpop", "pop", "house", "reggaeton", "afrobeats", "synthpop", "deephouse", "techhouse", "amapiano", "ukgarage"}  # 메인 루프까지 밴드와 맞물려 치고, 덜 닮은 샘플 대신 기본 악기를 쓰는 장르
 DARK = {"drill"}  # 분위기를 말하지 않아도 어둡게: "드릴은 좀더 어둡고 공격적인 음악이야" (2026-12-29). 밝게 해 달라고 하면 그 말대로
+SINGLE = LOCKED | {"drill"}  # 메인 루프를 한 줄로만 치는 장르
 RECORDED = {"ballad", "acoustic", "traprock", "neosoul"}  # 피아노 · 기타 · 현이 얼굴인 장르: 샘플 하나를 늘려 치지 않고 녹음된 악기로
 HANDMADE = {0, 4, 24, 25, 27, 28, 29, 30, 33, 40, 42, 46, 48, 49, 60, 73}
 SPARSE_COMP = {"lofi", "trap", "boombap"}  # 반주 리듬이 성긴 장르 (app/generate/chords.py GENRE_COMP)
@@ -438,7 +439,15 @@ BORROW = {"jpop": "rock", "kpop": "house", "rnb": "soul", "drill": "trap", "regg
 
 def _player(style: str, grooves: dict[str, str]) -> Callable[..., list[Track]]:
     """그 장르의 밴드가 이 곡의 리듬으로"""
-    return partial(sheet.band, vary.fresh(SHEETS[style], grooves)) if style in SHEETS else partial(BANDS[style][1], seeds=grooves)
+    if style not in SHEETS:
+        return partial(BANDS[style][1], seeds=grooves)
+    mine = vary.fresh(SHEETS[style], grooves)
+    return partial(sheet.band, vary.unplugged(mine, grooves["strum"]) if "strum" in grooves else mine)
+
+
+def face_of(plan: BandPlan) -> str:
+    """메인 루프를 어느 장르의 손으로 치나 (riff.played_like). 대개 그 장르, 두 손 피아노나 기타를 고른 곡은 다른 장르"""
+    return plan.grooves.get("face", plan.style)
 
 
 BAND_NOTE = ("이 밴드는 소리 · 크기 · 좌우 자리까지 정해서 깔았으니 set_sounds를 이어서 부르지 않아도 돼요 (사용자가 바꿔 달라고 하면 list_sounds부터). "
@@ -653,7 +662,7 @@ def _tune_sound(track: Track, style: str, moods: list[str], others: list[Track],
 def loop_sound(project: Project, track_id: str, style: str) -> Project:
     """메인 루프를 다른 악기로 이어 치는 트랙(2절)도 샘플팩의 닮은 소리로, 드릴은 어두운 것으로. 늘 앱 기본 나일론 기타였다 (2026-12-29)"""
     t = next(t for t in project.tracks if t.id == track_id)
-    if not _plenty() or not t.notes or style in RECORDED:
+    if not _plenty() or not t.notes or style in RECORDED or t.program in {SOUNDS[n].program for n in GUITARS}:
         return project
     used = {x.sample.id for x in project.tracks if x.sample}
     if tuned := _tune_sound(t, style, project.band.moods if project.band else [], project.tracks, f"{project.id}:{t.name}"):
@@ -674,7 +683,7 @@ def _taken(tracks: list[Track]) -> set[str]:
     return used | bells if used & bells else used
 
 
-def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: dict[str, str]) -> Project:
+def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: dict[str, str], two: bool) -> Project:
     """요즘 장르는 소리가 장르를 정한다(808 · 신스): 연주표의 악기와 닮은 소리를 샘플팩 → 앱 기본 원샷 순으로 고른다. 악기를 말한 파트는 그대로."""
     said = {p.role for p in args.parts if p.program is not None}
     extra = {p.name: p for group in SHEETS[args.style].extra for p in group}  # type: ignore[index]
@@ -687,7 +696,7 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: di
     roles = {**{p.name: p.role for p in SHEETS[args.style].parts if p.role in ("pad", "keys", "arp") or p.role == "bass" and p.tone}, LOOP_TRACK: "arp"}  # type: ignore[index]
     pack = _plenty()
     for t in out.tracks:
-        if args.style in RECORDED and t.program in HANDMADE and not t.is_drum:
+        if args.style in RECORDED and t.program in HANDMADE and not t.is_drum or t.id in ids and dressed.get(t.name) in GUITARS:  # 기타는 여러 번 친 녹음이라 팩 소리 사이에 있어도 진짜로 들린다 ([듣기139] · [듣기141])
             continue
         plain = out.model_copy(update={"tracks": [x for x in out.tracks if x.name not in color]})  # 색깔 소리가 다른 파트의 소리를 바꾸지 않게
         near = NEAR if args.style in LOCKED and t.name in (*LOCKING, LOOP_TRACK) else ALIKE  # 없으면 앱 기본 악기로
@@ -704,7 +713,7 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: di
             made = [t.model_copy(update={"sample": SampleRef(id=best.id, name=best.name, leveled=True), "volume": WANTED[t.name].volume})] if best else []  # 어울리는 샘플이 없으면 뺀다
             out = out.model_copy(update={"tracks": [y for x in out.tracks for y in (made if x.id == t.id else [x])]})
             continue
-        if t.name == "Counter" and t.id in ids and pack and (args.style in TUNES or riff.VOICES[args.style].hands) and (best := _synth(t, ASIDE_SOUND, _taken(out.tracks), Random(f"{project.id}:{project.version}:{t.name}"))):  # type: ignore[arg-type]
+        if t.name == "Counter" and t.id in ids and pack and (args.style in TUNES or two) and (best := _synth(t, ASIDE_SOUND, _taken(out.tracks), Random(f"{project.id}:{project.version}:{t.name}"))):  # type: ignore[arg-type]
             t = t.model_copy(update={"sample": SampleRef(id=best.id, name=best.name, leveled=True), "volume": round(SAMPLE_VOLUME[t.name] * (LEAD_BACK if best.kind == "lead" else 1))})
             out = out.model_copy(update={"tracks": [t if x.id == t.id else x for x in out.tracks]})
             continue
@@ -720,7 +729,7 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: di
             t = t.model_copy(update={"sample": SampleRef(id=best.id, name=best.name, leveled=True), "notes": shots})
             out = out.model_copy(update={"tracks": [t if x.id == t.id else x for x in out.tracks]})
             continue
-        if t.name == LOOP_TRACK and riff.VOICES[args.style].hands:  # type: ignore[index]  # 두 손 건반은 샘플 하나를 늘려 치지 않고 고음질 녹음으로
+        if t.name == LOOP_TRACK and two:  # 두 손 건반은 샘플 하나를 늘려 치지 않고 고음질 녹음으로
             continue
         if t.name == LOOP_TRACK and t.id in ids and "arp" not in said and (tuned := _tune_sound(t, args.style, args.mood or [], out.tracks, f"{project.id}:{project.version}:{t.name}")):  # type: ignore[arg-type]
             out = out.model_copy(update={"tracks": [tuned if x.id == t.id else x for x in out.tracks]})
@@ -772,9 +781,9 @@ def continue_band(project: Project, kinds: list[str], chords: list[ChordSpan], s
     made = {t.name: t for t in _player(plan.style, plan.grooves)(others, chords, kinds, [*(r for r in ROLES if r != "melody"), "color", "extra"], lambda: "x")}
     if plan.riff:
         line, under = tune or (plan.riff, plan.under)
-        made[LOOP_TRACK] = riff.play(plan.style, line if loop else [], others, chords, kinds, "x", under)
+        made[LOOP_TRACK] = riff.play(face_of(plan), line if loop else [], others, chords, kinds, "x", under)
     mine = {i: made.get(name, Track(id=i, name=name)).model_copy(update={"id": i}) for name, i in plan.tracks.items()}  # 이 구간들에서 쉬는 파트는 비운다
-    mine = {t.id: t for t in _make_way(list(mine.values()), others.tracks, plan.style)}
+    mine = {t.id: t for t in _make_way(list(mine.values()), others.tracks, face_of(plan))}
     inside = lambda n: start - 0.05 <= n.start < end - 0.05
     here, rest = [], {}
     for t in project.tracks:
@@ -860,7 +869,7 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     used = {t.id for t in project.tracks}
     free = (f"t{i}" for i in range(1, 999) if f"t{i}" not in used)
     rows, new, done, tune, under, skipped, borrowed = [], [], [], [], [], [], ""
-    felt = pick_sounds(args.mood or [], args.style, f"{project.id}:{project.version}:{args.style}") if args.style in SHEETS else {}  # type: ignore[arg-type]
+    felt = pick_sounds(args.mood or [], args.style, f"{project.id}:{project.version}:{args.style}", args.style in SINGLE) if args.style in SHEETS else {}  # type: ignore[arg-type]
     loops = [t for t in project.tracks if t.use == "loop"]
     said = {p.role for p in args.parts}
     whole = {"drums", "bass"} <= said
@@ -870,14 +879,24 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
         seed = f"{project.id}:{project.version}:{'·'.join(args.mood or [])}"
         seed = vary.pick(SHEETS[args.style], seed, jpop._Band(project, chords, kinds).tune) if args.style in SHEETS else seed
         grooves |= dict.fromkeys([*said, *(["lock"] if whole or not before else []), *(["color"] if whole else []), *(["extra"] if whole and not args.picked else [])], seed)  # 드럼만 다시 깔면 킥은 베이스와 맞물린 채로
+    if args.style in SHEETS:
+        free_choice = {p.role for p in args.parts if p.program is None}
+        if "arp" in free_choice:
+            grooves["face"] = riff.played_like(args.style, felt["arp"], args.style in SINGLE)  # type: ignore[arg-type]
+        if "keys" in said:
+            grooves.pop("strum", None)
+            if "keys" in free_choice and felt["keys"] == "어쿠스틱 기타" and args.style not in RECORDED:
+                grooves["strum"] = seed
+    face = grooves.get("face", args.style)
     band = _player(args.style, grooves)  # type: ignore[arg-type]
-    two = args.style in SHEETS and riff.VOICES[args.style].hands  # type: ignore[index]
+    two = args.style in SHEETS and riff.VOICES[face].hands  # type: ignore[index]
     for part in sorted(args.parts, key=lambda p: ROLES.index(p.role)):
         if loops and whole and part.program is None and (part.role == "arp" or part.role == "keys" and args.style in SHEETS and not all(is_line(t) for t in loops)):
             skipped.append(ROLE_KO[part.role])  # 올린 루프가 이미 그 자리에서 친다 — 얼굴 둘이 다투지 않게
             continue
-        if part.role == "keys" and two and not loops and part.program is None and any(p.role == "arp" for p in args.parts):
-            continue  # 메인 루프의 두 손 건반이 화음까지 친다
+        guitars = args.style in SHEETS and any(p.role == "keys" and 24 <= p.program <= 31 for p in SHEETS[args.style].parts)  # type: ignore[index]  # 어쿠스틱 팝 · 트랩 록
+        if part.role == "keys" and two and not guitars and not loops and part.program is None and any(p.role == "arp" for p in args.parts):
+            continue  # 메인 루프의 두 손 건반이 화음까지 친다. 기타가 얼굴인 장르는 기타도 같이
         tracks = band(project, chords, kinds, [part.role], lambda: next(free))
         if part.role == "arp" and args.style in SHEETS and part.program is None and not loops:
             low = SOUNDS[felt["arp"]].low if felt and not two else None
@@ -886,11 +905,11 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
             if named and not (pack := {n: x for n, x in pack.items() if named.lower() in n.lower()}):
                 raise ToolError(f"샘플팩에 '{named}' 이름의 멜로디 미디가 없어요.", code="unknown_phrase")
             key = song_chords(project).key
-            if found := riff.borrow(args.style, project, chords, kinds, key, pack, None if named else args.mood, bool(named)):  # type: ignore[arg-type]
+            if found := riff.borrow(face, project, chords, kinds, key, pack, None if named else args.mood, bool(named)):  # type: ignore[arg-type]
                 borrowed, tune, under = found
-            tune = tune or riff.compose(args.style, project, chords, kinds, key,  # type: ignore[arg-type]
+            tune = tune or riff.compose(face, project, chords, kinds, key,  # type: ignore[arg-type]
                                 args.mood, low, struck([*project.tracks, *new, *tracks]) if args.style in LOCKED else None, felt.get("arp") in BRIEF)
-            tracks = [*(tracks if args.style == "pop" and guitar else []), riff.play(args.style, tune, project, chords, kinds, next(free), under)]  # 팝의 커팅 기타는 가락이 아니라 그루브
+            tracks = [*(tracks if args.style == "pop" and guitar else []), riff.play(face, tune, project, chords, kinds, next(free), under)]  # 팝의 커팅 기타는 가락이 아니라 그루브
         if part.program is not None and part.role != "drums" and part.program not in {t.program for t in tracks if t.name != solo.get(part.role)}:
             kept = solo.get(part.role)  # 악기를 말한 파트는 그 악기로
             tracks = [t.model_copy(update={"program": part.program}) for t in tracks if not kept or t.name == kept]
@@ -909,7 +928,7 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     if whole and not args.picked and args.style in SHEETS:
         new += [t for t in band(project, chords, kinds, ["extra"], lambda: next(free)) if t.notes]
     if args.style in SHEETS and whole and not args.picked:
-        new = [t for t in _make_way(_fit_layers(project, new, args), project.tracks, args.style) if t.notes]
+        new = [t for t in _make_way(_fit_layers(project, new, args), project.tracks, face) if t.notes]
         rows = [r for r in rows if {t.name for t in new} & set(r["tracks"])]
     # 분위기에 맞춰 고른 악기: 트랙 이름 → 악기. 사용자가 악기를 말한 파트는 그대로
     said = {p.role for p in args.parts if p.program is not None}
@@ -919,6 +938,8 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     loud = {LOOP_TRACK: "loop", "Counter": "counter"}
     new = [t.model_copy(update={"program": (sound := SOUNDS[dressed[t.name]]).program, "program_set": True, "volume": getattr(sound, loud[t.name]) if t.name in loud else ANSWER_VOLUME if t.name == "Vox" and sound.sample != "voice" else t.volume})
            if t.name in dressed else t for t in new]
+    if "strum" in grooves:  # 훑고 뜯는 통기타는 쇠줄로, 크기도 연주표(vary.unplugged)대로
+        new = [t.model_copy(update={"program": 25}) if dressed.get(t.name) == "어쿠스틱 기타" and part_of[t.name] == "keys" else t for t in new]
     if two:  # 화음과 왼손까지 치는 만큼 크다: 멜로디만 칠 때의 볼륨으로는 전체보다 3.5dB밖에 작지 않았다. 전자 피아노는 반대로 8dB 묻혔다
         new = [t.model_copy(update={"volume": round(t.volume * (1.15 if t.program == 4 else .92))}) if t.name == LOOP_TRACK else t for t in new]
     alone = {g.track_id for g in args.given or [] if g.one_player}
@@ -932,11 +953,14 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     out = project.model_copy(update={"tracks": [*old, *new]})
     ids = {t.id for t in new}
     if args.style in SHEETS:
-        out = _pack_sounds(out, ids, args, dressed)
+        out = _pack_sounds(out, ids, args, dressed, two)
         new = [t for t in new if any(x.id == t.id for x in out.tracks)]
         ids = {t.id for t in new}
-        dressed = {k: v for k, v in dressed.items() if k in {t.name for t in new} and not (k == LOOP_TRACK and args.style in TUNES and _plenty())}  # 메인 루프는 분위기의 악기 대신 신스 샘플
+        dressed = {k: v for k, v in dressed.items() if k in {t.name for t in new} and not (k == LOOP_TRACK and args.style in TUNES and _plenty() and not two and v not in GUITARS)}  # 메인 루프는 분위기의 악기 대신 신스 샘플
         out = _pack_layers(out, {x.id: name for i, made in cut.items() for x, name in zip(made, layers(next(t for t in loops if t.id == i)))}, args)
+    strumming = {t.id for t in new if "strum" in grooves and dressed.get(t.name) == "어쿠스틱 기타" and part_of[t.name] == "keys"}
+    # 통기타가 치는데 이름이 Electric Piano면 헷갈린다. 밴드 안의 이름(BandPlan.tracks)은 그대로
+    out = out.model_copy(update={"tracks": [t.model_copy(update={"name": "Strum Guitar"}) if t.id in strumming else t for t in out.tracks]})
     shown = {t.id: f"'{t.sample.name}'" if t.sample else display_name(t.program) for t in out.tracks}
     out, report, fixed = _drop_rubs(out, done, list(ids), [], review(out, ids, []), chords)
     if report.problems and tune:  # 건반의 9음이 지은 메인 루프와 부딪히면 건반 쪽을 뺀다
@@ -956,7 +980,7 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
         project=out, changed_notes=sum(len(t.notes) for t in new), changed_settings=True,
         summary=f"{title}로 깔았어요: {', '.join(t.name for t in out.tracks if t.id in ids)} · {describe(kinds)}"
                 + (f" · 메인 루프({LOOP_TRACK})는 샘플팩의 멜로디 미디 '{borrowed}'를 이 곡의 조에 맞췄어요" if borrowed else f" · 메인 루프({LOOP_TRACK})를 새로 지었어요" if tune else "")
-                + (f" · {' · '.join(args.mood or [])} 분위기로 고른 악기: {', '.join(f'{ANSWER if t == "Vox" and name != "보컬" else t} = {name}' for t, name in dressed.items())}" if dressed else "")
+                + (f" · {' · '.join(args.mood or [])} 분위기로 고른 악기: {', '.join(f'{ANSWER if t == "Vox" and name != "보컬" else "Strum Guitar" if ids_of[t] in strumming else t} = {name}' for t, name in dressed.items())}" if dressed else "")
                 + "".join(f" · 화음이 겹쳐 큰 '{t.name}' 볼륨을 {t.volume} → {quiet[t.id]}로 낮췄어요" for t in loops if t.id in quiet)
                 + "".join(f" · 올린 루프 '{made[0].name}'에 여러 악기의 음이 합쳐져 있어 {len(made)}악기로 나눴어요 ("
                           + ", ".join(f"{LAYER_KO[k]} {shown[x.id]}" for x, k in zip(made, layers(next(t for t in loops if t.id == i)))) + ")" for i, made in cut.items())

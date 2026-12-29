@@ -22,6 +22,9 @@ QUIETEST = 34  # 이보다 여리면 화면이 막은 소리로 친다 (instrume
 CHUCK = 20
 DOWN, UP = .011, .007  # 초. 줄 하나를 지나는 시간
 STRUMS = "BDU#"
+PICKS = (  # 네 박에 엄지가 굵은 줄을 오가는 것(트래비스)부터 차례로 펼치는 것까지
+    ("P---t-2-T-3-t-1-", "T---t-2-T-h-t-1-"), ("T-3-2-1-2-3-2-3-", "T-3-2-1-t-h-1-2-"), ("P---3-2-t---3-2-", "P---3-2-t-h-1-2-"),
+    ("T-3-2-1-t-3-2-1-", "T-h-2-1-t-3-2-1-"), ("P-3-2-3-t-3-2-3-", "P-3-2-3-t-3-1-2-"), ("T---3-2-1---2-3-", "T---h-1-2---3-2-"))
 Grip = tuple[int | None, ...]  # 굵은 줄부터 음 높이, 안 치는 줄은 None
 
 
@@ -110,4 +113,9 @@ def play(cells: list[tuple[float, str, float]], chords: list[ChordSpan], first: 
     return notes
 
 
-__all__ = ["grip", "play"]
+def strummed(row: str) -> str:
+    """건반이 화음을 찍던 줄(chord의 x o g)을 같은 자리의 스트럼으로: 박에서는 내려치고 사이에서는 올려친다"""
+    return "".join(ch if ch in ".-" else "B" if i % 8 == 0 else "D" if i % 4 == 0 else "U" for i, ch in enumerate(row))
+
+
+__all__ = ["PICKS", "grip", "play", "strummed"]

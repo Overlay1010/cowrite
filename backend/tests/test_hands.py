@@ -13,6 +13,7 @@ from app.midi_io.convert import project_to_midi_bytes
 from app.midi_io.phrase import phrase_of
 from app.models.project import Note, Project, Track
 from app.tools import run_tool, samples
+from app.tools.arrange import face_of
 from app.tools.samples import SampleInfo
 
 WHOLE = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
@@ -21,8 +22,12 @@ TRIADS = ((48, 60, 63, 67), (44, 60, 63, 68), (41, 60, 65, 68), (43, 58, 62, 67)
 
 def song(style: str, i: int, tempo: float = 140) -> Project:
     notes = [Note(pitch=p, start=b * 4.0, duration=4.0, velocity=80) for b in range(8) for p in TRIADS[b % 4]]
-    p = Project(id=f"h{i}", tempo=tempo, tracks=[Track(id="c", name="Chords", program=0, use="chords", notes=notes)])
-    return run_tool(p, "arrange", {"style": style, "parts": WHOLE}).project
+    for k in range(20):  # 메인 루프에 건반이 뽑힌 곡 (이 장르들도 다섯에 두엇은 다른 악기다, 2026-12-30)
+        p = Project(id=f"h{i + 6 * k}", tempo=tempo, tracks=[Track(id="c", name="Chords", program=0, use="chords", notes=notes)])
+        p = run_tool(p, "arrange", {"style": style, "parts": WHOLE}).project
+        if riff.VOICES[face_of(p.band)].hands:
+            break
+    return p
 
 
 def piano(p: Project) -> Track:

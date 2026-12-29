@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from random import Random
 
+from app.generate import guitar
 from app.generate.sheet import Part, Sheet
 from app.models.project import Note
 
@@ -236,6 +237,20 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
     return replace(sheet, parts=tuple(replace(p, rows=rows[p.follow]) if p.follow else p for p in out))
 
 
+def unplugged(sheet: Sheet, seed: str) -> Sheet:
+    """건반 자리를 통기타 한 대가 맡는다 (guitar.py). 화음을 찍던 자리에서 스트럼으로 치거나 손가락으로 뜯는다: 힙합처럼 반으로 세는 장르는 뜯기만, 나머지는 곡마다"""
+    r = Random(f"{seed}:guitar")
+    picks, only = r.choice(guitar.PICKS), sheet.half or r.random() < .35
+
+    def swap(p: Part) -> Part:
+        if p.role != "keys" or p.kind != "chord":
+            return p
+        rows = {k: tuple(guitar.strummed(x) for x in v) for k, v in p.rows.items()}
+        rows = {"all": picks, "stop": rows.get("stop", rows["all"])} if only else {**rows, "verse": picks}
+        return replace(p, kind="guitar", program=25, low=0, velocity=80, volume=72, rows=rows)
+    return replace(sheet, parts=tuple(swap(p) for p in sheet.parts))
+
+
 def pick(sheet: Sheet, seed: str, tune: list[Note]) -> str:
     """후보 씨앗 가운데 킥 · 베이스가 노래의 엇박과 가장 잘 만나는 것"""
     sung = {(int(n.start // 4), round(n.start % 4 * 4)) for n in tune if round(n.start % 4 * 4) % 4}
@@ -254,4 +269,4 @@ def pick(sheet: Sheet, seed: str, tune: list[Note]) -> str:
     return max((f"{seed}:{k}" for k in range(2 if _sets(sheet) else TAKES)), key=meet)  # 묶음은 일곱뿐이라 많이 견주면 같은 노래는 늘 같은 것이 된다
 
 
-__all__ = ["fresh", "moves_for", "pick"]
+__all__ = ["fresh", "moves_for", "pick", "unplugged"]

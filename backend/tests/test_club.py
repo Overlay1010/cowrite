@@ -40,7 +40,7 @@ def test_every_song_keeps_the_beat_of_its_genre(style):
         base = song(142) if style in HALF else song()
         r = run_tool(base.model_copy(update={"id": f"c{k}"}), "arrange", {"style": style, "parts": BAND})
         p = r.project
-        assert {"Main Loop", "Dark Keys" if style == "drill" else "Pad"} <= by(p).keys() and p.band.style == style
+        assert "Main Loop" in by(p) and p.band.style == style and ("Pad" in by(p) if style != "drill" else {"Dark Keys", "Strum Guitar"} & by(p).keys())
         last = p.bar_count // 8 * 8 - 8  # 필인이 없는 묶음의 앞 두 마디
         for pitch, bars in BONES[style].items():
             assert tuple(hits(p, pitch, last + b) for b in (0, 1)) == bars, (k, pitch)

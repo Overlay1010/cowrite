@@ -146,6 +146,14 @@ VOICES = {
 }
 
 
+def played_like(style: str, sound: str | None, single: bool) -> str:
+    """메인 루프를 그 악기답게 치는 장르의 Voice. 건반이면 두 손으로, 두 손 건반 장르에서 다른 악기가 뽑히면 한 줄로"""
+    keys, own = sound in feel.KEYBOARDS, VOICES[style]
+    if not sound or keys == own.hands or keys and single:
+        return style
+    return ("melodic" if own.half else "boombap") if keys else ("trap" if own.half else "rnb")
+
+
 def _hits(row: str) -> list[tuple[int, int]]:
     out = []
     for i, ch in enumerate(row):
@@ -506,4 +514,4 @@ def play(style: str, riff: Riff, project: Project, chords: list[ChordSpan], kind
     return Track(id=new_id, name="Main Loop", program=voice.program, program_set=True, volume=voice.volume, pan=voice.pan, use="loop", notes=notes)
 
 
-__all__ = ["Riff", "VOICES", "borrow", "compose", "play", "renote"]
+__all__ = ["Riff", "VOICES", "borrow", "compose", "play", "played_like", "renote"]

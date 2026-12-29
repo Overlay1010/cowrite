@@ -165,6 +165,10 @@ SETS: dict[str, tuple[dict[str, tuple[str, ...]], ...]] = {
 }
 
 
+def _sets(sheet: Sheet) -> tuple[dict[str, tuple[str, ...]], ...]:
+    return sheet.sets or SETS.get(sheet.title, ())
+
+
 def _keep(sheet: Sheet) -> tuple[set[int], bool]:
     """(킥 · 베이스가 옮기지 않는 자리, 박마다 킥을 치는 장르인가)"""
     drums = {p.name: p for p in sheet.parts if p.kind == "drum"}
@@ -175,11 +179,15 @@ def _keep(sheet: Sheet) -> tuple[set[int], bool]:
 
 def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
     """seeds: 역할 → 씨앗, "lock" = 킥과 베이스가 같이 쓰는 씨앗. 씨앗이 없는 역할은 표 그대로 (예전에 깐 곡)."""
+    if "extra" in seeds:
+        sheet = replace(sheet, parts=(*sheet.parts, *(Random(f"{seeds['extra']}:extra{i}").choice(group) for i, group in enumerate(sheet.extra))))
     keep, floor = _keep(sheet)
-    sets = SETS.get(sheet.title, ())
+    sets = _sets(sheet)
     if sets and "lock" in seeds:  # 후렴은 묶음 하나로, 나머지 구간은 한 표로 같이 옮긴다
         r = Random(f"{seeds['lock']}:set")
-        mine, band = r.choice(sets), [p for p in sheet.parts if p.name == "Kick" or p.kind != "drum" and p.role in ("bass", "keys", "arp")]
+        mine = r.choice(sets)
+        sheet = replace(sheet, parts=tuple(replace(p, rows={**p.rows, "all": mine[p.name]}) if p.fixed and p.name in mine else p for p in sheet.parts))
+        band = [p for p in sheet.parts if p.name == "Kick" or p.kind != "drum" and p.role in ("bass", "keys", "arp")]
         rest = [replace(p, rows={k: v for k, v in p.rows.items() if k != "all"}) for p in band]
         moves = _moves(r, keep, rest)
         new = {p.name: replace(p, rows={**_moved(q, moves).rows, "all": mine.get(p.name, p.rows["all"])}) for p, q in zip(band, rest)}
@@ -197,7 +205,7 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
             out.append(_chop(part, Random(f"{seed}:Vox")))
             continue
         r = Random(f"{seed}:{part.name}")
-        if sets and part.name == "Kick":
+        if part.fixed or sets and part.name == "Kick":
             out.append(part)
             continue
         if sets and part.kind != "drum" and part.role in ("bass", "keys", "arp"):  # 음만 다르게
@@ -222,7 +230,8 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
             out.append(_chords(_moved(part, _moves(r, {0}, [part])), r))
         else:
             out.append(_moved(part, _moves(r, {0}, [part])))
-    return replace(sheet, parts=tuple(out))
+    rows = {p.name: p.rows for p in out}
+    return replace(sheet, parts=tuple(replace(p, rows=rows[p.follow]) if p.follow else p for p in out))
 
 
 def pick(sheet: Sheet, seed: str, tune: list[Note]) -> str:
@@ -240,7 +249,7 @@ def pick(sheet: Sheet, seed: str, tune: list[Note]) -> str:
             both = sum(h in sung for h in hits)
             score += 2 * both / max(1, len(hits) + len(sung))
         return score
-    return max((f"{seed}:{k}" for k in range(2 if sheet.title in SETS else TAKES)), key=meet)  # 묶음은 일곱뿐이라 많이 견주면 같은 노래는 늘 같은 것이 된다
+    return max((f"{seed}:{k}" for k in range(2 if _sets(sheet) else TAKES)), key=meet)  # 묶음은 일곱뿐이라 많이 견주면 같은 노래는 늘 같은 것이 된다
 
 
 __all__ = ["fresh", "moves_for", "pick"]

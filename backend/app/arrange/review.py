@@ -79,7 +79,7 @@ class Review:
 
 
 def _melodic(project: Project) -> list[Track]:
-    return [t for t in project.tracks if not t.is_drum and t.notes]
+    return [t for t in project.tracks if t.tonal]
 
 
 def clashes(project: Project, new_ids: set[str]) -> list[Clash]:

@@ -89,5 +89,5 @@ STRETCH_MAX = 12  # 이보다 멀면 소리가 크게 바뀐다 (한 옥타브)
 # 내 샘플 종류의 한국어 이름
 KIND_KO = {
     "bass": "베이스", "keys": "건반", "pluck": "플럭", "pad": "패드", "lead": "리드", "bell": "벨",
-    "chord": "코드 원샷", "loop": "루프", "drum": "드럼", "other": "기타 소리",
+    "chord": "코드 원샷", "loop": "루프", "drum": "드럼", "phrase": "멜로디 미디", "other": "기타 소리",
 }

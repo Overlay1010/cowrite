@@ -24,6 +24,7 @@ from typing import Annotated, Iterator, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.arrange.read import FAMILY_BRIGHTNESS
+from app.models.phrase import Phrase
 from app.models.project import AudioClip, Note, Project, SampleRef, Track
 from app.models.sound import FIT, KIND_KO, STRETCH_MAX, STRETCH_OK, Role, heard_program, role_of
 from app.generate.chords import song_end
@@ -33,7 +34,7 @@ from app.tools.drums import ROLE_NAMES, ROLES
 from app.tools.instrument import display_name
 from app.tools.tracks import free_name, new_track_id
 
-Kind = Literal["bass", "keys", "pluck", "pad", "lead", "bell", "chord", "loop", "drum", "other"]
+Kind = Literal["bass", "keys", "pluck", "pad", "lead", "bell", "chord", "loop", "drum", "phrase", "other"]
 NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 
@@ -117,7 +118,9 @@ class SampleInfo(BaseModel):
         default=None, description="드럼 원샷이면 역할 (킥 · 스네어 · 클랩 · 닫힌 햇 · 열린 햇 · 탐 · 크래시 · 라이드 · 퍼커션)"
     )
     hit: Hit | None = Field(default=None, description="드럼 원샷만: 소리의 특징")
+    fx: Literal["rise", "hit"] | None = Field(default=None, description="구간을 넘길 때 쓰는 소리: rise = 커지다 뚝 끊김, hit = 쿵 하고 꺼짐")
     groove: Groove | None = Field(default=None, description="루프만: 녹음된 리듬")
+    phrase: Phrase | None = Field(default=None, description="멜로디 미디만: 네 마디 멜로디 (app/models/phrase.py)")
 
 
 # 명령 한 번 동안 쓰는 샘플 목록. 도구는 Project만 받으므로 따로 둔다 (app/agent/session.py가 채운다)
@@ -145,7 +148,9 @@ BUILTIN = (
     SampleInfo(id="builtin:vocal_1", name="Vocal One Shot 1", kind="lead", root=58, length=1.14, brightness=.71),
     SampleInfo(id="builtin:vocal_2", name="Vocal One Shot 2", kind="lead", root=65, length=.96, brightness=.84),
     SampleInfo(id="builtin:vocal_3", name="Vocal One Shot 3", kind="lead", root=71, length=.58, brightness=.63),
-    SampleInfo(id="builtin:vocal_reverse", name="Vocal Reverse", kind="lead", root=58, length=2.59, brightness=.55),
+    SampleInfo(id="builtin:vocal_reverse", name="Vocal Reverse", kind="lead", root=58, length=2.59, brightness=.55, fx="rise"),
+    SampleInfo(id="builtin:riser", name="Noise Riser", kind="other", length=3.0, brightness=.8, fx="rise"),
+    SampleInfo(id="builtin:impact", name="Impact", kind="other", length=2.5, brightness=.1, fx="hit"),
 )
 
 
@@ -157,9 +162,10 @@ ALIKE = 1.8  # 이보다 멀면 그 악기 자리에 안 쓴다 (기본 악기�
 NEAR = 1.15  # K-POP · 팝의 건반 · 기타 · 메인 루프는 이만큼 닮아야: 피아노 자리에 1.7, 커팅 기타 자리에 1.4 떨어진 신스가 들어가 이상했다 ([듣기111])
 SUNG = 2.2  # 보컬 찹: 이 안의 짧은 리드 소리는 열에 아홉이 목소리다. 1.8로는 여덟뿐이고 늘 두 샘플만 뽑혔다
 REACH = 18  # 반음. 녹음된 음이 트랙 가운데 음에서 이보다 멀면 그 악기로 안 들린다
+ROUGH = .2  # 배음이 아닌 소리가 이보다 많으면 코드에 없는 음이 같이 울린다: "벨소리가 전혀안맞아" ([듣기127] K-POP, .28)
 SAME = .4  # 거리 차이가 이만큼 안이면 똑같이 닮은 것 — 곡마다 다르게 고른다 (안 그랬더니 여섯 곡이 모두 같은 보컬 샘플이었다)
 LIKE = 40  # 점. 거리 1마다 깎는다
-UNPLAYABLE = ("loop", "drum", "chord")  # 음 하나로 연주할 수 없는 것
+UNPLAYABLE = ("loop", "drum", "chord", "phrase")  # 음 하나로 연주할 수 없는 것
 
 
 def soundprint(tone: Tone) -> list[float] | None:
@@ -183,6 +189,7 @@ def unlike(sample: SampleInfo, sound: str) -> float | None:
     return min(math.dist(mine, r) for r in refs) if mine and refs else None
 
 
+NOT_NOTES = re.compile(r"\bfx\b|효과음", re.I)  # 악기처럼 음이 잡히는 효과음
 VOICE = re.compile(r"vocal|\bvox\b|보컬", re.I)
 
 
@@ -191,7 +198,7 @@ def alike(sound: str, track: Track, limit: float = ALIKE) -> list[SampleInfo]:
     middle, near = _middle(track), []
     for s in current_library():
         d = unlike(s, sound)
-        if d is None or d > limit or s.root is None or abs(s.root - middle) > REACH:
+        if d is None or d > limit or s.fx or s.root is None or abs(s.root - middle) > REACH or sound != "voice" and s.tone.noise > ROUGH:  # type: ignore[union-attr]
             continue
         if sound == "voice" or unlike(s, "voice") >= d and not VOICE.search(s.name):  # type: ignore[operator]  # 피아노 자리에 보컬 원샷이 뽑혔다
             near.append(s)
@@ -217,7 +224,7 @@ NOT_PLAYED_COST = 60
 # 장르 취향. 차분한 장르는 어두운 소리부터, 808은 트랩 말고는 뒤로 (로파이 베이스 후보가 전부 808이었다)
 MELLOW = {"lofi", "jazz", "soul", "boombap", "rnb"}
 MELLOW_BONUS = 30
-NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house", "kpop"}
+NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house", "kpop", "reggaeton", "afrobeats"}
 GENRE_WORDS = {"lofi": re.compile(r"\blo-?fi\b|\bvinyl\b|\bdusty\b", re.I)}
 
 
@@ -587,7 +594,7 @@ def use_sample(project: Project, args: UseSampleArgs) -> ToolResult:
             # 말한 샘플이 역할과 안 맞아도(예: 패드 트랙에 플럭) 사용자가 고른 거라 그대로 쓴다
             picks = [
                 Pick(sample=s, score=0, reason=f"{KIND_KO[s.kind]} 샘플")
-                for s in pool if s.root is not None and s.kind not in ("chord", "loop", "drum")
+                for s in pool if s.root is not None and s.kind not in UNPLAYABLE
             ]
         if not picks:
             role = role_of(t)

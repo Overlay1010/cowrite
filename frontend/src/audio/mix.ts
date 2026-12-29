@@ -92,6 +92,83 @@ export function createRoom(master: Tone.ToneAudioNode): Room {
   }
 }
 
+/**
+ * 거친 808: 신스 베이스 2(39번) 트랙의 베이스 샘플을 밀어 넣어 찌그러뜨린다. 깨끗한 808은 배음이 없어 순하게 들렸다
+ * — "드릴은 좀더 어둡고 공격적인 음악이야" (2026-12-29). 되돌리는 양은 처리 전과 같은 크기가 되게 음원으로 재서 맞춘 값
+ */
+const DRIVEN_BASS = { program: 39, drive: 20, makeup: -21 }
+
+function bassFx(out: Tone.ToneAudioNode): TrackFx {
+  const push = new Tone.Volume(DRIVEN_BASS.drive)
+  const clip = new Tone.WaveShaper((x) => Math.tanh(x * 3), 4096)
+  clip.oversample = '4x'
+  const top = new Tone.Filter({ frequency: 3000, type: 'lowpass', rolloff: -12 })
+  const back = new Tone.Volume(DRIVEN_BASS.makeup).connect(out)
+  push.chain(clip, top, back)
+  return {
+    input: push,
+    ready: Promise.resolve(),
+    duckAt: [],
+    duck() {},
+    dispose() {
+      for (const n of [push, clip, top, back]) n.dispose()
+    },
+  }
+}
+
+/**
+ * 드릴의 가락 · 화음: 높은 소리를 깎아 묻고 좌우로 넓힌다. 사람이 만든 드릴 가락 음원 26개는 2kHz 위가 -26dB, 옆 소리가 가운데보다 4.3dB 작은데
+ * 앱은 -19dB · 9.8dB로 날카롭고 가운데에 뭉쳐 있었다 — "너무 드럼빼고 다 너무 촌스러워 악기 소리가" (2026-12-29)
+ */
+const DUSK = { cut: 1200, widen: { ...WIDEN, wet: 0.6 }, makeup: -1.5 }
+const GM_EFFECTS = 120 // 총소리 …
+
+const isDusk = (track: Track, project: Project) =>
+  project.band?.style === 'drill' && !track.is_drum && !track.audio && track.program < GM_EFFECTS && !isBass(track) && Object.values(project.band.tracks).includes(track.id)
+
+function duskFx(out: Tone.ToneAudioNode): TrackFx {
+  const top = new Tone.Filter({ frequency: DUSK.cut, type: 'lowpass', rolloff: -12 })
+  const widen = new Tone.Chorus(DUSK.widen).start()
+  const back = new Tone.Volume(DUSK.makeup).connect(out)
+  top.chain(widen, back)
+  return {
+    input: top,
+    ready: Promise.resolve(),
+    duckAt: [],
+    duck() {},
+    dispose() {
+      for (const n of [top, widen, back]) n.dispose()
+    },
+  }
+}
+
+/**
+ * 앱이 지은 메인 루프: 원샷 하나를 마른 채 치니 날카롭고 음 사이가 뚝 끊겼다 — "케이팝빼고는 멜로디악기가 너무 촌스러운데" ([듣기129], 2026-12-29).
+ * 높은 소리를 깎고 좌우로 넓힌 뒤 점8분 메아리로 빈 곳을 잇는다. 사람이 만든 멜로디 음원(샘플팩 127곡)의 가운데값: 2kHz 위 트랩 -25 · R&B -43dB, 옆 소리 -4dB
+ */
+const TUNE_CUT: Record<string, number> = { trap: 2200, rnb: 1100, kpop: 2200, pop: 2000, house: 1800, reggaeton: 1800, afrobeats: 1800, rage: 2600, plugg: 2000, jersey: 2400 } // 레이지는 밝은 리드가 얼굴
+const TUNE = { widen: { ...WIDEN, wet: 0.5 }, echo: { feedback: 0.3, wet: 0.22 }, makeup: 1 } // 되돌리는 양은 세 곡에서 처리 전과 비교한 평균
+
+const isTune = (track: Track, project: Project) =>
+  !!track.sample && !!TUNE_CUT[project.band?.style ?? ''] && track.name.startsWith('Main Loop')
+
+function tuneFx(project: Project, out: Tone.ToneAudioNode): TrackFx {
+  const top = new Tone.Filter({ frequency: TUNE_CUT[project.band!.style], type: 'lowpass', rolloff: -12 })
+  const widen = new Tone.Chorus(TUNE.widen).start()
+  const echo = new Tone.PingPongDelay({ delayTime: (60 / project.tempo) * 0.75, maxDelay: 3, ...TUNE.echo })
+  const back = new Tone.Volume(TUNE.makeup).connect(out)
+  top.chain(widen, echo, back)
+  return {
+    input: top,
+    ready: Promise.resolve(),
+    duckAt: [],
+    duck() {},
+    dispose() {
+      for (const n of [top, widen, echo, back]) n.dispose()
+    },
+  }
+}
+
 /** 앰프 없이 녹음된 기타일 때만 (다른 소리 세트의 29 · 30번은 이미 찌그러진 녹음) */
 const ampOf = (track: Track) => (track.is_drum || track.audio || track.sample || currentSet().id !== 'hq' ? undefined : AMPS[gmProgramOf(track)])
 
@@ -119,7 +196,17 @@ function ampFx({ drive, makeup }: { drive: number; makeup: number }, out: Tone.T
 export function trackFx(track: Track, project: Project, out: Tone.ToneAudioNode): TrackFx | null {
   const amp = ampOf(track)
   if (amp) return ampFx(amp, out)
-  if (!enabled || !isPad(track)) return null
+  if (track.sample && track.program === DRIVEN_BASS.program && isBass(track)) return bassFx(out)
+  if (enabled && isDusk(track, project)) {
+    const dusk = duskFx(out)
+    const pad = isPad(track) ? padFx(project, dusk.input) : null // 패드는 제 처리(낮은 소리 깎기 · 잔향 · 킥에 눌리기)를 먼저 지난다
+    return pad ? { ...pad, dispose: () => (pad.dispose(), dusk.dispose()) } : dusk
+  }
+  if (enabled && isTune(track, project)) return tuneFx(project, out)
+  return enabled && isPad(track) ? padFx(project, out) : null
+}
+
+function padFx(project: Project, out: Tone.ToneAudioNode): TrackFx {
   const low = new Tone.Filter({ frequency: LOW_CUT_HZ, type: 'highpass', rolloff: -12 })
   const widen = new Tone.Chorus(WIDEN).start()
   const reverb = new Tone.Reverb(REVERB)

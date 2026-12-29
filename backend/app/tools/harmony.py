@@ -246,7 +246,7 @@ class SuggestChordsArgs(BaseModel):
     mood: list[Mood] | None = Field(default=None, min_length=1, max_length=3, description=(
         "사용자가 말한 분위기에 가까운 것. 주면 그 분위기의 곡들에 많이 나오는 진행을 후보로 준다. "
         "\"세련되게 · 재즈바처럼\"같이 여기 없는 느낌이거나 추천만 물으면 비워 둬"))
-    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb"] | None = Field(
+    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb", "drill", "melodic", "rage", "plugg", "jersey", "reggaeton", "afrobeats"] | None = Field(
         default=None, description="말한 장르 (arrange의 style과 같게)")
 
 
@@ -326,13 +326,17 @@ def _on_chord(project: Project, chords: list[ChordSpan]) -> float:
 def _learned(project: Project, args: SuggestChordsArgs, least: int = AT_LEAST) -> ToolResult | None:
     """분위기 · 장르에 맞는 진행 중 이 멜로디에 거의 그대로 깔리는 것. 하나도 없으면 None."""
     bpb = project.beats_per_bar
-    genre = GENRE.get(args.style or "", "")
+    drill = args.style == "drill"  # 자료에 없는 장르지만 제 틀(bII · V)이 있어야 드릴로 들린다
+    genre = "드릴" if drill else GENRE.get(args.style or "", "")
     plain = harmonize(project)
     key, floor = plain.key, _on_chord(project, plain.chords) - WORSE
     items: list[dict] = []
     spare: list[tuple[float, dict]] = []
     seen: set = set()
-    for name in ranked(key.mode, args.mood or [], args.style, f"{project.id}:{project.version}"):
+    names = ranked(key.mode, args.mood or [], args.style, f"{project.id}:{project.version}")
+    if drill:
+        names = Random(f"{project.id}:{project.version}").sample(GENRE_LOOPS["드릴"][key.mode], len(GENRE_LOOPS["드릴"][key.mode]))
+    for name in names:
         color = f"{genre}: {name}" if genre else name
         a = harmonize(project, key=key, color=color)
         real = [c for c in a.chords if c.root is not None]
@@ -343,7 +347,7 @@ def _learned(project: Project, args: SuggestChordsArgs, least: int = AT_LEAST) -
             continue
         seen |= {bars, turn(name)}
         minor = sum(c.end - c.start for c in real if family(c.quality) == "min") / sum(c.end - c.start for c in real)
-        item = {"color": color, "bars": bars, "단화음 비율": f"{minor:.0%}", "이 진행이 되풀이되는 곡": bank()[name]["songs"],
+        item = {"color": color, "bars": bars, "단화음 비율": f"{minor:.0%}", **({} if drill else {"이 진행이 되풀이되는 곡": bank()[name]["songs"]}),
                 "멜로디가 코드 음 위에 있는 비율": f"{on:.0%}", "reasons": _reasons(project, a.chords, bpb)}
         if on >= floor:
             items.append(item)
@@ -400,7 +404,7 @@ def plan_song(project: Project, style: str | None, mood: list[Mood] | None) -> P
     picks = sorted(picks, key=lambda c: -percent(c, "멜로디가 코드 음 위에 있는 비율"))
     fit = FIT if style in GENRE else FIT_OWN
     picks = [c for i, c in enumerate(picks) if percent(c, "멜로디가 코드 음 위에 있는 비율") >= best - (fit if i >= ENOUGH else 2 * fit)]  # 다섯까지는 조금 덜 맞아도
-    if "어두움" in (mood or []):  # 단화음이 많은 셋 가운데 하나
+    if "어두움" in (mood or []) and style != "drill":  # 드릴은 밝은 코드여도 드릴이다. 단화음이 많은 셋 가운데 하나
         picks = sorted(picks, key=lambda c: -percent(c, "단화음 비율"))[:3]
     color = Random(f"{project.id}:{project.version}:chords").choice(picks)["color"]
     return project.model_copy(update={"chord_plan": plain.chord_plan.model_copy(update={"color": color})})

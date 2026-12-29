@@ -263,7 +263,7 @@ def apply_progression(project: Project, base: list[ChordSpan], new: list[ChordSp
     """(새 프로젝트, 트랙 이름별 바뀐 음 수). 원래 project는 고치지 않는다."""
     segs = segments(base, new)
     melody = melody_ids(project)
-    harmonic = [t for t in project.tracks if not t.is_drum and t.notes and t.id not in melody]
+    harmonic = [t for t in project.tracks if t.tonal and t.id not in melody]
     bass = min(harmonic, key=lambda t: sum(n.pitch for n in t.notes) / len(t.notes)).id if len(harmonic) > 1 else None
     out = project.model_copy(deep=True)
     counts: dict[str, int] = {}

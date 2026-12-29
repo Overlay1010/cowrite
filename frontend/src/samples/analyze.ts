@@ -5,7 +5,7 @@
 // 이름으로 모르는 것만 소리 모양으로 정한다. 음 높이는 이름의 음 이름(C, F# …)을 믿고 옥타브는 소리에서 찾는다 —
 // 옥타브 숫자는 DAW마다 달라서(Ableton · Logic은 가운데 C = C3, FL은 C5) 이름만으로는 한 옥타브씩 틀린다.
 
-export type SampleKind = 'bass' | 'keys' | 'pluck' | 'pad' | 'lead' | 'bell' | 'chord' | 'loop' | 'drum' | 'other'
+export type SampleKind = 'bass' | 'keys' | 'pluck' | 'pad' | 'lead' | 'bell' | 'chord' | 'loop' | 'drum' | 'phrase' | 'other'
 
 /** 드럼 원샷의 역할 (backend app/tools/drums.py ROLES와 같은 이름 + 퍼커션) */
 export type DrumRole = 'kick' | 'snare' | 'clap' | 'hat' | 'openhat' | 'tom' | 'crash' | 'ride' | 'perc'
@@ -44,6 +44,16 @@ export interface Hit {
   fade: number
 }
 
+/** notes: [네 마디 안 16분 칸, 누르는 칸, 음] */
+export interface Phrase {
+  tempo: number | null
+  tonic: number
+  mode: string
+  notes: [number, number, number][]
+  /** 같은 사람이 멜로디 밑에서 친 화음 · 왼손. 두 손 건반이 옮겨 친다 */
+  under?: [number, number, number, number][]
+}
+
 export interface SampleMeta {
   id: string
   name: string
@@ -51,6 +61,10 @@ export interface SampleMeta {
   kind: SampleKind
   /** 녹음된 음 (MIDI). 음 높이가 없는 소리면 null */
   root: number | null
+  /** 기준음에서 어긋난 정도(센트). 재생할 때 바로잡는다 */
+  tune?: number
+  /** 구간을 넘길 때 쓰는 소리: rise = 커지다 뚝 끊김, hit = 쿵 하고 꺼짐 */
+  fx?: 'rise' | 'hit' | null
   /** 들리는 길이(초): 가장 큰 곳보다 40dB 작아질 때까지 */
   length: number
   /** 1초 뒤에도 크게(-6dB 안쪽) 남아 있음 — 패드처럼 길게 끌 수 있는 소리 */
@@ -71,6 +85,8 @@ export interface SampleMeta {
   v: number
   /** 루프만: 녹음된 리듬 (치는 자리 · 세기 · 열림). 하이햇 트랙으로 옮길 때 쓴다 (backend groove_from_loop) */
   groove?: Groove | null
+  /** 멜로디 미디만: 네 마디 멜로디. 앱이 메인 루프로 쓴다 (backend app/models/phrase.py) */
+  phrase?: Phrase | null
   /** 기준음 · 종류를 어디서 알았는지 (화면 표시 · 사용자가 고쳤는지) */
   rootFrom: 'name' | 'audio' | 'user' | null
   kindFrom: 'name' | 'audio' | 'user'
@@ -78,7 +94,7 @@ export interface SampleMeta {
 
 export const KIND_NAMES: Record<SampleKind, string> = {
   bass: '베이스', keys: '건반', pluck: '플럭', pad: '패드', lead: '리드', bell: '벨',
-  chord: '코드 원샷', loop: '루프', drum: '드럼', other: '기타 소리',
+  chord: '코드 원샷', loop: '루프', drum: '드럼', phrase: '멜로디 미디', other: '기타 소리',
 }
 
 export const DRUM_ROLE_NAMES: Record<DrumRole, string> = {
@@ -89,10 +105,10 @@ export const DRUM_ROLE_NAMES: Record<DrumRole, string> = {
 export const PLAYABLE: SampleKind[] = ['bass', 'keys', 'pluck', 'pad', 'lead', 'bell']
 
 /** 분석 규칙을 바꾸면 올린다 → 이미 넣은 샘플도 다음에 열 때 다시 분석 (2: 드럼 역할 · 최대 크기, 3: 루프를 드럼보다 먼저) */
-export const ANALYSIS_VERSION = 11 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브, 10: 소리 지문(finger) · 이름 없는 패드를 루프로 읽던 것, 11: 드럼의 특징(hit)
+export const ANALYSIS_VERSION = 13 // 4: 루프의 리듬(groove), 5: 1마디짜리 짧은 루프도 루프로, 6: 드럼 루프에서 하이햇만 · 자르는 자리 따로, 7: 킥과 같이 친 하이햇도, 8: 소리별로 나뉜 드럼 루프(role · set), 9: 소리 성격(tone) · 틀린 옥타브, 10: 소리 지문(finger) · 이름 없는 패드를 루프로 읽던 것, 11: 드럼의 특징(hit), 12: 어긋난 음정(tune), 13: 구간을 넘기는 소리(fx)
 
 /** 다시 분석해야 하는가. 8 다음은 연주하는 소리와 드럼에만 더한 것이라 루프(대부분)는 다시 읽지 않는다 */
-export const isStale = (m: SampleMeta) => m.v !== ANALYSIS_VERSION && !(m.v >= 8 && m.kind === 'loop' && m.kindFrom !== 'audio')
+export const isStale = (m: SampleMeta) => m.kind !== 'phrase' && m.v !== ANALYSIS_VERSION && !(m.v >= 8 && m.kind === 'loop' && m.kindFrom !== 'audio' && (m.v >= 13 || m.length > FX_LONGEST))
 
 /** 루프에 녹음된 리듬 — 격자에 맞추지 않은 그대로.
  * hits: 하이햇 타격 [루프 안 박, 세기 1~127, 열림(오래 울림) 1 · 아님 0]. cuts: 모든 타격의 박 (오디오로 깔 때 자르는 자리) */
@@ -698,6 +714,46 @@ function steady(x: Float32Array, rate: number, root: number, audible: number): b
   return same >= 0.8 * read
 }
 
+const FX_LONGEST = 9 // 초
+const IMPACT = /impact|\bboom\b|임팩트/i
+
+/** 구간을 넘기는 소리인가. 커지는 소리는 크기 모양만으로 찾는다 (샘플팩에서 이름이 그런 44개 중 37개, 그 밖에 뽑힌 6개도 거꾸로 돌린 소리).
+ * 쿵 소리는 모양이 스톰프 킥과 같아서 이름도 본다 */
+function fxOf(env: Float32Array, name: string): 'rise' | 'hit' | null {
+  const top = env.reduce((m, v) => Math.max(m, v), 0)
+  const from = env.findIndex((v) => v > 0.02 * top)
+  let to = env.length - 1
+  while (to > from && env[to] < 0.02 * top) to--
+  const size = to - from + 1
+  const length = size * FRAME_S
+  const loud = [0, 1, 2, 3].map((q) => {
+    const part = env.subarray(from + Math.floor((size * q) / 4), from + Math.floor((size * (q + 1)) / 4))
+    return Math.sqrt(part.reduce((s, v) => s + v * v, 0) / Math.max(1, part.length))
+  })
+  const climbs = loud[0] <= loud[1] * 1.15 && loud[1] <= loud[2] * 1.15
+  if (length >= 1.2 && length <= FX_LONGEST && loud[0] < 0.5 * loud[3] && climbs && loud[3] > 0.8 * loud[2]) return 'rise'
+  const fades = loud[0] > loud[1] && loud[1] >= loud[2] && loud[2] >= loud[3]
+  return IMPACT.test(name) && length >= 0.8 && length <= FX_LONGEST && fades && loud[2] < 0.35 * loud[0] ? 'hit' : null
+}
+
+/** 기준음에서 몇 센트 어긋났나: 앞쪽 배음들이 몰린 곳으로 재고, 파형으로 읽은 음(heard)과 맞을 때만 믿는다 — 여러 겹을 살짝 어긋나게 쌓은 신스는 재는 법마다 답이 다르다 */
+function tuneOf(x: Float32Array, rate: number, peakAt: number, root: number, heard: number): number {
+  const n = 65536
+  const p = power(x, peakAt, n)
+  const f0 = 440 * 2 ** ((root - 69) / 12)
+  let sum = 1e-12
+  let off = 0
+  for (let h = 1; h <= 6; h++) {
+    if (f0 * h < 120 || (h > 4 && f0 >= 60)) continue
+    for (let i = Math.ceil((f0 * h * 2 ** (-0.6 / 12) * n) / rate); i <= (f0 * h * 2 ** (0.6 / 12) * n) / rate; i++) {
+      sum += p[i]
+      off += p[i] * 1200 * Math.log2((i * rate) / n / (f0 * h))
+    }
+  }
+  const cents = off / sum
+  return Math.abs(cents) > 8 && Math.abs(cents - heard) <= 15 ? Math.round(cents) : 0
+}
+
 /** 샘플 하나 분석. data는 모노(채널 평균), side는 (왼쪽 - 오른쪽) / 2 — 모노 파일이면 null */
 export function analyze(id: string, file: string, folder: string, data: Float32Array, rate: number, side: Float32Array | null = null): SampleMeta {
   const name = file.replace(/\.[a-z0-9]+$/i, '').slice(0, 120)
@@ -748,6 +804,8 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
     rootFrom = 'audio'
   }
   if (root !== null) root = settleOctave(data, rate, peakAt, root)
+  // 반음 단위로만 맞췄더니 29센트 낮게 녹음된 벨이 그대로 어긋나게 울렸다: "벨소리가 전혀안맞아" ([듣기127])
+  const tune = root !== null && heard !== null ? tuneOf(data, rate, peakAt, root, ((((heard - root) % 12) + 18) % 12 - 6) * 100) : 0
 
   // 파일 이름이 폴더보다 구체적이다 ("One Shots" 폴더 안의 "Melody Loop"는 루프)
   let kind = kindFromName(name) ?? kindFromName(folder)
@@ -771,10 +829,15 @@ export function analyze(id: string, file: string, folder: string, data: Float32A
     else if (brightness > 0.65 && length > 1.5) kind = 'bell'
     else kind = 'keys'
   }
+  const fx = kind === 'bass' || kind === 'drum' ? null : fxOf(env, name)
+  if (fx === 'rise' && root === null && named) {
+    root = 60 + named.pc // 옥타브는 몰라도 된다: 조에 맞춰 옮길 때는 음 이름만 쓴다
+    rootFrom = 'name'
+  }
   const hit = kind === 'drum' ? hitOf(data, rate) : null
   const drum = hit && (drumFromName(name) ?? drumFromName(folder) ?? drumFromSound(hit))
   const read = kind === 'loop' ? grooveOf(data, rate, name) : null
   const groove = read ? { ...read, genre: genreOf(`${folder}/${name}`) } : null
   const tone = root !== null && PLAYABLE.includes(kind) ? toneOf(data, side, rate, root) : null
-  return { ...base, kind, kindFrom, root, rootFrom, length: round(length), sustained, brightness, tone, gain, hit, drum, groove }
+  return { ...base, kind, kindFrom, root, tune, rootFrom, length: round(length), sustained, brightness, tone, gain, hit, drum, fx, groove }
 }

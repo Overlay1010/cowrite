@@ -399,10 +399,17 @@ def decide_key(hist: list[float], spans: list["ChordSpan"]) -> KeyInfo:
         cands.append((_corr(rotated, KK_MINOR), tonic, "minor"))
     cands.sort(reverse=True)
     ranked = sorted(((kk + 0.6 * chord_fit(spans, t, m), t, m) for kk, t, m in cands[:6]), reverse=True)
+    # F – B♭m을 F장조(I – iv)로 읽어 B♭단조 벌스에 F장조 후렴을 붙였다 (2026-12-29). IV · V 없이 iv만 있으면 단조의 V – i로
+    _, t, m = ranked[0]
+    heard = {((c.root - t) % 12, family(c.quality)) for c in spans if c.root is not None}
+    if m == "major" and (5, "min") in heard and not {(5, "maj"), (7, "maj")} & heard:
+        ranked.sort(key=lambda x: x[1:] == ((t + 5) % 12, "minor"), reverse=True)
+        if ranked[0][2] == "major":
+            ranked.insert(0, (ranked[0][0], (t + 5) % 12, "minor"))
     best, second = ranked[0], ranked[1]
     name = _key_name(best[1], best[2])
     alts = [_key_name(t, m) for _, t, m in ranked[1:3]]
-    return KeyInfo(best[1], best[2], name, round(best[0] - second[0], 3), alts)
+    return KeyInfo(best[1], best[2], name, round(max(0.0, best[0] - second[0]), 3), alts)
 
 
 # ---------- 분석 ----------
@@ -485,7 +492,7 @@ def melody_ids(project: Project) -> set[str]:
 
     베이스 악기(GM 32~39) 트랙은 멜로디로 보지 않는다: 베이스를 하나 더 깔면 원래 베이스가 가장 낮은 트랙이 아니게 되어
     한 줄 순차 진행이라 멜로디로 읽혔다 (lofi_groove에 베이스를 깔고 패드를 깔면 패드가 원래 베이스 높이로 내려옴)."""
-    pitched = [t for t in project.tracks if not t.is_drum and t.notes]
+    pitched = [t for t in project.tracks if t.tonal]
     lowest = min(pitched, key=lambda t: sum(n.pitch for n in t.notes) / len(t.notes)).id if pitched else None
     return {t.id for t in pitched if (t.use == "tune" if t.use else not 32 <= heard_program(t) <= 39 and _is_melody(t, lowest))}
 
@@ -510,7 +517,7 @@ def top_line(track: Track) -> set[int]:
 
 
 def _tones(project: Project) -> list[Tone]:
-    pitched = [t for t in project.tracks if not t.is_drum and t.notes]
+    pitched = [t for t in project.tracks if t.tonal]
     melody = melody_ids(project)
     out: list[Tone] = []
     for i, t in enumerate(pitched):

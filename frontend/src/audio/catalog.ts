@@ -197,11 +197,13 @@ const PITCH_TWEAK: Record<number, [rate: number, gain: number]> = {
   35: [0.95, 1], 37: [1.1, 0.6], 40: [1.05, 1], 44: [0.9, 0.9], 52: [0.9, 1], 55: [1.15, 0.8], 57: [1.05, 1], 53: [1.2, 1], 59: [0.95, 1],
 }
 export const DRUM_DEFAULT: DrumSample = ['drum_cymbal_closed', 1] // 역할이 없는 번호 (탬버린 · 카우벨 등)
+/** 퍼커션 칸에 내 샘플이 없을 때: 높은 탐을 더 올려 콩가처럼. 크기는 instruments.ts PERC_DB(-9)에 맞춘 값 */
+const CONGA: DrumSample = ['drum_tom_hi_hard', 1.6, 0.33]
 
 export function drumSample(program: number, pitch: number, picked: Record<string, string>): DrumSample {
   const id = drumSoundOf(program, pitch, picked)
   const sound = id ? DRUM_SOUNDS[id] : undefined
-  if (!sound) return DRUM_DEFAULT
+  if (!sound) return pitch === 63 ? CONGA : DRUM_DEFAULT
   if (sound.role === 'tom') {
     const set = sound.sample as DrumSample[]
     return set[Math.max(0, TOMS.indexOf(pitch))]

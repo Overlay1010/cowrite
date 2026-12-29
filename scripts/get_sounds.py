@@ -1,9 +1,9 @@
-"""앱 기본 소리를 채운다: 드럼 44개(frontend/public/samples/drums)와 원샷 6개(frontend/public/samples/oneshots).
+"""앱 기본 소리를 채운다: 드럼 44개(frontend/public/samples/drums)와 원샷 8개(frontend/public/samples/oneshots).
 소리 파일은 저장소에 올리지 않는다 (2026-12-26). 이미 있는 파일은 그대로 둔다. 신스 패드는 받지 않고 앱이 주소에서 바로 읽는다(scripts/hq_soundset.py).
 
 - 드럼 42개: Sonic Pi(CC0). 클랩 둘은 직접 합성(저작권 없음): 잡음을 손뼉처럼 10ms 남짓 간격으로 서너 번 터뜨리고 짧은 꼬리를 붙인다.
   Sonic Pi 샘플에는 클랩이 없어 손가락 스냅(perc_snap)을 클랩이라고 써 왔다 — "애초에 스냅이 나오는게 말이안되잖아" (2026-12-23).
-- 808 · 플럭: 직접 합성. 배음 비율과 줄어드는 시간은 귀로 통과한 샘플들을 재서 맞췄다 (docs/devlog.md).
+- 808 · 플럭 · 커지는 잡음 · 쿵: 직접 합성. 배음 비율과 줄어드는 시간은 귀로 통과한 샘플들을 재서 맞췄다 (docs/devlog.md).
 - 보컬 원샷 셋 · 거꾸로 커지는 보컬: Freesound 817609 "Beautiful Soul Woman Vocal Shots"(CVLTIV8R, CC0)에서 높이가 고른 곳을 자른 것.
   Freesound는 로그인해야 받을 수 있어, 네 토막으로 나눠 다시 올린 CC0 저장소(XSXB-Band-Samples)에서 받는다.
 실행: backend\\compose_venv\\Scripts\\python scripts\\get_sounds.py
@@ -89,6 +89,24 @@ def vocal(shot: int, start: float, end: float, heard: float, root: int) -> np.nd
     return np.stack([np.interp(at, np.arange(len(x)), c) for c in x.T], axis=1)
 
 
+def riser() -> np.ndarray:
+    """잡음이 3초 동안 커지면서 밝아지다 뚝 끊긴다 (구간을 넘기는 소리)."""
+    t, r = np.arange(SR * 3) / SR, np.random.default_rng(11)
+    x = np.zeros((len(t), 2))
+    for i, low in enumerate(np.geomspace(300, 8000, 10)):  # 대역마다 차례로 들어온다
+        noise = np.stack([band(r.standard_normal(len(t)), low, low * 1.5, 2) for _ in range(2)], axis=1)
+        x += noise * (np.clip((t - i * .2) / (3 - i * .2), 0, 1) ** 2)[:, None]
+    return _finish(x, 0.02, 0.2)
+
+
+def impact() -> np.ndarray:
+    """90Hz에서 38Hz로 떨어지는 낮은 소리에 짧은 잡음을 얹은 쿵."""
+    t, r = np.arange(round(SR * 2.5)) / SR, np.random.default_rng(12)
+    low = np.sin(2 * np.pi * np.cumsum(38 + 52 * np.exp(-t / .09)) / SR) * np.exp(-t / .7)
+    air = np.stack([band(r.standard_normal(len(t)), 200, 3500, 2) for _ in range(2)], axis=1) * np.exp(-t / .35)[:, None]
+    return _finish(low[:, None] + .5 * air / np.abs(air).max(), 0.3)
+
+
 def vocal_reverse() -> np.ndarray:
     """짧은 토막에 3초 울림을 걸고 거꾸로 돌린다 — 조용히 시작해 끝에서 가장 커진다."""
     x, t = vocal(4, 0.24, 0.5, 58.3, 58), np.arange(SR * 3) / SR
@@ -105,6 +123,8 @@ ONESHOTS = {
     "vocal_2": lambda: _finish(vocal(2, 0.7, 1.66, 64.9, 65), 0.15, 0.015),
     "vocal_3": lambda: _finish(vocal(3, 0, 0.56, 71.5, 71), 0.12),
     "vocal_reverse": vocal_reverse,
+    "riser": riser,
+    "impact": impact,
 }
 
 

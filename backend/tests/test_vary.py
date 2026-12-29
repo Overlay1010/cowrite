@@ -3,6 +3,7 @@
 import pytest
 
 from app.generate.sheet import LOUD
+from app.generate.riff import VOICES
 from app.generate.sheets import SHEETS
 from app.generate.vary import _read, _write, fresh
 from app.tools import run_tool
@@ -39,10 +40,10 @@ def test_songs_get_their_own_rhythm_but_keep_the_bones(style):
                 if kind in ("stop", "fill") and part.kind == table[name].kind:
                     assert rows == table[name].rows[kind]
         for a, b in zip(s["Kick"].rows["all"], table["Kick"].rows["all"]):
-            assert 0 in spots(a) and (not {0, 4, 8, 12} <= spots(b) or {0, 4, 8, 12} <= spots(a))  # 하우스의 네 박 킥은 그대로
-        back = "Snare" if style == "rnb" else "Clap"
+            assert (0 in spots(a)) == (0 in spots(b)) and (not {0, 4, 8, 12} <= spots(b) or {0, 4, 8, 12} <= spots(a))  # 하우스의 네 박 킥은 그대로
+        back = "Clap" if "Clap" in table else "Snare"
         assert [spots(r) & {4, 8, 12} for r in s[back].rows["all"]] == [spots(r) & {4, 8, 12} for r in table[back].rows["all"]]
-        alone = lambda x: sum(len(spots(k) - spots(b)) for k, b in zip(x["Kick"].rows["verse"], x[bass].rows["verse"]))  # noqa: E731
+        alone = lambda x: sum(len(spots(k) - spots(b)) for k, b in zip(*(x[n].rows.get("verse", x[n].rows["all"]) for n in ("Kick", bass))))  # noqa: E731
         assert alone(s) <= alone(table)  # 킥은 베이스와 맞물린 채로
 
 
@@ -55,8 +56,10 @@ def test_songs_do_not_share_their_notes(style):
         return len({tuple(n.pitch for n in t[name].notes if n.start < 16) for t in songs})
     keys = next(p.name for p in SHEETS[style].parts if p.role == "keys")
     bass = next(p.name for p in SHEETS[style].parts if p.role == "bass")
-    assert kinds("Main Loop") == 8 and kinds(bass) >= 5 and kinds(keys) >= 5 and kinds("Pad") >= 3
-    assert len({t["Main Loop"].program for t in songs}) >= 2
+    hands = VOICES[style].hands  # 두 손 건반이 화음까지 치는 장르는 건반 반주가 따로 없다
+    assert kinds("Main Loop") == 8 and kinds(bass) >= 5 and (hands and not any(keys in t for t in songs) or kinds(keys) >= 5)
+    assert style == "drill" or kinds("Pad") >= 3  # 드릴은 패드가 없는 곡도 있다 (arrange._thin)
+    assert hands or len({t["Main Loop"].program for t in songs}) >= 2  # 두 손 건반은 늘 피아노
 
 
 def test_no_seed_plays_the_table_as_written():

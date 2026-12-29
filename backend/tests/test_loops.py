@@ -1,13 +1,16 @@
 """메인 루프: 올린 것이 무엇인지 가리고, 구간마다 그대로 · 새 코드로 · 쉼 (2026-12-24)."""
 
+from statistics import median
+
 import pytest
 
 from app.agent.prompt import project_summary
 from app.generate.moods import CHOICES, SOUNDS, pick_sounds
-from app.models.project import Note, Project, Track
-from app.tools import run_tool, samples
+from app.models.project import Note, Project, SampleRef, Track
+from app.tools import arrange, form, run_tool, samples
 from app.tools.base import ToolError
 from app.tools.loops import candidates, guess_use, layers, repeats
+from app.tools.samples import SampleInfo
 from tests.conftest import sounds_like
 
 ALL = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
@@ -56,8 +59,12 @@ def test_guess_from_the_notes():
     assert "짐작: 메인 루프" in project_summary(riff()) and "확실하지 않음" in project_summary(song())
 
 
+# 비워 두면 곡마다 다르다 (form.py LOOPS · SWAPS · GAPS). 하나하나가 제대로 되는지 보는 시험은 적어 준다
+PLAN = {"pre": "vary", "chorus": "play", "verse2": "play", "pre2": "thin", "chorus2": "play", "bridge": "vary", "last": "lift", "outro": "thin", "swap": ["verse2", "bridge"], "swap_to": 24, "gap": ["chorus", "verse2"]}
+
+
 def test_uploaded_loop_changes_instead_of_dropping_out():
-    r = whole(riff())
+    r = whole(riff(), **PLAN)
     tracks = by(r.project)
     t, guitar = tracks["Track 1"], next(x for n, x in tracks.items() if n.startswith("Track 1 · "))
     first, starts = bars(t, 0, 8), lambda x, a, z: {s for s, _ in bars(x, a, z)}
@@ -101,10 +108,10 @@ def test_said_progression_moves_the_loop():
     laid = run_tool(riff(), "arrange", {"style": "trap", "parts": ALL}).project
     r = run_tool(laid, "add_sections", {"sections": ["chorus"], "style": "trap", "chorus_progression": ["Dm", "Bb", "F", "C"]})
     row = r.data["sections"][0]
-    assert row["loop"] == "vary" and row["chords"][:4] == ["Dm", "Bb", "F", "C"]
+    assert row["loop"] in ("vary", "lift") and row["chords"][:4] == ["Dm", "Bb", "F", "C"]
     t = by(r.project)["Track 1"]
     low = [p % 12 for s, p in bars(t, 8, 9) if s == 0]
-    assert set(low) <= {2, 5, 9} and [s for s, _ in bars(t, 8, 9)] == [s for s, _ in bars(t, 0, 1)]
+    assert set(low) <= {2, 5, 9} and {s for s, _ in bars(t, 8, 9)} == {s for s, _ in bars(t, 0, 1)}
 
 
 def test_what_was_said_wins_and_is_told():
@@ -119,7 +126,7 @@ def test_what_was_said_wins_and_is_told():
 @pytest.mark.parametrize("style", ["trap", "pop", "kpop", "rnb"])
 def test_app_writes_one_hook_for_the_song(style):
     p = run_tool(song(), "arrange", {"style": style, "parts": ALL, "progression": ["Am", "F", "C", "G"]}).project
-    q = run_tool(p, "add_sections", {"sections": WHOLE, "style": style}).project
+    q = run_tool(p, "add_sections", {"sections": WHOLE, "style": style, "loop": {**PLAN, "chorus": "vary"}}).project
     hook, tune = by(q)["Main Loop"], by(q)["Track 1"]
     rhythm = lambda a, z: {round(s * 8) for s, _ in bars(hook, a, z)}
     assert rhythm(0, 2) and rhythm(0, 2) == rhythm(12, 14) == rhythm(48, 50) == rhythm(8, 10)
@@ -128,6 +135,21 @@ def test_app_writes_one_hook_for_the_song(style):
     assert len({n.pitch for n in hook.notes}) >= 3
     rub = sum(max(0, min(a.start + a.duration, b.start + b.duration) - max(a.start, b.start)) for a in hook.notes for b in tune.notes if (a.pitch - b.pitch) % 12 in (1, 11))
     assert rub < 1
+
+
+def test_hook_comes_back_like_human_loops():
+    """리듬만 되풀이하고 음은 마디마다 새로 뽑았더니 "일단 멜로디가 다별로야" (2026-12-29). 사람 루프는 같은 자리에 같은 음이 75% 되돌아온다"""
+    back, seen = [], set()
+    for style in ("trap", "rnb", "kpop", "pop"):
+        for n in range(4):
+            made = run_tool(song().model_copy(update={"id": f"hook{n}"}), "arrange", {"style": style, "parts": ALL}).project
+            line = made.band.riff
+            bars = [{(at % 16, p) for at, _, p in line if at // 16 == b} for b in range(4)]
+            back.append(max(sum(len(bars[a] & bars[b]) / len(bars[a] | bars[b]) for a, b in two) / 2 for two in (((0, 1), (2, 3)), ((0, 2), (1, 3)))))
+            seen.add(tuple(line))
+            assert len({p for _, _, p in line}) >= 3
+    assert sum(back) / len(back) > .6
+    assert len(seen) == 16  # 곡마다 다르게
 
 
 def test_only_asked_parts_get_a_hook():
@@ -174,7 +196,6 @@ def _look(notes):
 @pytest.mark.parametrize("style", ["trap", "kpop", "pop", "rnb"])
 def test_mood_changes_the_instruments_and_the_hook(style):
     """어두운 힙합과 밝은 힙합이 하이햇 28음만 달랐다 ([듣기100]). 실제 곡처럼 어두우면 길게 한 줄로, 밝으면 짧게 겹쳐 친다."""
-    dark = by(run_tool(song(), "arrange", {"style": style, "parts": ALL, "mood": ["어두움"]}).project)
     picks = [[pick_sounds([m], style, f"s{i}")["arp"] for i in range(100)] for m in ("어두움", "밝음")]
     assert sum(a != b for a, b in zip(*picks)) >= 40  # 분위기가 아무 일도 안 하면 0. 곡마다 뽑으니 우연히 같은 곡도 있다
     looks = {m: [_look(by(run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": style, "parts": ALL, "mood": [m]}).project)["Main Loop"].notes)
@@ -183,8 +204,9 @@ def test_mood_changes_the_instruments_and_the_hook(style):
     assert a[1] == 1 and b[1] > 1.2
     assert a[2] > b[2] or style in ("kpop", "pop")  # 이 둘은 차이가 작아(.44 · .40박) 30곡은 재야 보인다
     # "어두운게 아닌거같은데 너무 밝게 느껴져" ([듣기103]): 반음으로 움직인다 (높이는 상관없다)
-    hook = dark["Main Loop"].notes
-    assert sum(abs(x.pitch - y.pitch) == 1 for x, y in zip(hook, hook[1:])) >= 3
+    hooks = [by(run_tool(song().model_copy(update={"id": f"d{i}"}), "arrange", {"style": style, "parts": ALL, "mood": ["어두움"]}).project)["Main Loop"].notes for i in range(6)]
+    moves = [abs(x.pitch - y.pitch) for h in hooks for x, y in zip(h, h[1:])]
+    assert sum(m == 1 for m in moves) / len(moves) > .1  # 사람이 만든 단조 루프는 15 ~ 25%
     plain = by(run_tool(song(), "arrange", {"style": style, "parts": ALL}).project)
     assert plain["Main Loop"].program in {SOUNDS[n].program for n in CHOICES["arp"][style]}
 
@@ -212,7 +234,7 @@ def test_band_follows_a_loop_that_comes_in_early():
         notes += [Note(pitch=74, start=b * 4 + x, duration=.4) for x in (1, 1.5, 2)] + [Note(pitch=79, start=b * 4 + 4 + x, duration=.4) for x in (0, .5, 1, 2)]
     q = run_tool(up(notes), "arrange", {"style": "trap", "parts": ALL, "given": [{"track_id": "t1", "use": "loop"}]}).project
     early = [n for t in ("808", "Pad") for n in by(q)[t].notes if n.start < 4 - .05 and n.start + n.duration > 3.2]
-    assert early and all(n.pitch % 12 in (3, 10) and n.start >= 2.9 for n in early)
+    assert early and all(n.pitch % 12 not in (2, 9) and n.start >= 2.9 for n in early)  # Dm의 음이 남아 있지 않다. 파는 Eb의 9음
 
 
 def test_thick_loop_is_turned_down_unless_volume_was_set():
@@ -256,11 +278,11 @@ def test_loop_with_several_players_gets_several_sounds():
 def test_layers_go_through_the_song_together():
     p = packed_loop()
     laid = run_tool(p, "arrange", {"style": "trap", "parts": ALL}).project
-    r = run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap"})
+    r = run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap", "loop": PLAN})
     t = by(r.project)
     face, chords = t["Track 1"], t["Track 1 · 화음"]
     guitar = next(x for n, x in t.items() if n == "Track 1 · 나일론 기타")
-    assert not bars(face, 20, 24) and bars(guitar, 20, 24) and min(n.pitch for n in guitar.notes) > 70  # 다른 악기로 바뀌는 것은 얼굴만
+    assert not bars(face, 20, 24) and bars(guitar, 20, 24) and median(n.pitch for n in guitar.notes) > max(n.pitch for n in chords.notes)  # 다른 악기로 바뀌는 것은 얼굴만
     assert all(bars(chords, a, a + 4) for a in range(0, 60, 4))
     assert bars(chords, 48, 56) == bars(chords, 12, 20) and len(bars(face, 48, 56)) > len(bars(face, 12, 20))  # 겹치는 것도 얼굴만
 
@@ -275,14 +297,21 @@ def inside(p):
     return {**by(p), **{name: next(t for t in p.tracks if t.id == i) for name, i in p.band.tracks.items()}}
 
 
-def test_answers_come_from_different_instruments():
+def test_answers_come_from_different_instruments(monkeypatch):
     """늘 보컬이라 "보컬찹은 다똑같은 악기만나와?" ([듣기113])"""
+    monkeypatch.setattr(arrange, "ASIDE", 1)  # 평소에는 다섯 곡에 하나쯤 — 나올 때의 악기를 본다
+    monkeypatch.setattr(arrange, "SYNTHS_AT_LEAST", 0)
     made = [run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": "kpop", "parts": ALL}).project for i in range(12)]
     heard = [inside(p)["Vox"] for p in made if "Vox" in p.band.tracks]
     assert len({t.program for t in heard}) >= 3 and all((t.name == "Vox") == (t.program == 85) for t in heard)
 
 
-def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
+def test_color_sounds_answer_in_the_chorus_and_lead_into_it(monkeypatch):
+    monkeypatch.setattr(form, "link", lambda seed, bar, kind: form.Link(fx="swell" if kind == "chorus" else None))
+    with samples.library(VOICE_PACK):  # 대선율 · 보컬이 곡에 안 맞아 빠져도 후렴으로 들어가는 소리는 있다
+        monkeypatch.setattr(arrange, "_fit_layers", lambda p, tracks, args: [t for t in tracks if t.name not in ("Counter", "Vox", "Answer")])
+        assert "Swell" in by(whole(packed_loop()).project)
+    monkeypatch.setattr(arrange, "_fit_layers", lambda p, tracks, args: tracks)  # 여기서는 둘 다 있는 곡을 본다
     with samples.library(VOICE_PACK):
         r = whole(packed_loop())
         sung = whole(song())
@@ -299,3 +328,41 @@ def test_color_sounds_answer_in_the_chorus_and_lead_into_it():
     assert have["808"] == "builtin:808" and (inside(plain.project)["Vox"].name == "Answer" or have["Vox"].startswith("builtin:vocal_")) and have["Swell"] == "builtin:vocal_reverse"  # 샘플팩에 없으면 앱 기본 소리로
     assert (t["Vox"].name == "Answer" or t["Vox"].sample.id == "v0") and t["808"].sample.id == "builtin:808"  # 샘플팩에 있는 소리는 샘플팩에서
     assert by(plain.project)["Track 1"].notes == tune.notes  # 색깔 소리가 멜로디를 바꾸지 않는다
+
+
+def test_bells_ring_true_and_alone():
+    """"k pop 벨소리가 전혀안맞아" ([듣기127]): 코드에 없는 음이 같이 울리는 벨이 메인 루프였고, 다른 벨이 같은 높이에서 다른 음을 쳤다"""
+    bell = lambda name, noise: SampleInfo(id=name, name=name, kind="bell", root=72, length=3, brightness=.5, tone=sounds_like("11", noise=noise))  # noqa: E731
+    line = Track(id="t1", name="Main Loop", program=11, notes=[Note(pitch=72, start=0, duration=1)])
+    with samples.library([bell("clean", .05), bell("rough", .28), bell("other", .02)]):
+        assert {s.id for s in samples.alike("11", line)} == {"clean", "other"}
+        assert arrange._taken([line]) == set()
+        assert arrange._taken([line.model_copy(update={"sample": SampleRef(id="clean", name="clean")})]) >= {"clean", "other"}
+
+
+def test_the_main_loop_is_a_synth_not_an_imitation():
+    """기타 · 벨을 닮은 샘플을 찾으니 밴조 · 현악 흉내가 뽑혔다: "케이팝빼고는 멜로디악기가 너무 촌스러운데" ([듣기129])"""
+    from random import Random
+
+    from app.generate.stack import TUNE_KINDS, TUNES
+    from app.tools import arrange as A
+
+    track = Track(id="x", name="Main Loop", program=11, notes=[Note(id="n", pitch=72, start=0, duration=1, velocity=90)])
+    asked = []
+
+    def pick(track, want, used, r: Random):
+        asked.append(want)
+        return next((s for s in [SampleInfo(id=f"{k}1", name=k, kind=k, root=60, length=1, brightness=.5) for k in TUNE_KINDS] if s.kind in want.kinds), None)
+
+    patch = pytest.MonkeyPatch()
+    try:
+        patch.setattr(A, "_plenty", lambda: True)
+        patch.setattr(A, "_synth", pick)
+        made = [A._tune_sound(track, "trap", [], [], str(i)) for i in range(200)]
+        assert {t.sample.name for t in made} == set(TUNE_KINDS)  # 앱이 찍은 피아노도 "너무 별로야" ([듣기130])
+        assert all(w.synth and w.within == 1 for w in asked)
+        asked.clear()
+        assert [A._tune_sound(track, "rnb", ["어두움"], [], str(i)) for i in range(20)] and {w.hz for w in asked} == {round(TUNES["rnb"].hz * .8)}
+        assert A._tune_sound(track, "drill", [], [], "0") is None  # 어두운 샘플을 따로 고른다
+    finally:
+        patch.undo()

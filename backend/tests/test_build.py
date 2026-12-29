@@ -44,7 +44,7 @@ def test_levels_follow_the_chorus_the_song_already_has():
     assert levels(p, 24) == [1] * 8 + [2] * 4 + [3] * 4 + [1] * 8
 
 
-@pytest.mark.parametrize("style", [None, "house", "lofi", "boombap"])
+@pytest.mark.parametrize("style", [None, "lofi", "soul"])
 def test_long_songs_build_up_by_themselves(style):
     res = arrange(song(32), ArrangeArgs(parts=ALL, style=style))
     energy = bar_energy(res.project, 32)
@@ -58,7 +58,7 @@ def test_long_songs_build_up_by_themselves(style):
     assert loud[0] < loud[1] < loud[2]
 
 
-@pytest.mark.parametrize("style", [None, "house", "lofi", "boombap"])
+@pytest.mark.parametrize("style", [None, "latin", "lofi", "soul"])
 @pytest.mark.parametrize("bars", [16, 24])
 def test_short_songs_keep_every_part_in(style, bars, monkeypatch):
     """"너무 짧은곡에서 빼고 넣고가있으면 안돼" (2026-12-21)"""
@@ -78,11 +78,11 @@ def test_short_songs_keep_every_part_in(style, bars, monkeypatch):
 
 def test_what_the_user_said_wins():
     whole = {1, 8, 9, 16}
-    said = ArrangeArgs(parts=ALL, style="house", lift=[{"bars": [1, 16], "energy": "higher"}])
+    said = ArrangeArgs(parts=ALL, style="latin", lift=[{"bars": [1, 16], "energy": "higher"}])
     assert whole <= heard_in(made(arrange(song(), said).project, "Pad"))
-    ranged = ArrangeArgs(parts=[{"role": "pad", "bars": [1, 16]}, {"role": "keys"}], style="house")
+    ranged = ArrangeArgs(parts=[{"role": "pad", "bars": [1, 16]}, {"role": "keys"}], style="latin")
     assert whole <= heard_in(made(arrange(song(), ranged).project, "Pad"))
-    only = ArrangeArgs(parts=[{"role": "bass"}, {"role": "pad"}], style="house")  # 화음이 패드뿐이면 앞에서도 친다
+    only = ArrangeArgs(parts=[{"role": "bass"}, {"role": "pad"}], style="latin")  # 화음이 패드뿐이면 앞에서도 친다
     assert whole <= heard_in(made(arrange(song(), only).project, "Pad"))
 
 

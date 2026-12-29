@@ -7,7 +7,7 @@ from app.main import app
 from app.models.project import Note, Project, Track
 from app.store.memory import ProjectStore, store
 from app.tools import run_tool
-from app.tools.genres import FAMILY, TITLE, ranked
+from app.tools.genres import FAMILY, HIPHOP, TITLE, ranked
 
 WHOLE = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
 
@@ -28,17 +28,38 @@ def test_no_genre_offers_three_and_touches_nothing():
     assert {c["style"] for c in cards} | {c["style"] for c in r.view["genres"]["more"]} == set(TITLE)  # 나머지도 화면에서 고를 수 있다
 
 
-@pytest.mark.parametrize("tempo, style", [(140, "trap"), (78, "lofi"), (84, "rnb"), (170, "jpop")])
-def test_offers_follow_the_tempo_and_sound_different(tempo, style):
-    first = ranked(tune(tempo))[:3]
-    assert style in first and not any({a, b} <= f for f in FAMILY for a in first for b in first if a != b)
-    assert set(ranked(tune(tempo))) == set(TITLE)
+def test_hiphop_alone_offers_its_kinds():
+    """"힙합안에 장르가 여러개야" (2026-12-29): 힙합이라고만 하면 트랩으로 깔렸다"""
+    r = run_tool(tune(), "arrange", {"parts": WHOLE, "style": "hiphop"})
+    view = r.view["genres"]
+    shown = [c["style"] for c in view["options"]]
+    assert r.project is None and len(set(shown)) == 3 and {*shown, *(c["style"] for c in view["more"])} == set(HIPHOP) and "갈래" in r.summary
+    assert len({x for i in range(20) for x in ranked(tune(92, f"g{i}"), "hiphop")[:3]}) >= 5  # 곡마다 다른 셋
+    drums = run_tool(tune(), "arrange", {"parts": WHOLE[:2], "style": "hiphop"})
+    assert drums.project.band.style == "trap"  # 파트만 집어 말했으면 묻지 않고
+
+
+def test_hiphop_kinds_show_up_without_saying_hiphop():
+    """"힙합이라고안해도 이게 다어울릴순있는거잖아" (2026-12-29): 붐뱁은 300곡에 한 번도 안 나왔다"""
+    tops = [ranked(tune(t, f"k{i}"))[:3] for t in (90, 145) for i in range(60)]
+    assert {x for top in tops for x in top} >= set(HIPHOP) - {"lofi"}
+    assert {sum(s in HIPHOP for s in top) for top in tops} >= {1, 2} and max(sum(s in HIPHOP for s in top) for top in tops) == 2
+
+
+@pytest.mark.parametrize("tempo", [80, 120, 142])
+def test_tempo_does_not_pick_the_genre(tempo):
+    """80 BPM이면 40곡 모두 R&B · 힙합 · 로파이였다: "bpm으로 장르선택은 말도안되는거아니야??" (2026-12-29)"""
+    songs = [ranked(tune(tempo, f"g{i}")) for i in range(30)]
+    assert all(set(s) == set(TITLE) and not any({a, b} <= f for f in FAMILY for a in s[:3] for b in s[:3] if a != b) for s in songs)
+    shown = [x for s in songs for x in s[:3]]
+    assert len(set(shown)) >= 7 and max(map(shown.count, shown)) <= 24
+    assert tempo != 80 or "house" not in shown  # 그 리듬이 안 되는 템포만 뺀다
 
 
 def test_what_is_already_there_matters():
-    p = tune(120)
-    rock = p.model_copy(update={"tracks": [*p.tracks, Track(id="t2", name="Gtr", program=30, notes=p.tracks[0].notes)]})
-    assert not {"rock", "jpop"} & set(ranked(p)[:3]) and {"rock", "jpop"} & set(ranked(rock)[:3])
+    guitar = lambda p: p.model_copy(update={"tracks": [*p.tracks, Track(id="t2", name="Gtr", program=30, notes=p.tracks[0].notes)]})  # noqa: E731
+    count = lambda change: sum(bool({"rock", "jpop"} & set(ranked(change(tune(120, f"g{i}")))[:3])) for i in range(30))  # noqa: E731
+    assert count(guitar) > 20 > 8 > count(lambda p: p)
 
 
 @pytest.fixture

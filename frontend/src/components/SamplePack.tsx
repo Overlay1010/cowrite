@@ -9,6 +9,7 @@ import { useProject } from '../store/project'
 // 파일은 이 브라우저에만 저장된다 (samples/library.ts).
 
 const KINDS = Object.keys(KIND_NAMES) as SampleKind[]
+const SOUND_KINDS = KINDS.filter((k) => k !== 'phrase') // 소리 파일을 미디로 바꿀 수는 없다
 const NOTE = /^([A-Ga-g])([#b]?)(-?\d)$/
 const PC: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }
 
@@ -66,7 +67,8 @@ function resultText(r: ImportResult): string {
   if (r.full) parts.push(`샘플팩이 꽉 차서 (최대 ${MAX_SAMPLES.toLocaleString()}개) ${r.full}개는 못 넣었어요`)
   if (r.big) parts.push(`30MB 넘는 ${r.big}개는 못 넣었어요`)
   if (r.broken) parts.push(`${r.broken}개는 소리를 풀지 못했어요`)
-  if (r.other) parts.push(`소리 파일이 아닌 ${r.other}개 (MIDI · 프리셋 …)는 건너뛰었어요`)
+  if (r.tuneless) parts.push(`멜로디가 없는 미디 ${r.tuneless}개 (드럼 · 화음뿐)는 건너뛰었어요`)
+  if (r.other) parts.push(`소리 파일도 미디도 아닌 ${r.other}개 (프리셋 …)는 건너뛰었어요`)
   return parts.join(' · ')
 }
 
@@ -93,7 +95,7 @@ export function SamplePack() {
         <div className="history-head">
           <div>
             <h2>내 샘플팩</h2>
-            <span className="hint">파일은 이 브라우저에만 저장돼요 (서버에 올리지 않아요). 곡에는 샘플 이름만 남아요.</span>
+            <span className="hint">파일은 이 브라우저에만 저장돼요. 소리는 서버에 올리지 않고, 미디는 멜로디만 읽고 남기지 않아요.</span>
           </div>
           <button onClick={() => setOpen(false)}>닫기</button>
         </div>
@@ -112,16 +114,17 @@ export function SamplePack() {
           }}
         >
           <p>
-            원샷 WAV 폴더를 여기에 끌어다 놓거나
+            원샷 WAV · 멜로디 미디 폴더를 여기에 끌어다 놓거나
             <button onClick={() => folder.current?.click()} disabled={!!importing}>폴더 고르기</button>
             <button onClick={() => files.current?.click()} disabled={!!importing}>파일 고르기</button>
           </p>
           <p className="hint">
             이름과 소리로 종류(베이스 · 패드 · 건반 · 플럭 · 리드 · 벨)와 기준음을 알아내요. 틀리면 아래에서 고칠 수 있어요.
             드럼 원샷은 역할(킥 · 스네어 · 햇 …)을 알아내 드럼 레인 소리로 써요. 코드 원샷 · 루프는 아직 악기로 못 써요.
+            멜로디 미디(.mid)는 반주를 깔 때 곡에 맞는 것을 골라 메인 루프로 써요.
           </p>
           <input ref={folder} type="file" hidden multiple {...{ webkitdirectory: '' }} onChange={(e) => void put([...(e.target.files ?? [])]).then(() => (e.target.value = ''))} />
-          <input ref={files} type="file" hidden multiple accept=".wav,.mp3,.ogg,.flac,.m4a,audio/*" onChange={(e) => void put([...(e.target.files ?? [])]).then(() => (e.target.value = ''))} />
+          <input ref={files} type="file" hidden multiple accept=".wav,.mp3,.ogg,.flac,.m4a,.mid,.midi,audio/*" onChange={(e) => void put([...(e.target.files ?? [])]).then(() => (e.target.value = ''))} />
         </div>
 
         {importing && (
@@ -176,6 +179,33 @@ function SampleRow({
   const [rootText, setRootText] = useState(meta.root === null ? '' : noteName(meta.root))
   const playable = (PLAYABLE.includes(meta.kind) && meta.root !== null) || (meta.kind === 'drum' && !!meta.drum)
   const from = (f: SampleMeta['rootFrom'] | SampleMeta['kindFrom']) => (f === 'name' ? '이름에서' : f === 'audio' ? '소리에서' : f === 'user' ? '직접 고침' : '')
+  if (meta.kind === 'phrase')
+    return (
+      <div className="sample-row" role="row">
+        <span aria-hidden="true">♪</span>
+        <span className="sample-name" title={meta.folder ? `${meta.folder}/${meta.name}` : meta.name}>
+          {meta.name}
+        </span>
+        <span>{KIND_NAMES.phrase}</span>
+        <span />
+        <span className="sample-meta">
+          <button
+            className="groove"
+            onClick={() => {
+              useSamplePack.getState().setOpen(false)
+              void useChat.getState().send(`메인 루프를 '${meta.name}' 멜로디로 깔아줘`, false)
+            }}
+            disabled={!useProject.getState().project}
+            title="이 멜로디를 곡의 조 · 템포에 맞춰 메인 루프로"
+          >
+            메인 루프로
+          </button>
+        </span>
+        <button className="icon" onClick={onRemove} aria-label={`${meta.name} 지우기`} title="지우기">
+          ×
+        </button>
+      </div>
+    )
   return (
     <div className={playable ? 'sample-row' : 'sample-row unusable'} role="row">
       <button className="icon" onClick={() => void listen(meta)} aria-label={`${meta.name} 들어 보기`} title="들어 보기">
@@ -185,7 +215,7 @@ function SampleRow({
         {meta.name}
       </span>
       <select value={meta.kind} onChange={(e) => onChange({ kind: e.target.value as SampleKind })} aria-label={`${meta.name} 종류`} title={`종류 (${from(meta.kindFrom)})`}>
-        {KINDS.map((k) => (
+        {SOUND_KINDS.map((k) => (
           <option key={k} value={k}>
             {KIND_NAMES[k]}
           </option>

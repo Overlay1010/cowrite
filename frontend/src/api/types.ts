@@ -50,6 +50,7 @@ export interface Project {
   time_signature: [number, number]
   tracks: Track[]
   warnings: string[]
+  band?: { style: string; tracks: Record<string, string> } | null // 앱이 깐 밴드 (백엔드 BandPlan)
 }
 
 // 백엔드 app/agent/loop.py · app/api/chat.py

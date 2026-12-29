@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from itertools import product
 from random import Random
 
+from app.generate.links import link
 from app.harmony import ChordSpan
 from app.harmony.analyze import melody_ids
 from app.harmony.reharm import INTERVALS
@@ -128,6 +129,8 @@ def _first_bar(tune: list[Note], bar: int) -> tuple[tuple[int, int], ...]:
 
 
 class _Band:
+    varied = False  # 구간을 넘기는 방법을 곡마다 고르나 (연주표의 장르)
+
     def __init__(self, project: Project, chords: list[ChordSpan], kinds: list[str], feel: _Feel = _Feel()):  # noqa: B008
         self.feel = feel
         self.chords, self.kinds, self.n = [c for c in chords if c.root is not None], kinds, len(kinds)
@@ -170,7 +173,7 @@ class _Band:
 
     def stop(self, b: int) -> bool:
         """후렴 바로 앞 마디: 반 마디 멈춘다"""
-        return self.kinds[b] == "pre" and b + 1 < self.n and self.kinds[b + 1] == "chorus"
+        return self.kinds[b] == "pre" and b + 1 < self.n and self.kinds[b + 1] == "chorus" and (not self.varied or link(self.seed, b + 1, "chorus").stop)
 
     def pushes(self, b: int) -> bool:
         """이 마디 끝에서 다음 코드를 반 박 당겨 치나"""
@@ -179,8 +182,9 @@ class _Band:
     def pushed(self, b: int) -> bool:
         return b > 0 and self.pushes(b - 1)
 
-    def rub(self, pitch: int, s: float, e: float, steps: tuple[int, ...] = (1, 11)) -> float:
-        return sum(max(0.0, min(e, m.start + m.duration) - max(s, m.start)) for m in self.tune if abs(pitch - m.pitch) % 12 in steps)
+    def rub(self, pitch: int, s: float, e: float, steps: tuple[int, ...] = (1, 11), chord: frozenset[int] | set[int] = frozenset()) -> float:
+        """chord: 이 음들과 붙는 것은 세지 않는다 (maj7의 7음과 근음은 일부러 붙은 색)"""
+        return sum(max(0.0, min(e, m.start + m.duration) - max(s, m.start)) for m in self.tune if abs(pitch - m.pitch) % 12 in steps and m.pitch % 12 not in chord)
 
 
 def _tones(c: ChordSpan) -> tuple[int, int, int]:

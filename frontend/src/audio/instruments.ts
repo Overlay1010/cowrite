@@ -28,9 +28,9 @@ export function createVoice(track: Track, tempo = 120): Voice {
   if (track.audio) return new AudioLoopVoice(track.audio, tempo)
   if (track.is_drum) return new SampledDrumVoice(track)
   const mine = track.sample ? sampleMeta(track.sample.id) : undefined
-  const usable = mine && mine.root !== null ? mine : undefined
+  const usable = mine && (mine.root !== null || mine.fx) ? mine : undefined // 음이 없는 효과음은 녹음된 그대로
   // 내 샘플이 이 브라우저에 없으면(다른 브라우저 · 지운 샘플) 트랙 악기로
-  const voice = usable ? new UserSampleVoice(track, usable) : gmVoice(track)
+  const voice = usable ? new UserSampleVoice(track, usable, tempo) : gmVoice(track)
   const bass = usable ? usable.kind === 'bass' : isBassProgram(gmProgramOf(track))
   if (bass && voice.output instanceof Tone.Gain) voice.output.gain.value = BASS_GAIN
   return voice
@@ -289,11 +289,32 @@ const MY_SAMPLE_LUFS = { lead: -30, other: -25, reversed: -23 }
 const REVERSED = /\brev(erse|ersed)?\b/i // 거꾸로 돌린 소리는 맨 끝이 가장 커서 끝까지 잰다 (앞 3초만 재면 긴 것일수록 12dB쯤 커진다)
 
 function mySampleGain(meta: SampleMeta, buffer: AudioBuffer): number {
-  const reversed = REVERSED.test(meta.name)
+  const reversed = meta.fx === 'rise' || REVERSED.test(meta.name)
   const heard = meta.kind === 'bass' ? -Infinity : bufferLoudness(buffer, reversed ? buffer.duration : undefined)
   if (!Number.isFinite(heard)) return meta.gain
   const target = reversed ? MY_SAMPLE_LUFS.reversed : meta.kind === 'lead' ? MY_SAMPLE_LUFS.lead : MY_SAMPLE_LUFS.other
   return Math.min(4, Math.max(0.02, Math.pow(10, (target - heard) / 20))) // 한계는 분석(samples/analyze.ts)과 같게
+}
+
+const SLIDE_SECONDS = 0.09 // 미끄러지는 시간
+const LEGATO = 0.04 // 박. 이보다 많이 겹쳐야 이어 친 음
+
+/** 겹쳐 놓은 베이스 음들을 한 번 친 소리로 묶는다 (808 글라이드: 다음 음에서 다시 치지 않고 높이만 옮긴다). 첫 음의 시작 박 → 그 뒤 음들, 뒤 음은 null */
+export function slides(notes: Note[]): Map<number, Note[] | null> {
+  const out = new Map<number, Note[] | null>()
+  const sorted = [...notes].sort((a, b) => a.start - b.start)
+  let chain: Note[] = []
+  sorted.forEach((n, i) => {
+    const before = sorted[i - 1]
+    if (before && n.start - before.start > LEGATO && before.start + before.duration - n.start > LEGATO && n.pitch !== before.pitch) {
+      chain.push(n)
+      out.set(n.start, null)
+    } else {
+      chain = []
+      out.set(n.start, chain)
+    }
+  })
+  return out
 }
 
 class UserSampleVoice implements Voice {
@@ -305,9 +326,13 @@ class UserSampleVoice implements Voice {
   private sources = new Set<Tone.ToneBufferSource>()
   private level: Tone.Gain
   private root: number
+  private slides: Map<number, Note[] | null>
+  private tempo: number
 
-  constructor(track: Track, meta: SampleMeta) {
-    this.root = meta.root ?? 60
+  constructor(track: Track, meta: SampleMeta, tempo: number) {
+    this.tempo = tempo
+    this.slides = meta.kind === 'bass' ? slides(track.notes) : new Map()
+    this.root = (meta.root ?? 60) + (meta.tune ?? 0) / 100
     this.level = new Tone.Gain(meta.gain).connect(this.output) // 샘플끼리 크기 맞춤 (분석할 때 잰 값)
     this.ready = sampleBuffer(meta.id).then((raw) => {
       if (raw) {
@@ -324,9 +349,11 @@ class UserSampleVoice implements Voice {
     })
   }
 
-  play(pitch: number, duration: string, time: number, velocity: number) {
+  play(pitch: number, duration: string, time: number, velocity: number, beat = -1) {
     if (this.inner) return this.inner.play(pitch, duration, time, velocity)
     if (!this.buffer) return
+    const chain = this.slides.get(beat)
+    if (chain === null) return // 앞 음이 미끄러져 와서 낸다
     const source = new Tone.ToneBufferSource({
       context: this.output.context, // 음원 내보내기(Tone.Offline)에서도 같은 오디오 공간에 (드럼과 같은 이유)
       url: this.buffer,
@@ -336,7 +363,16 @@ class UserSampleVoice implements Voice {
     source.onended = () => this.sources.delete(source)
     this.sources.add(source)
     source.start(time, 0, undefined, velocity / 127)
-    source.stop(time + this.output.toSeconds(duration))
+    let end = time + this.output.toSeconds(duration)
+    let from = pitch
+    for (const n of chain ?? []) {
+      const at = time + ((n.start - beat) * 60) / this.tempo
+      source.playbackRate.setValueAtTime(2 ** ((from - this.root) / 12), at)
+      source.playbackRate.exponentialRampToValueAtTime(2 ** ((n.pitch - this.root) / 12), at + SLIDE_SECONDS)
+      end = at + (n.duration * 60) / this.tempo
+      from = n.pitch
+    }
+    source.stop(end)
   }
 
   releaseAll() {

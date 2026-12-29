@@ -1,14 +1,18 @@
 import { create } from 'zustand'
-import { KIND_NAMES, analyze, drumFromName, isStale, type SampleMeta } from './analyze'
+import { ANALYSIS_VERSION, KIND_NAMES, analyze, drumFromName, isStale, type SampleMeta } from './analyze'
 import { BUILTIN, builtinUrl } from './builtin'
+import { readPhrases } from '../api/client'
 
 // 내 샘플팩: 사용자가 넣은 원샷 파일과 분석한 이름표를 이 브라우저(IndexedDB)에만 저장한다.
 // 서버 · 저장소에는 올리지 않는다 (남의 샘플이라 라이선스상 퍼뜨리면 안 되고, 크기도 크다).
-// 서버에는 이름표(종류 · 기준음 · 길이 · 밝기)만 보내 추천 · 채팅에 쓰고, 곡에는 샘플 id와 이름만 남는다.
+// 멜로디 미디(.mid)는 서버가 읽어 주기만 하고 저장하지 않는다.
+// 서버에는 이름표(종류 · 기준음 · 길이 · 밝기, 멜로디 미디는 네 마디의 음)만 보내 추천 · 채팅에 쓰고, 곡에는 샘플 id와 이름만 남는다.
 
 const DB = 'compose-agent-samples'
 const STORE = 'samples'
 const FORMATS = /\.(wav|mp3|ogg|flac|m4a)$/i // 브라우저가 풀 수 있는 형식 (AIFF는 Chrome이 못 푼다)
+const MIDI = /\.midi?$/i
+const MIDI_BATCH = 20 // 서버가 한 번에 읽는 수 (backend app/api/samples.py)
 const MAX_BYTES = 30 * 1024 * 1024
 export const MAX_SAMPLES = 6000
 
@@ -67,7 +71,8 @@ function mono(buffer: AudioBuffer): Float32Array {
 export interface ImportResult {
   added: number
   same: number // 이미 있던 파일
-  other: number // 소리 파일이 아님 (.mid · 프리셋 …)
+  tuneless: number // 멜로디가 없는 미디 (드럼 · 화음뿐)
+  other: number // 소리 파일도 미디도 아님 (프리셋 …)
   big: number // 30MB 넘음
   broken: number // 소리 파일인데 풀지 못함
   full: number // 샘플팩이 꽉 차서 못 넣은 새 파일
@@ -112,9 +117,10 @@ export const useSamples = create<LibraryState>((set, get) => ({
   },
 
   add: async (files) => {
-    const result: ImportResult = { added: 0, same: 0, other: 0, big: 0, broken: 0, full: 0 }
+    const result: ImportResult = { added: 0, same: 0, tuneless: 0, other: 0, big: 0, broken: 0, full: 0 }
     const known = new Set(get().samples.map((s) => s.id))
     const usable = files.filter((f) => {
+      if (MIDI.test(f.name)) return false
       if (!FORMATS.test(f.name)) {
         if (!f.name.startsWith('.')) result.other++
         return false
@@ -122,8 +128,43 @@ export const useSamples = create<LibraryState>((set, get) => ({
       if (f.size > MAX_BYTES) result.big++
       return f.size <= MAX_BYTES
     })
-    set({ importing: { done: 0, total: usable.length } })
+    const midis = files.filter((f) => MIDI.test(f.name) && !f.name.startsWith('.'))
+    const total = usable.length + midis.length
+    set({ importing: { done: 0, total } })
     const fresh: SampleMeta[] = []
+    for (let at = 0; at < midis.length; at += MIDI_BATCH) {
+      const part = midis.slice(at, at + MIDI_BATCH)
+      try {
+        const phrases = await readPhrases(part)
+        for (const [i, file] of part.entries()) {
+          const id = await idOf(await file.arrayBuffer())
+          const old = get().samples.find((x) => x.id === id)
+          if (old?.phrase && !old.phrase.under && phrases[i]) {
+            // 화음 · 왼손을 읽기 전에 넣은 미디: 다시 넣으면 채운다
+            const meta: SampleMeta = { ...old, phrase: phrases[i] }
+            await tx('readwrite', (s) => s.put({ meta, blob: file } satisfies Stored))
+            set({ samples: get().samples.map((x) => (x.id === id ? meta : x)) })
+            result.same++
+          } else if (known.has(id)) result.same++
+          else if (!phrases[i]) result.tuneless++
+          else if (known.size >= MAX_SAMPLES) result.full++
+          else {
+            const folder = (file.webkitRelativePath || '').split('/').slice(0, -1).join('/')
+            const meta: SampleMeta = {
+              id, name: file.name.replace(MIDI, ''), folder, kind: 'phrase', phrase: phrases[i], root: null, length: 0, sustained: false, brightness: 0,
+              gain: 1, peak: 0, drum: null, v: ANALYSIS_VERSION, rootFrom: null, kindFrom: 'user',
+            }
+            await tx('readwrite', (s) => s.put({ meta, blob: file } satisfies Stored))
+            known.add(id)
+            fresh.push(meta)
+            result.added++
+          }
+        }
+      } catch {
+        result.broken += part.length // 서버에 닿지 못함
+      }
+      set({ importing: { done: at + part.length, total } })
+    }
     for (const [i, file] of usable.entries()) {
       try {
         const bytes = await file.arrayBuffer()
@@ -144,7 +185,7 @@ export const useSamples = create<LibraryState>((set, get) => ({
       } catch {
         result.broken++
       }
-      set({ importing: { done: i + 1, total: usable.length } })
+      set({ importing: { done: midis.length + i + 1, total } })
       // 몇 개마다 화면을 다시 그릴 틈을 준다 (큰 팩에서 멈춘 것처럼 보이지 않게)
       if (i % 8 === 7) await new Promise((r) => setTimeout(r, 0))
     }
@@ -185,10 +226,11 @@ export const sampleMeta = (id: string) => (builtinUrl(id) ? BUILTIN : useSamples
 
 /** 서버에 보내는 이름표 (backend app/tools/samples.py SampleInfo) — 소리 파일은 보내지 않는다. 루프는 리듬(치는 자리 · 세기)도 */
 export const sampleInfos = () =>
-  useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, tone, hit, drum, groove }) => ({
-    id, name, kind, root, length, sustained, brightness, tone: tone ?? null, hit: hit ?? null, drum: drum ?? null,
+  useSamples.getState().samples.map(({ id, name, kind, root, length, sustained, brightness, tone, hit, drum, fx, groove, phrase }) => ({
+    id, name, kind, root, length, sustained, brightness, tone: tone ?? null, hit: hit ?? null, drum: drum ?? null, fx: fx ?? null,
     // 자르는 자리(cuts)는 브라우저 재생에만 쓰여 서버에는 보내지 않는다
     groove: kind === 'loop' && groove ? { bpm: groove.bpm, beats: groove.beats, hits: groove.hits, role: groove.role ?? null, set: groove.set ?? null, genre: groove.genre ?? null } : null,
+    phrase: phrase ?? null,
   }))
 
 /** 채팅에 보낼 이름표. 루프를 다시 읽는 중이면 끝날 때까지 기다린다 — 기다리지 않았더니 새로고침 직후 옛 분석의 리듬

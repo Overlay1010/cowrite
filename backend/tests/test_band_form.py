@@ -7,6 +7,7 @@ from app.tools import run_tool
 from app.tools.arrange import BANDS
 
 ALL = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
+BEAT = {"pre2": "nokick", "bridge": "light", "last": "full", "outro": "light", "gap": ["verse2", "chorus2"]}  # 비워 두면 곡마다 다르다 (form.py BEATS)
 WHOLE = ["pre", "chorus", "second", "bridge", "outro"]
 
 
@@ -28,18 +29,19 @@ def by(p):
 @pytest.mark.parametrize("style", BANDS)
 def test_the_same_band_plays_the_whole_song(style):
     p = loop(style)
-    r = run_tool(p, "add_sections", {"sections": WHOLE, "style": style})
+    r = run_tool(p, "add_sections", {"sections": WHOLE, "style": style, "beat": BEAT})
     q, sec = r.project, by(r.project)
     assert [x.kind for x in q.song_form] == ["verse", "pre", "chorus"] * 2 + ["bridge", "chorus", "outro"] and q.bar_count == 60
-    assert [(t.id, t.name, t.program, t.sample) for t in q.tracks if not t.name.startswith(("Main Loop · ", "Swell"))] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
+    assert [(t.id, t.name, t.program, t.sample) for t in q.tracks if not t.name.startswith(("Main Loop · ", "Swell", "Riser", "Impact"))] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
     assert "부르지 마" in r.data["next"] and "벌스답게 덜고" in r.summary
-    low = "808" if style == "trap" else "Bass"
+    low = "808" if "808" in sec else "Bass"
+    step = 2 if style == "drill" else 1  # 드릴은 두 마디가 한 묶음, 덜어 낸 브리지에서는 둘째 마디에 킥이 없다
     for name in ("Kick", low):
         for a, b in ((0, 8), (8, 12), (12, 20), (40, 48), (48, 56)):
-            assert all(bar(sec[name], x, x + 1) for x in range(a, b)), (name, a)
+            assert all(bar(sec[name], x, x + step) for x in range(a, b, step)), (name, a)
     beats = lambda name, a, b: {round((n.start % 4) * 4) for n in bar(sec[name], a, b)}
     assert any(beats(n, 0, 8) != beats(n, 12, 20) or len(bar(sec[n], 0, 8)) != len(bar(sec[n], 12, 20)) for n in ("Kick", "Hats", low))
-    for t in (t for t in q.tracks if t.name not in ("Main Loop", "Hats", "Drum FX")):  # 이 셋은 마지막 후렴에서 더 채운다
+    for t in (t for t in q.tracks if t.name not in ("Main Loop", "Hats", "Drum FX", "Swell", "Riser", "Impact")):  # 앞 셋은 마지막 후렴에서 더 채우고, 효과음은 자리마다 다르다
         first, last = bar(t, 12, 20), bar(t, 48, 56)
         assert [n.pitch for n in first] == [n.pitch for n in last] and all(abs(x.start + 144 - y.start) < .01 for x, y in zip(first, last)), t.name  # 마지막 후렴은 앞 후렴 그대로
     assert bar(sec["Melody"], 12, 20) and bar(sec["Melody"], 0, 8) == by(p)["Melody"].notes
@@ -86,7 +88,7 @@ def test_flat_long_song_still_grows():
 def test_every_section_has_its_own_drums():
     """"드럼도 그럴거 아니야 지금 약간 계속 똑같은것만 치는데" (2026-12-24)"""
     for style in ("trap", "kpop", "pop", "rnb"):
-        q = by(run_tool(loop(style), "add_sections", {"sections": WHOLE, "style": style}).project)
+        q = by(run_tool(loop(style), "add_sections", {"sections": WHOLE, "style": style, "beat": BEAT}).project)
         kick, hats = q["Kick"], q["Hats"]
         cells = lambda t, a, b: tuple(sorted((round((n.start - a * 4) * 4), n.pitch) for n in bar(t, a, b)))  # noqa: E731
         assert len({cells(kick, a, a + 4) for a in (0, 8, 12, 40)}) == 4, style  # 벌스 · 프리 · 후렴 · 브리지

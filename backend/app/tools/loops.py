@@ -31,7 +31,7 @@ SUNG = (55, 79, 19)  # 노래 멜로디로 볼 가운데 높이(부터 · 까지
 BREATH = 1.5  # 박. 노래는 숨 쉬는 자리가 있다
 LOW = 52  # 이 아래는 낮은 음 (sound.role_of의 베이스와 같게)
 ONE_PLAYER = re.compile(r"piano|guitar|gtr|rhodes|organ|피아노|기타|건반|오르간", re.I)
-LAYER_KO = {"top": "윗가락", "mid": "화음", "low": "낮은 음"}
+LAYER_KO = {"top": "윗줄", "mid": "화음", "low": "낮은 음"}
 BLOCK = 1.5  # 마디에 이만큼 이하로 누르기만 하는 화음은 받쳐 주는 코드
 
 

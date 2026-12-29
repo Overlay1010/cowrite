@@ -17,7 +17,7 @@ from typing import Literal, get_args
 
 Mood = Literal["어두움", "몽환", "잔잔함", "신남", "밝음", "웅장함", "애틋함"]
 MOODS: tuple[str, ...] = get_args(Mood)
-GENRE = {"trap": "힙합", "boombap": "힙합", "lofi": "힙합", "kpop": "K-POP", "pop": "팝", "rnb": "R&B", "rock": "록", "house": "하우스"}
+GENRE = {"trap": "힙합", "boombap": "힙합", "lofi": "힙합", "melodic": "힙합", "rage": "힙합", "plugg": "힙합", "jersey": "힙합", "kpop": "K-POP", "pop": "팝", "rnb": "R&B", "rock": "록", "house": "하우스"}
 COMMON = 0.2  # 흔한 진행을 얼마나 앞세우나. 크게 하면 분위기와 상관없이 같은 진행만 나온다
 
 RARE = 2.0  # 그 장르의 진행 절반보다 드문 것은 뒤로: 곡이 적으면 분위기 점수가 들쭉날쭉해 K-POP 23곡뿐인 진행이 1등이었고, 흔한 vi IV I V가 더 좋았다 ([듣기107])

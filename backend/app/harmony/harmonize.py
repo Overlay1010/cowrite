@@ -180,6 +180,16 @@ GENRE_LOOPS = {
     # 힙합 · K-POP(하우스)은 네 마디를 돌린다 — 기본 색은 반 마디마다 떠돌았다 (2026-12-23)
     "힙합": {"major": ("vi IV vi V", "vi vi IV V", "IV V vi vi", "vi IV I V", "vi ii IV III"),
            "minor": ("i bVI i bVII", "i i bVI bVII", "bVI bVII i i", "i bVI bIII bVII", "i iv bVI V", "i bVI i V", "i bVII bVI V")},
+    # 아래 셋도 네 마디를 돌린다. 없을 때는 공용 색으로 떨어져 네 마디 내내 G 하나거나 마디 중간에 바뀌었다 (2026-12-28)
+    "하우스": {"major": ("IV V iii vi", "vi IV I V", "IV iii ii vi", "I vi IV V", "ii iii IV V", "vi V IV V", "I iii IV V"),
+            "minor": ("i bVI bIII bVII", "i iv bVI bVII", "bVI bVII i i", "i v bVI iv", "i bIII bVII iv", "iv bVI i bVII")},
+    # 드릴: 으뜸 단화음에 머물다 반음으로 조이는 틀(bII · 장화음 V)과 밝은 틀을 같이. "밝은코드여도 좀 uk스럽게" (2026-12-29) — 드릴다움은 드럼 · 미끄러지는 808이 맡는다
+    "드릴": {"major": ("vi vi IV III", "vi IV vi III", "vi bVII vi III", "vi ii IV III", "IV III vi vi", "vi IV I V", "IV V vi vi", "vi I IV V", "IV I V vi"),
+           "minor": ("i i bVI V", "i bVI i V", "i bII i V", "i iv bVI V", "bVI V i i", "i bVI bIII bVII", "bVI bVII i i", "i bIII bVI bVII", "bVI bIII bVII i")},
+    "레게톤": {"major": ("vi IV I V", "I V vi IV", "IV I V vi", "ii V vi IV", "IV V vi I", "vi ii IV V"),
+            "minor": ("i bVI bIII bVII", "i iv bVII bIII", "bVI bVII i v", "iv bVII i bVI", "i bVII bVI V", "i bIII bVII bVI", "iv i bVII bVI")},
+    "아프로비츠": {"major": ("I V vi IV", "vi IV I V", "IV I V vi", "IV V iii vi", "I iii vi IV", "ii IV I V", "I IV vi V"),
+              "minor": ("i bVII bVI bVII", "bVI bVII i v", "i bIII bVII iv", "iv bVI bIII bVII", "bVI bIII bVII i")},
     "K-POP": {"major": ("IV V iii vi", "vi IV I V", "IV iii vi I", "ii iii vi V", "IV V vi I", "I V vi IV", "vi ii IV V"),
               "minor": ("bVI bVII v i", "i bVI bIII bVII", "bVI v i bIII", "iv v i bVII", "bVI bVII i bIII", "bVI bVII i i", "i iv bVI bVII")},
     "R&B": {"major": ("IV iii vi vi", "IV V iii vi", "ii iii IV V", "IV III vi I", "ii V I vi", "I iii IV iv"),
@@ -191,7 +201,8 @@ GENRE_LOOPS = {
                         "bVI bVII V i bVI bVII bIII bIII", "bIII bVII i v bVI bIII bVI bVII", "iv v bVI bVII", "i bVI bVII bIII",
                         "bIII bVII i bVI", "iv bVII v i")},
 }
-GENRE_COLOR = {"rock": "록", "funk": "펑크", "soul": "소울", "jazz": "재즈", "latin": "라틴", "jpop": "J-POP", "rnb": "R&B", "kpop": "K-POP", "trap": "힙합"}
+GENRE_COLOR = {"rock": "록", "funk": "펑크", "soul": "소울", "jazz": "재즈", "latin": "라틴", "jpop": "J-POP", "rnb": "R&B", "kpop": "K-POP", "trap": "힙합",
+               "drill": "드릴", "house": "하우스", "reggaeton": "레게톤", "afrobeats": "아프로비츠", **dict.fromkeys(("boombap", "melodic", "rage", "plugg", "jersey"), "힙합")}
 NUMERALS = {"i": 0, "ii": 2, "iii": 4, "iv": 5, "v": 7, "vi": 9, "vii": 11}
 BLUES = {(0, ""): "7", (5, ""): "7"}  # 펑크: 으뜸 · 버금딸림도 딸림7 (E7 – A7)
 LOOP = 1.5  # 틀의 코드에 반 마디마다. 멜로디가 텐션이면 틀 그대로, 코드 음 반음 위로 부딪히면 다른 코드가 이긴다
@@ -226,11 +237,11 @@ def _genre_palette(genre: str, mode: str, texts: tuple[str, ...] = (), whole: bo
             if a != b:
                 moves.setdefault(a, []).append(b)
     names = None
-    if genre not in ("", "록", "J-POP", "힙합", "팝", "하우스"):  # 나머지는 7화음, 조성 밖 장3화음은 딸림7
+    if genre not in ("", "록", "J-POP", "힙합", "팝", "하우스", "드릴", "레게톤", "아프로비츠"):  # 나머지는 7화음, 조성 밖 장3화음은 딸림7
         names = {c: "m7b5" if c[1] == "dim" else SEVENTH[mode].get(c, "7" if c[1] == "" else "m7") for c in used | set(CANDIDATES[mode])}
         names |= BLUES if genre == "펑크" else {}
     return Palette({c: 0.0 if c in used else -1.0 for c in [*CANDIDATES[mode], *sorted(used - set(CANDIDATES[mode]))]}, moves,
-                   first=tuple(sorted({lp[0][0] for lp in loops})), last=(0,), sevenths=names, loops=loops, sung=genre == "J-POP", whole=whole or genre in ("펑크", "힙합", "K-POP"))
+                   first=tuple(sorted({lp[0][0] for lp in loops})), last=(0,), sevenths=names, loops=loops, sung=genre == "J-POP", whole=whole or genre in ("펑크", "힙합", "K-POP", "하우스", "드릴", "레게톤", "아프로비츠"))
 
 
 def _palettes(color: str | None) -> dict[str, Palette]:
@@ -255,7 +266,7 @@ for _name in GENRE_LOOPS:
 def plan_genre(project: Project, genre: str | None) -> Project:
     """멜로디뿐인 곡에 장르로 반주를 깔 때: 고른 코드가 없으면 그 장르의 진행으로 정한다. 이미 베이스가 있으면 그 베이스를 따르게 둔다."""
     color = GENRE_COLOR.get(genre or "")
-    lines = [t for t in project.tracks if not t.is_drum and t.notes]
+    lines = [t for t in project.tracks if t.tonal]
     if not color or project.chord_plan or not needs_harmony(project) or (len(lines) > 1 and any(_is_bass(t) for t in lines)):
         return project
     return project.model_copy(update={"chord_plan": ChordPlan(color=color, track_ids=[t.id for t in lines])})
@@ -263,7 +274,7 @@ def plan_genre(project: Project, genre: str | None) -> Project:
 
 def needs_harmony(project: Project) -> bool:
     """화음을 치는 트랙이 하나도 없고(멜로디 · 베이스 같은 한 줄짜리만) 음은 있는 곡 — 코드를 읽을 게 아니라 붙여야 한다."""
-    pitched = [t for t in project.tracks if not t.is_drum and t.notes]
+    pitched = [t for t in project.tracks if t.tonal]
     return bool(pitched) and all(is_line(t) for t in pitched)
 
 
@@ -341,7 +352,7 @@ def harmonize(project: Project, key: KeyInfo | None = None, color: str | None = 
     노팅엄 민요에서 조성 일치가 77 → 34%로 떨어지고 문턱을 둬도 나아지지 않아 뺐다.
     color: 코드 색(COLORS). 없으면 기본."""
     bpb = project.beats_per_bar
-    lines = [t for t in project.tracks if not t.is_drum and t.notes]
+    lines = [t for t in project.tracks if t.tonal]
     basses = [t for t in lines if _is_bass(t)] if len(lines) > 1 else []
     tune = [n for t in lines if t not in basses for n in t.notes]
     low = [n for t in basses for n in t.notes]

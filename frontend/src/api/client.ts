@@ -1,3 +1,4 @@
+import type { Phrase } from '../samples/analyze'
 import type { ChatResponse, Harmony, Note, Project, RecentProject, SessionData, ToolStep, VersionInfo } from './types'
 
 const BASE = '/api/v1'
@@ -165,6 +166,13 @@ export async function setInstrument(
   )
 }
 
+/** 멜로디 미디에서 네 마디 멜로디를 읽는다 (서버에 저장하지 않는다). 멜로디가 없는 파일은 null */
+export async function readPhrases(files: File[]): Promise<(Phrase | null)[]> {
+  const body = new FormData()
+  for (const f of files) body.append('files', f)
+  return parse(await fetch(`${BASE}/samples/phrases`, { method: 'POST', body }))
+}
+
 /** 내 샘플 이름표 (backend app/tools/samples.py SampleInfo). 소리 파일은 보내지 않는다 */
 export interface SampleInfo {
   id: string
@@ -176,6 +184,7 @@ export interface SampleInfo {
   brightness: number
   drum: string | null
   groove: { bpm: number; beats: number; hits: [number, number, number][] } | null
+  phrase?: Phrase | null
 }
 
 /** 화면에서 드럼 레인 하나의 소리를 내 샘플로 (null이면 그 레인의 샘플을 빼고 킷 소리로). 바로 새 버전 */

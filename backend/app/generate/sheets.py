@@ -11,17 +11,11 @@ pre 줄은 프리(앞 네 마디)와 브리지(여덟 마디)가 같이 쓴다: 
 
 from dataclasses import replace
 
-from app.generate.sheet import Part, Sheet
-
-KICK, RIM, SNARE, CLAP, HAT = 36, 37, 38, 39, 42
-
-# 대선율: 메인 루프가 짧게 움직이는 동안 길게 움직이는 한 줄. 두 번째 박에서 들어와 루프와 같은 때에 치지 않는다
-COUNTER = Part("Counter", "color", "arp", program=73, low=67, voice=("3", "5", "1"), volume=76, velocity=78, gate=.96, late=.02, pan=-24, rows={
-    "all": ("....2-------1---", "3---------------", "....3-------2---", "1-----------...."), "verse": (),
-    "pre": (), "stop": ()})
-# 보컬 찹: 두 마디 · 네 마디 끝에서 짧게 답한다. 노래가 있는 곡에서는 줄 대신 노래가 쉬는 자리마다 (sheet.replies)
-VOX = Part("Vox", "color", "arp", program=85, low=60, voice=("1", "3", "5"), volume=96, velocity=86, gate=.9, pan=18, sample="voice", answer=True, rows={
-    "all": ("................", "..........3-.2..", "................", "......2-..3-1---"), "verse": (), "pre": (), "stop": ()})
+from app.generate.club import CLUB
+from app.generate.extras import EXTRAS
+from app.generate.hiphop import HIPHOP as KINDS
+from app.generate.sheet import CLAP, COUNTER, HAT, KICK, RIM, SNARE, VOX, Part, Sheet
+from app.generate.stack import SYNTHS
 
 # 2026년 K-POP에서 두드러진 하우스 · UK 개러지: 벌스는 킥이 비는 투스텝, 후렴은 박마다 킥 + 뒷박 오픈햇
 KPOP = Sheet("K-POP 밴드", kit=26, swing=.03, parts=(
@@ -142,6 +136,6 @@ RNB = Sheet("R&B 밴드", kit=24, swing=.045, sounds={SNARE: "snare_soft", KICK:
     replace(COUNTER, volume=74), VOX,
 ))
 
-SHEETS = {"kpop": KPOP, "trap": HIPHOP, "pop": POP, "rnb": RNB}
+SHEETS = {k: replace(s, extra=(*EXTRAS[k], *SYNTHS.get(k, ()))) for k, s in {"kpop": KPOP, "trap": HIPHOP, "pop": POP, "rnb": RNB, **CLUB, **KINDS}.items()}
 
 __all__ = ["SHEETS"]

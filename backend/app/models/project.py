@@ -74,6 +74,11 @@ class Track(BaseModel):
     notes: list[Note] = Field(default_factory=list)
 
     @property
+    def tonal(self) -> bool:
+        """화음을 이루는 음이 있나. 드럼과 GM 효과음(119번부터: 거꾸로 심벌 · 총소리 …)은 음 번호가 음정이 아니다"""
+        return bool(self.notes) and not self.is_drum and self.program < 119
+
+    @property
     def pitch_range(self) -> tuple[int, int] | None:
         if not self.notes:
             return None
@@ -114,7 +119,10 @@ class BandPlan(BaseModel):
     tracks: dict[str, str] = Field(description="밴드 안의 이름 → 트랙 id")
     chords: list[tuple[float, float, str]] = Field(description="깔 때 따라간 코드 (시작 박, 끝 박, 이름)")
     riff: list[tuple[int, int, int]] = Field(default_factory=list, description="앱이 지은 메인 루프 (칸, 누르는 칸, 음). app/generate/riff.py")
+    under: list[tuple[int, int, int, int]] = Field(default_factory=list, description="두 손 건반이 그 밑에서 치는, 사람 연주에서 옮긴 화음 · 왼손 (칸, 누르는 칸, 음, 근음). 비면 앱이 짚는다")
+    hook: str | None = Field(default=None, description="그 루프가 샘플팩의 멜로디 미디면 그 이름")
     grooves: dict[str, str] = Field(default_factory=dict, description="역할 → 리듬 씨앗, lock = 킥 · 베이스 (app/generate/vary.py). 비면 연주표 그대로 (예전 곡)")
+    moods: list[str] = Field(default_factory=list, description="깔 때 말한 분위기. 뒤에 잇는 구간의 코드 · 악기도 이것을 따른다")
     mark: str = Field(description="깐 음표의 지문 — 그대로면 사용자가 고치지 않은 연주")
 
 

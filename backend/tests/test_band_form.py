@@ -34,7 +34,7 @@ def test_the_same_band_plays_the_whole_song(style):
     assert [x.kind for x in q.song_form] == ["verse", "pre", "chorus"] * 2 + ["bridge", "chorus", "outro"] and q.bar_count == 60
     assert [(t.id, t.name, t.program, t.sample) for t in q.tracks if not t.name.startswith(("Main Loop · ", "Swell", "Riser", "Impact"))] == [(t.id, t.name, t.program, t.sample) for t in p.tracks]
     assert "부르지 마" in r.data["next"] and "벌스답게 덜고" in r.summary
-    low = "808" if "808" in sec else "Bass"
+    low = next(n for n in ("808", "Log Bass", "Bass") if n in sec)
     step = 2 if style == "drill" else 1  # 드릴은 두 마디가 한 묶음, 덜어 낸 브리지에서는 둘째 마디에 킥이 없다
     for name in ("Kick", low):
         for a, b in ((0, 8), (8, 12), (12, 20), (40, 48), (48, 56)):

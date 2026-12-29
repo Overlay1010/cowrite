@@ -155,7 +155,9 @@ def _pedal(line: list[Note], z: _Band) -> list[Note]:
     """멜로디를 다음 음까지 울린다. 신스로 치던 미디는 음이 0.2박이라 피아노로는 뚝뚝 끊겼다"""
     out, line = [], sorted(line, key=lambda n: n.start)
     for n, after in zip(line, [*(n.start for n in line[1:]), z.n * BAR]):
-        end = max(n.start + n.duration, min(after, n.start + RING, _until(n.start, z)))
+        c = z.at(n.start + .06)
+        rubs = (n.pitch - 1 - c.root) % 12 in INTERVALS.get(c.quality, (0, 4, 7))  # type: ignore[operator]  # 짧아서 스치게 둔 음(sung_over)까지 길게 울리면 부딪힌다
+        end = max(n.start + n.duration, min(after, n.start + (BRUSHED if rubs else RING), _until(n.start, z)))
         out.append(n.model_copy(update={"duration": round(end - n.start, 4)}))
     return out
 

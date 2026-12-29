@@ -53,11 +53,11 @@ def test_songs_do_not_share_their_notes(style):
     songs = [by(run_tool(song().model_copy(update={"id": f"s{i}"}), "arrange", {"style": style, "parts": BAND}).project) for i in range(8)]
 
     def kinds(name):
-        return len({tuple(n.pitch for n in t[name].notes if n.start < 16) for t in songs})
-    keys = next(p.name for p in SHEETS[style].parts if p.role == "keys")
+        return len({tuple(n.pitch for x in (name if isinstance(name, tuple) else (name,)) if x in t for n in t[x].notes if n.start < 16) for t in songs})
+    keys = tuple(p.name for p in SHEETS[style].parts if p.role == "keys")[:9 if style == "traprock" else 1]  # 트랩 록은 기타 넷이 번갈아 나와 한데 센다
     bass = next(p.name for p in SHEETS[style].parts if p.role == "bass")
     hands = VOICES[style].hands  # 두 손 건반이 화음까지 치는 장르는 건반 반주가 따로 없다
-    assert kinds("Main Loop") == 8 and kinds(bass) >= 5 and (hands and not any(keys in t for t in songs) or kinds(keys) >= 5)
+    assert kinds("Main Loop") == 8 and kinds(bass) >= 5 and (hands and not any(keys[0] in t for t in songs) or kinds(keys) >= 5)
     assert style == "drill" or kinds("Pad") >= 3  # 드릴은 패드가 없는 곡도 있다 (arrange._thin)
     assert hands or len({t["Main Loop"].program for t in songs}) >= 2  # 두 손 건반은 늘 피아노
 

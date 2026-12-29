@@ -46,6 +46,12 @@ GUNSHOTS = tuple(Part("Gunshot", "extra", "line", program=127, low=48, volume=78
 # 808은 한 옥타브 아래(low=24)라 낮은 소리가 겹치지 않는다
 LEAD_BASS = Part("Lead Bass", "extra", "line", program=87, low=36, volume=90, velocity=98, gate=.95, slide=True, fixed=True, follow="808", rows={})
 
+# 발라드 · 어쿠스틱 팝: 녹음된 현 · 호른 · 하프로 길게 (arrange.RECORDED)
+CELLO = _line("Cello", 42, 48, 84, 22, "1---------------", "2---------------", "1---------------", "3-------2-------", gate=1.0)
+HORN = _hit("Horn", 60, 55, 70, -24, "x---------------", voice=("1", "5"), gate=1.0)
+VIOLIN = _line("Violin", 40, 72, 76, -28, "3---------------", "2-------3-------", "4---------------", "3---------------", gate=1.0)
+HARP = _line("Harp", 46, 64, 84, 28, "1-2-3-4---------", "................", "1-2-3-4-5-------", "................", gate=1.0)
+
 EXTRAS: dict[str, tuple[tuple[Part, ...], ...]] = {
     "kpop": ((PERCS, RIDES, TOMS), (BRASS, MUTED, ORGAN, MARIMBA), (CHOIR, HIGH, CHIME)),
     "pop": ((PERCS, RIDES, TOMS), (MARIMBA, ORGAN, BRASS, _line("Banjo Pick", 25, 60, 83, -30, "1.2.3.2.1.2.3.2.", "1.2.3.2.3.2.1.2.")), (CHOIR, HIGH, CHIME)),
@@ -69,6 +75,18 @@ EXTRAS: dict[str, tuple[tuple[Part, ...], ...]] = {
     "reggaeton": ((RIDES, TOMS, OPENS), (MARIMBA, BRASS, _line("Steel Guitar", 25, 60, 89, -30, "1..2..3.1..2..3.", "1..2..3.1..3.2.."), _hit("Accordion", 21, 60, 72, 24, "......x-......x-", "......x-....x-..")),
                   (CHOIR, HIGH, CHIME)),
     "afrobeats": ((RIDES, TOMS, OPENS), (MARIMBA, BRASS, ORGAN, _line("Kalimba", 108, 67, 79, 30, "1..3..2...3..1..", "..2..3..1...2...", sample="12")), (CHOIR, HIGH, CHIME)),
+    # K-POP · 팝 · R&B · 하우스의 갈래 (kinds.py)
+    "kpop_hiphop": ((PERCS, OPENS, RIDES), (BRASS, ORGAN, MARIMBA)),
+    "synthpop": ((PERCS, RIDES), (MARIMBA, MUTED, BRASS)),
+    "ballad": ((RIDES, TOMS), (CELLO, HORN), (VIOLIN, HARP)),
+    "acoustic": ((PERCS, TOMS), (CELLO, HARP, MARIMBA)),
+    "trapsoul": ((PERCS, OPENS), (MUTED, MARIMBA, _line("Vibraphone", 11, 67, 82, 30, "....1..2........", "..........3.2.1."))),
+    "neosoul": ((PERCS, OPENS), (MUTED, ORGAN, BRASS)),
+    "deephouse": ((PERCS, RIDES, TOMS), (ORGAN, MARIMBA, MUTED)),
+    "techhouse": ((RIDES, PERCS, TOMS), (ORGAN, MARIMBA, BRASS)),
+    "amapiano": ((PERCS, OPENS, TOMS), (ORGAN, BRASS, _line("Kalimba", 108, 67, 79, 30, "1..3..2...3..1..", "..2..3..1...2...", sample="12"))),
+    "ukgarage": ((PERCS, RIDES, TOMS), (ORGAN, MARIMBA, BRASS)),
+    "traprock": ((PERCS, RIDES, TOMS), (CELLO, ORGAN)),
 }
 
 __all__ = ["EXTRAS", "SAMPLED"]

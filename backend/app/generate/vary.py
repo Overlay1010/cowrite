@@ -190,7 +190,8 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
         band = [p for p in sheet.parts if p.name == "Kick" or p.kind != "drum" and p.role in ("bass", "keys", "arp")]
         rest = [replace(p, rows={k: v for k, v in p.rows.items() if k != "all"}) for p in band]
         moves = _moves(r, keep, rest)
-        new = {p.name: replace(p, rows={**_moved(q, moves).rows, "all": mine.get(p.name, p.rows["all"])}) for p, q in zip(band, rest)}
+        told = lambda p: {k.partition("/")[2]: rows for k, rows in mine.items() if k.startswith(f"{p.name}/")}  # noqa: E731  # "기타/verse" = 후렴 말고 그 구간의 줄
+        new = {p.name: replace(p, rows={**_moved(q, moves).rows, "all": mine.get(p.name, p.rows["all"]), **told(p)}) for p, q in zip(band, rest)}
         sheet = replace(sheet, parts=tuple(new.get(p.name, p) for p in sheet.parts))
     locked = [p for p in sheet.parts if p.name == "Kick" or p.role == "bass"]
     kick = next(p for p in sheet.parts if p.name == "Kick")

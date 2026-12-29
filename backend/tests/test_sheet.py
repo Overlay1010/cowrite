@@ -37,7 +37,7 @@ def steps(track, bar):
 
 @pytest.mark.parametrize("style", SHEETS)
 def test_every_row_is_one_bar_of_known_marks(style):
-    marks = {"drum": set(LOUD), "line": set("RO357>"), "chord": set("xo"), "arp": set("123456")}
+    marks = {"drum": set(LOUD), "line": set("RO3579>"), "chord": set("xog"), "arp": set("123456")}
     for part in SHEETS[style].parts:
         for rows in part.rows.values():
             for row in rows:
@@ -50,6 +50,8 @@ def test_every_row_is_one_bar_of_known_marks(style):
 def test_every_part_plays_in_every_section_and_stays_in_the_song(style):
     p, t = lay(style)
     assert sections(p, 24)[::4] == ["verse", "verse", "pre", "chorus", "chorus", "chorus"]  # 내려오며 끝나도 후렴
+    if style == "traprock":  # 기타 넷은 벌스와 후렴에서 번갈아 나온다 (2026-12-30): 어느 구간에나 한 대는 친다
+        t["Guitars"] = Track(id="g", name="Guitars", notes=[n for name in ("Clean Guitar", "Strum Guitar", "Dist Guitar L", "Dist Guitar R") for n in t.pop(name).notes])
     for name, track in t.items():
         assert max(n.start + n.duration for n in track.notes) <= 96.01, name
         if name not in ("Drum FX", "Clean Guitar"):  # 크래시는 구간 첫 박, 기타는 멜로디가 쉴 때만
@@ -94,3 +96,17 @@ def test_tool_lays_new_genres_with_pack_sounds():
     assert run_tool(song(), "arrange", {"style": "rnb", "parts": parts}).project.tracks[-1].sample is None  # 팩이 없어도 깔린다
     waltz = song().model_copy(update={"time_signature": (3, 4)})
     assert run_tool(waltz, "arrange", {"style": "kpop", "parts": parts}).project  # 4/4가 아니면 가까운 장르로
+
+
+def test_trap_rock_guitars_play_like_guitars():
+    """기타소리가 "가짜같은데" (2026-12-30): 뜯은 줄은 이어 울리고, 같은 줄은 겹치지 않고, 스트럼은 줄을 차례로 훑는다"""
+    p = song(150)
+    p = run_tool(p, "arrange", {"style": "traprock", "parts": [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]}).project
+    t = {x.name: x for x in p.tracks}
+    clean = sorted(t["Clean Guitar"].notes, key=lambda n: n.start)
+    assert not [1 for i, a in enumerate(clean) for b in clean[i + 1:] if abs(a.pitch - b.pitch) <= 2 and b.start < a.start + a.duration - .01]
+    strum = sorted(t["Strum Guitar"].notes, key=lambda n: n.start)
+    assert len({n.start for n in strum}) == len(strum)  # 한꺼번에 누르지 않는다
+    for left in ("Dist Guitar L", "Dist Guitar R"):
+        roots = sorted(t[left].notes, key=lambda n: n.start)[:3]
+        assert roots[2].pitch - roots[0].pitch == 12  # 근음 · 5음 · 옥타브

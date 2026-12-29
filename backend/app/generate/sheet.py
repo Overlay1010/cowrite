@@ -3,8 +3,8 @@
 장르마다 코드를 새로 짜면(jpop.py · funk.py) 끝이 없다 — "더많은 장르가있는데 이걸 다 할순없나???" (2026-12-23).
 한 마디는 16분음표 칸 16자. 파트마다 구간(verse · pre · chorus …)별로 마디 줄을 적고, 없으면 all을 쓴다. 빈 줄 묶음 ()은 쉼.
 - drum : X 아주 세게 · x 세게 · o 여리게 · g 고스트 · + 오픈햇 · r 한 칸에 두 번 · t 두 칸에 세 번 (뒤 칸은 .)
-- line : R 근음 · O 옥타브 위 · 3 5 7 코드 음 · > 다음 근음으로 다가가는 음 · - 이어 누름
-- chord: x 세게 · o 여리게 · - 이어 누름 (음은 voice)
+- line : R 근음 · O 옥타브 위 · 3 5 7 코드 음 · 9 옥타브 위의 9음 (곡에 없는 음이면 5음) · > 다음 근음으로 다가가는 음 · - 이어 누름
+- chord: x 세게 · o 여리게 · g 아주 여리게 · - 이어 누름 (음은 voice)
 - arp  : 1~6 코드 음을 아래부터 센 번호 · - 이어 누름
 음 높이 · 멜로디와 부딪힘은 여기서 맡고, 표에는 적지 않는다.
 """
@@ -52,6 +52,8 @@ class Part:
     tone: dict[str, int] = field(default_factory=dict)  # 바라는 소리 성격 (app/tools/samples.py Character). LLM이 적으면 그쪽이 먼저
     fixed: bool = False  # 그 장르의 얼굴이 되는 리듬 (레게톤의 뎀보 …). 곡마다 다르게 할 때 옮기지 않는다
     slide: bool = False  # line만: 이어 누르다 다른 음(O 5 7 >)으로 갈 때 미끄러진다. 앞 음을 다음 음과 겹쳐 두면 화면이 다시 치지 않고 음 높이만 옮긴다 (instruments.ts)
+    ring: bool = False  # line만: 기타처럼 뜯은 줄이 계속 울린다 (같은 줄을 다시 뜯거나 코드가 바뀔 때까지)
+    shape: str = ""  # chord만: 기타로 짚는 모양 (voice 대신). barre = 다섯 줄(1 5 1 3 5), 뒷박은 가는 세 줄만 올려 친다 · power = 근음 · 5음 · 옥타브
     follow: str = ""  # 이 이름의 파트와 같은 리듬으로 (드릴의 리드 베이스 = 808)
     sample: str = ""  # program 말고 이 소리와 닮은 것을 찾는다 (808 · pluck · voice, app/tools/samples.py prints)
 
@@ -89,7 +91,7 @@ def tone(c: ChordSpan, name: str) -> int | None:
 
 def _colored(part: Part, c: ChordSpan) -> tuple[str, ...]:
     """코드에 7음 · 9음이 있는데 표에 없으면 근음 대신 친다 (근음은 베이스가 친다)"""
-    if part.kind != "chord" or "1" not in part.voice:
+    if part.kind != "chord" or "1" not in part.voice or part.program in (29, 30):  # 디스토션 기타는 근음과 5음만 (7 · 9음은 뭉개진다)
         return part.voice
     steps = set(INTERVALS.get(c.quality, ())) if c.quality != "sus2" else set()
     more = [n for n, own in (("9", {2}), ("7", {9, 10, 11})) if n not in part.voice and own & steps]
@@ -182,7 +184,9 @@ class _Player:
                 else:
                     low = _near(c.root, part.low)  # type: ignore[arg-type]
                     pc = tone(c, ch)
-                    p = low + 12 if ch == "O" else _near(pc if pc is not None else tone(c, "5"), low)  # type: ignore[arg-type]
+                    if ch in "79" and part.role != "bass" and (pc not in self.key or z.rub(pc, t, t + length) >= RUB):  # type: ignore[arg-type]
+                        ch, pc = "5", tone(c, "5")
+                    p = low + 12 if ch == "O" else low + 14 if ch == "9" else _near(pc if pc is not None else tone(c, "5"), low)  # type: ignore[arg-type]
                 if part.slide and ch in "O57>" and out and out[-1].pitch != p and t - out[-1].start - out[-1].duration < TIED:
                     out[-1] = out[-1].model_copy(update={"duration": round(t - out[-1].start + SLIDE, 4)})
                 turn = next((x for x in z.chords if t + .3 < x.start < t + length - .2 and x.root != c.root), None)
@@ -201,11 +205,35 @@ class _Player:
                 continue
             cuts = [t, *(x.start for x in z.chords if t + .3 < x.start < t + length - .3), t + length]  # 누르는 동안 코드가 바뀌면 새로 짚는다
             for s, e in zip(cuts, cuts[1:]):
-                ps = self.voicing(part, z.at(s + 0.06), s, e)
+                ps = _fretted(z.at(s + 0.06), part.low, part.shape) if part.shape else self.voicing(part, z.at(s + 0.06), s, e)
+                if part.shape == "barre" and round(s / self.step) % 4 == 2:
+                    ps = ps[:1:-1]
                 if part.role == "extra":  # 더한 악기가 노래와 반음으로 부딪히면 그 음은 빼고
                     ps = [p for p in ps if z.rub(p, s, e) < RUB]
                 out += [_note(p, s + i * part.strum, e - s - i * part.strum, v(LOUD[ch]) - 2 * i) for i, p in enumerate(ps)]
-        return out
+        return _ringing(out, z.chords, z.n * BAR) if part.ring else out
+
+
+def _fretted(c: ChordSpan, low: int, shape: str) -> list[int]:
+    """굵은 줄부터. 넓게 벌려 짚어야 건반이 아니라 기타로 들린다"""
+    tones = INTERVALS.get(c.quality, (0, 4, 7))  # type: ignore[arg-type]
+    third = next((i for i in (3, 4, 2, 5) if i in tones), 12)
+    fifth = next((i for i in (7, 6, 8) if i in tones), 7)
+    root = _near(c.root, low)  # type: ignore[arg-type]
+    return [root, root + fifth, root + 12, root + 12 + third, root + 12 + fifth][:3 if shape == "power" else 5]
+
+
+STRING = 2  # 반음. 이만큼 가까운 음은 같은 줄에서 뜯은 것으로 본다
+
+
+def _ringing(notes: list[Note], chords: list[ChordSpan], end: float) -> list[Note]:
+    turns = sorted({c.start for c in chords if c.start} | {end})
+    out = []
+    for i, n in enumerate(notes):
+        stop = next((t for t in turns if t > n.start + .3), end)
+        stop = min(stop, next((m.start for m in notes[i + 1:] if abs(m.pitch - n.pitch) <= STRING), stop))
+        out.append(n.model_copy(update={"duration": round(max(n.duration, stop - n.start - .02), 4)}))
+    return out
 
 
 def band(sheet: Sheet, project: Project, chords: list[ChordSpan], kinds: list[str], roles: list[str], ids: Callable[[], str]) -> list[Track]:
@@ -224,7 +252,7 @@ def band(sheet: Sheet, project: Project, chords: list[ChordSpan], kinds: list[st
             drum = part.kind == "drum"
             out.append(Track(id=ids(), name=part.name, program=sheet.kit if drum else part.program, program_set=True, is_drum=drum,
                              volume=part.volume, pan=part.pan, drum_sounds=sheet.sounds if drum else {},
-                             use="chords" if part.role in ("color", "extra") and not drum or (part.role == "keys" and part.kind == "arp") else None,  # 멜로디로 읽지 않게
+                             use="chords" if part.role in ("color", "extra") and not drum or (part.role == "keys" and part.kind in ("arp", "line")) else None,  # 멜로디로 읽지 않게
                              notes=sorted(kept, key=lambda n: (n.start, n.pitch))))
     if "drums" in roles and out:
         turns = [(b, link(project.id, b, z.kinds[b])) for b in range(z.n) if z.start[b]]

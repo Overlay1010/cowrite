@@ -107,7 +107,7 @@ class ChordPlan(BaseModel):
 class SongPart(BaseModel):
     """송폼 한 구간 (마디는 1부터, 끝 포함)."""
 
-    kind: Literal["verse", "pre", "chorus", "bridge", "outro"]
+    kind: Literal["intro", "verse", "pre", "chorus", "bridge", "outro"]
     start: int = Field(ge=1)
     end: int = Field(ge=1)
 

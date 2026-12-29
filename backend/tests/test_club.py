@@ -3,7 +3,10 @@
 import pytest
 
 from app.generate import riff
+from app.generate.chords import place
 from app.generate.extras import EXTRAS
+from app.generate.hands import _pedal
+from app.generate.jpop import _Band
 from app.generate.sheet import CLAP, KICK, RIM, SNARE
 from app.harmony.harmonize import GENRE_LOOPS
 from app.models.project import Note, Track
@@ -17,7 +20,14 @@ BONES = {  # 드럼 음 → 두 마디의 칸. 곡이 달라져도 그 장르로
     "drill": {CLAP: ({8}, {12})},
     "reggaeton": {KICK: ({0, 4, 8, 12},) * 2, SNARE: ({3, 6, 11, 14},) * 2},
     "afrobeats": {RIM: ({0, 3, 6, 10, 12},) * 2},
+    # 갈래 (app/generate/kinds.py)
+    **{k: {KICK: ({0, 4, 8, 12},) * 2, CLAP: ({4, 12},) * 2} for k in ("deephouse", "techhouse", "synthpop")},
+    "amapiano": {KICK: ({0, 4, 8, 12},) * 2},
+    "ballad": {}, "acoustic": {CLAP: ({4, 12},) * 2}, "neosoul": {},
+    **{k: {CLAP: ({8},) * 2} for k in ("traprock", "kpop_hiphop")}, "trapsoul": {},
 }
+HALF = {"drill", "traprock", "kpop_hiphop", "trapsoul"}
+COLOR = {"하우스", "드릴", "레게톤", "아프로비츠", "힙합", "R&B", "팝", *GENRE_LOOPS}
 
 
 def hits(project, pitch, bar):
@@ -27,14 +37,14 @@ def hits(project, pitch, bar):
 @pytest.mark.parametrize("style", BONES)
 def test_every_song_keeps_the_beat_of_its_genre(style):
     for k in range(6):
-        base = song(142) if style == "drill" else song()
+        base = song(142) if style in HALF else song()
         r = run_tool(base.model_copy(update={"id": f"c{k}"}), "arrange", {"style": style, "parts": BAND})
         p = r.project
         assert {"Main Loop", "Dark Keys" if style == "drill" else "Pad"} <= by(p).keys() and p.band.style == style
         last = p.bar_count // 8 * 8 - 8  # 필인이 없는 묶음의 앞 두 마디
         for pitch, bars in BONES[style].items():
             assert tuple(hits(p, pitch, last + b) for b in (0, 1)) == bars, (k, pitch)
-        assert p.chord_plan.color.partition(":")[0] in {"하우스", "드릴", "레게톤", "아프로비츠"}  # 공용 색으로 떨어지지 않는다
+        assert p.chord_plan.color.partition(":")[0] in COLOR  # 공용 색으로 떨어지지 않는다
 
 
 def test_new_genres_turn_every_bar():
@@ -162,3 +172,27 @@ def test_left_out_instruments_do_not_come_back():
         assert longer.bar_count > p.bar_count and {t for t in _tunes(longer) if "Loop ·" not in t} - {"Swell", "Riser", "Impact"} == _tunes(p)  # 구간을 넘기는 효과음
     said = [{**x, "program": 89} if x["role"] == "pad" else x for x in BAND]
     assert "Pad" in by(run_tool(song(142), "arrange", {"style": "drill", "parts": said}).project)  # 악기를 말한 파트는 빼지 않는다
+
+
+def test_trap_rock_is_rock_over_trap_drums():
+    """"드럼은 트랩드럼으로하고 반주는 록으로하고" (2026-12-29): 좌우 디스토션 기타가 근음 · 5음만, 샘플 말고 녹음된 기타로. 킥마다 808"""
+    t = by(run_tool(song(142), "arrange", {"style": "traprock", "parts": BAND}).project)
+    left, right = t["Dist Guitar L"], t["Dist Guitar R"]
+    assert (left.program, right.program, left.sample, right.sample) == (30, 29, None, None) and left.pan < 0 < right.pan
+    assert {round(n.start * 4) for n in left.notes} == {round(n.start * 4 - .05) for n in right.notes}
+    for n, m in zip(left.notes, left.notes[1:]):
+        assert abs(n.start - m.start) > .1 or abs(n.pitch - m.pitch) in (5, 7)
+    assert {round(n.start * 4) for n in t["Kick"].notes} <= {round(n.start * 4) for n in t["808"].notes}
+
+
+def test_amapiano_bass_is_the_log_drum():
+    b = by(run_tool(song(), "arrange", {"style": "amapiano", "parts": BAND}).project)["Log Bass"]
+    assert b.sample.id == "builtin:log"
+
+
+def test_short_grace_notes_do_not_ring_into_the_chord():
+    """발라드 · 네오소울: 짧아서 스치게 둔 음까지 두 박을 울려 코드와 부딪혔다 (2026-12-29)"""
+    z = _Band(song(), place(["Db"], 0, 16, 16), ["verse"] * 4)
+    note = lambda p, t: Note(pitch=p, start=t, duration=.25, velocity=90)  # noqa: E731
+    out = _pedal([note(78, 0), note(77, 4)], z)
+    assert out[0].duration <= .75 and out[1].duration >= 1.5

@@ -19,19 +19,25 @@ from app.tools.base import ToolError, ToolResult
 from app.tools.instrument import display_name
 
 TITLE = {"trap": "트랩", "melodic": "멜로딕 트랩", "rage": "레이지", "plugg": "플러그", "jersey": "저지 클럽", "pop": "팝", "kpop": "K-POP", "rnb": "R&B", "jpop": "J-POP", "funk": "펑크", "house": "하우스", "lofi": "로파이",
-         "boombap": "붐뱁", "drill": "드릴", "reggaeton": "레게톤", "afrobeats": "아프로비츠", "rock": "록", "soul": "소울", "jazz": "재즈", "latin": "라틴"}
+         "boombap": "붐뱁", "drill": "드릴", "reggaeton": "레게톤", "afrobeats": "아프로비츠", "rock": "록", "soul": "소울", "jazz": "재즈", "latin": "라틴",
+         "kpop_hiphop": "K-POP 힙합 댄스", "synthpop": "신스팝", "ballad": "발라드", "acoustic": "어쿠스틱 팝", "trapsoul": "트랩소울", "neosoul": "네오소울", "deephouse": "딥 하우스", "techhouse": "테크 하우스",
+         "amapiano": "아마피아노", "ukgarage": "UK 개러지", "traprock": "트랩 록"}
 TEMPO = {"trap": (120, 160), "pop": (90, 128), "kpop": (98, 132), "rnb": (62, 100), "jpop": (135, 190), "funk": (88, 114), "house": (116, 130),
          "lofi": (70, 88), "boombap": (84, 100), "rock": (105, 148), "soul": (76, 108), "jazz": (105, 215), "latin": (92, 126),
-         "melodic": (120, 165), "rage": (142, 172), "plugg": (130, 165), "jersey": (126, 148), "drill": (136, 150), "reggaeton": (86, 102), "afrobeats": (96, 114)}
+         "melodic": (120, 165), "rage": (142, 172), "plugg": (130, 165), "jersey": (126, 148), "drill": (136, 150), "reggaeton": (86, 102), "afrobeats": (96, 114),
+         "kpop_hiphop": (125, 156), "synthpop": (92, 134), "ballad": (58, 86), "acoustic": (76, 122), "trapsoul": (118, 160), "neosoul": (72, 98), "deephouse": (117, 126), "techhouse": (122, 132),
+         "amapiano": (107, 116), "ukgarage": (126, 138), "traprock": (126, 182)}
 TOO_FAR = .3  # 옥타브. 템포가 폭에서 이보다(23%쯤) 벗어나면 뺀다
-FEEL = {"trap": 2.0, "drill": 2.0, "melodic": 2.0, "rage": 2.0, "plugg": 2.0, "rnb": .5}  # 적힌 템포의 두 배 · 절반으로도 느끼는 장르 (70 BPM 트랩, 140 BPM R&B)
-HIPHOP = ("trap", "melodic", "rage", "drill", "plugg", "boombap", "jersey", "lofi")  # "힙합안에 장르가 여러개야" (2026-12-29): 힙합이라고만 하면 이 가운데 셋
-NOW = ("trap", "melodic", "rage", "plugg", "boombap", "jersey", "pop", "kpop", "rnb", "house", "drill", "reggaeton", "afrobeats")  # "팝이나 트랩 하우스가 요즘 노래아니야?? rnb도 있고" (2026-12-23) — 비슷하면 이쪽을 먼저
+FEEL = {"trap": 2.0, "drill": 2.0, "melodic": 2.0, "rage": 2.0, "plugg": 2.0, "kpop_hiphop": 2.0, "trapsoul": 2.0, "traprock": 2.0, "rnb": .5}  # 적힌 템포의 두 배 · 절반으로도 느끼는 장르 (70 BPM 트랩, 140 BPM R&B)
+HIPHOP = ("trap", "melodic", "rage", "drill", "plugg", "boombap", "jersey", "lofi", "traprock")  # "힙합안에 장르가 여러개야" (2026-12-29): 힙합이라고만 하면 이 가운데 셋
+KINDS = {"hiphop": HIPHOP, "kpop": ("kpop", "kpop_hiphop", "synthpop", "ballad", "acoustic"), "pop": ("pop", "synthpop", "ballad", "acoustic"), "rnb": ("rnb", "trapsoul", "neosoul"),
+         "house": ("house", "deephouse", "techhouse", "amapiano", "ukgarage")}  # "힙합뿐만아니라 다른장르도 여러가지있는거아니야??" (2026-12-29)
+NOW = ("trap", "melodic", "rage", "plugg", "boombap", "jersey", "pop", "kpop", "rnb", "house", "drill", "reggaeton", "afrobeats", "kpop_hiphop", "synthpop", "ballad", "acoustic", "trapsoul", "neosoul", "deephouse", "techhouse", "amapiano", "ukgarage", "traprock")  # "팝이나 트랩 하우스가 요즘 노래아니야?? rnb도 있고" (2026-12-23) — 비슷하면 이쪽을 먼저
 MOST_HIPHOP = 2  # "힙합이라고안해도 이게 다어울릴순있는거잖아" (2026-12-29): 갈래끼리는 다른 노래로 들리니 둘까지. 셋이 다 힙합이면 다른 장르를 못 들어 본다
-FAMILY = ({"trap", "melodic"}, {"trap", "rage"}, {"trap", "plugg"}, {"trap", "drill"}, {"boombap", "lofi"}, {"jersey", "house"}, {"reggaeton", "latin"}, {"reggaeton", "afrobeats"}, {"latin", "afrobeats"}, {"pop", "kpop"}, {"rnb", "soul"}, {"rock", "jpop"})  # 셋이 서로 다르게 들리도록 한 갈래에서 하나만
+FAMILY = ({"kpop", "kpop_hiphop"}, {"kpop", "synthpop"}, {"pop", "synthpop"}, {"pop", "acoustic"}, {"ballad", "acoustic"}, *({a, b} for name in ("rnb", "house") for a in KINDS[name] for b in KINDS[name] if a < b), {"trap", "trapsoul"}, {"rage", "traprock"}, {"trap", "kpop_hiphop"}, {"soul", "neosoul"}, {"rock", "traprock"}, {"boombap", "neosoul"}, {"trap", "melodic"}, {"trap", "rage"}, {"trap", "plugg"}, {"trap", "drill"}, {"boombap", "lofi"}, {"jersey", "house"}, {"reggaeton", "latin"}, {"reggaeton", "afrobeats"}, {"latin", "afrobeats"}, {"pop", "kpop"}, {"rnb", "soul"}, {"rock", "jpop"})  # 셋이 서로 다르게 들리도록 한 갈래에서 하나만
 HINTS: dict[str, Callable[[int], bool]] = {  # 이미 있는 악기
     "rock": lambda p: 29 <= p <= 31, "jpop": lambda p: 29 <= p <= 31, "jazz": lambda p: p in (26, 32) or 56 <= p <= 67, "funk": lambda p: p in (7, 28, 36, 37),
-    "rnb": lambda p: p in (4, 5), "lofi": lambda p: p in (4, 5), "soul": lambda p: 16 <= p <= 18 or 56 <= p <= 67, "latin": lambda p: p in (24, 114),
+    "rnb": lambda p: p in (4, 5), "neosoul": lambda p: p in (4, 5), "acoustic": lambda p: p in (24, 25), "traprock": lambda p: 27 <= p <= 31, "lofi": lambda p: p in (4, 5), "soul": lambda p: 16 <= p <= 18 or 56 <= p <= 67, "latin": lambda p: p in (24, 114),
     "house": lambda p: p in (38, 39), **dict.fromkeys(("trap", "melodic", "rage", "plugg"), lambda p: p in (38, 39))}  # 신스 리드(80 ~ 87)는 어느 장르에나 있다
 
 
@@ -45,9 +51,9 @@ def score(project: Project, style: str) -> float:
 
 
 def ranked(project: Project, among: str | None = None) -> list[str]:
-    """보여 줄 순서. 앞의 셋은 서로 다른 갈래. among = hiphop이면 힙합의 갈래만"""
+    """보여 줄 순서. 앞의 셋은 서로 다른 갈래. among = hiphop · pop …이면 그 갈래만 (KINDS)"""
     if among:
-        return sorted(HIPHOP, key=lambda s: -score(project, s))
+        return sorted(KINDS[among], key=lambda s: -score(project, s))
     order = sorted(TITLE, key=lambda s: -score(project, s))
     first: list[str] = []
     for s in order:
@@ -83,7 +89,7 @@ def offer(project: Project, args: dict, run: Callable[[Project, dict], ToolResul
         raise failed
     names = " · ".join(m["title"] for m in made)
     return ToolResult(
-        summary=f"{'힙합의 갈래' if args.get('style') else '장르'}를 말하지 않아서 {names} 반주를 카드로 보여 줬어요 (아직 깔지 않음)",
+        summary=f"{f'{TITLE.get(broad, '힙합')}의 갈래' if (broad := args.get('style')) else '장르'}를 말하지 않아서 {names} 반주를 카드로 보여 줬어요 (아직 깔지 않음)",
         data={"offered": made, "tell": "아직 아무것도 깔지 않았다. 카드에서 '들어 보기'로 듣고 '이걸로 깔기'로 고르라고, 다른 장르는 말해 달라고 한두 문장으로만. "
                                        "깔았다고 말하지 말고 arrange를 다시 부르지 마"},
         view={"genres": {"version": project.version, "args": args, "options": made,

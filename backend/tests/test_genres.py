@@ -1,13 +1,16 @@
 """장르를 말하지 않은 반주: 셋을 카드로, 들어 보고 고르기 (2026-12-28 "응 그렇게해주고")."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agent.loop import _run_call
 from app.main import app
 from app.models.project import Note, Project, Track
 from app.store.memory import ProjectStore, store
 from app.tools import run_tool
-from app.tools.genres import FAMILY, HIPHOP, TITLE, ranked
+from app.tools.genres import FAMILY, HIPHOP, KINDS, TITLE, ranked
 
 WHOLE = [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]
 
@@ -37,6 +40,18 @@ def test_hiphop_alone_offers_its_kinds():
     assert len({x for i in range(20) for x in ranked(tune(92, f"g{i}"), "hiphop")[:3]}) >= 5  # 곡마다 다른 셋
     drums = run_tool(tune(), "arrange", {"parts": WHOLE[:2], "style": "hiphop"})
     assert drums.project.band.style == "trap"  # 파트만 집어 말했으면 묻지 않고
+
+
+@pytest.mark.parametrize("style", ["kpop", "pop", "rnb", "house"])
+def test_broad_names_offer_their_kinds_only_to_the_llm(style):
+    """"힙합뿐만아니라 다른장르도 여러가지있는거아니야??" (2026-12-29): 큰 이름만 말하면 갈래 셋을 카드로. 카드에서 고른 것 · 파트만 말한 것은 바로 깐다"""
+    r = _run_call(tune(), "arrange", json.dumps({"parts": WHOLE, "style": style}))[1]
+    view = r.view["genres"]
+    assert {c["style"] for c in [*view["options"], *view["more"]]} == set(KINDS[style]) and len(view["options"]) == 3 and "ask" not in view["args"] and f"{TITLE[style]}의 갈래" in r.summary
+    laid = run_tool(tune(), "arrange", {**view["args"], "style": style}).project
+    assert laid.band.style == style
+    assert _run_call(laid, "arrange", json.dumps({"parts": WHOLE, "style": style}))[1].changed_notes  # 이미 그 장르로 깐 곡은 다시 묻지 않는다
+    assert _run_call(tune(), "arrange", json.dumps({"parts": WHOLE[:2], "style": style}))[1].changed_notes
 
 
 def test_hiphop_kinds_show_up_without_saying_hiphop():

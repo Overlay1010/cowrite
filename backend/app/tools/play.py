@@ -27,7 +27,7 @@ from app.models.project import Note, Project, SongPart, Track
 from app.models.sound import heard_program, role_of
 from app.tools.base import Bar, ToolError, ToolResult
 
-KO = {"verse": "벌스", "pre": "프리코러스", "chorus": "후렴", "bridge": "브리지", "outro": "아웃트로"}
+KO = {"intro": "인트로", "verse": "벌스", "pre": "프리코러스", "chorus": "후렴", "bridge": "브리지", "outro": "아웃트로"}
 PART_KO = {"kick": "킥", "snare": "스네어", "hats": "하이햇", "bass": "베이스", "pad": "패드", "keys": "건반"}
 KICKS, SNARES, CLOSED, OPEN_HAT = (35, 36), (37, 38, 39, 40), (42, 44), 46
 LANES = {"kick": KICKS, "snare": SNARES, "hats": (*CLOSED, OPEN_HAT)}

@@ -144,6 +144,7 @@ def current_library() -> tuple[SampleInfo, ...]:
 # 내 샘플 목록(current_library)에는 넣지 않는다: "내 샘플로" · 추천 · 샘플팩 요약은 사용자가 넣은 것만 말해야 한다
 BUILTIN = (
     SampleInfo(id="builtin:808", name="808 Long", kind="bass", root=24, length=2.99, sustained=True, brightness=0),
+    SampleInfo(id="builtin:log", name="Log Drum", kind="bass", root=36, length=1.35, brightness=0),  # 아마피아노의 베이스
     SampleInfo(id="builtin:pluck", name="Pluck", kind="pluck", root=60, length=2.17, brightness=.37),
     SampleInfo(id="builtin:vocal_1", name="Vocal One Shot 1", kind="lead", root=58, length=1.14, brightness=.71),
     SampleInfo(id="builtin:vocal_2", name="Vocal One Shot 2", kind="lead", root=65, length=.96, brightness=.84),
@@ -222,9 +223,9 @@ NOT_PLAYED = re.compile(
     r"\b(fx|impact|reverse|ambience|bongo|conga|djembe|jamblock|tambourine|timbale?|cowbell|chacha|jingle|gunshot)s?\b", re.I)
 NOT_PLAYED_COST = 60
 # 장르 취향. 차분한 장르는 어두운 소리부터, 808은 트랩 말고는 뒤로 (로파이 베이스 후보가 전부 808이었다)
-MELLOW = {"lofi", "jazz", "soul", "boombap", "rnb"}
+MELLOW = {"lofi", "jazz", "soul", "boombap", "rnb", "trapsoul", "neosoul", "ballad", "acoustic", "deephouse"}
 MELLOW_BONUS = 30
-NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house", "kpop", "reggaeton", "afrobeats"}
+NO_808 = {"lofi", "jazz", "soul", "boombap", "pop", "rock", "funk", "latin", "house", "kpop", "reggaeton", "afrobeats", "synthpop", "ballad", "acoustic", "neosoul", "deephouse", "techhouse", "amapiano", "ukgarage"}
 GENRE_WORDS = {"lofi": re.compile(r"\blo-?fi\b|\bvinyl\b|\bdusty\b", re.I)}
 
 

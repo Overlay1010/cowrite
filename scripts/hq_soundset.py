@@ -46,7 +46,6 @@ PROGRAMS = {
     19: "organ",  # 처치 오르간 (파이프 오르간 녹음 — 해먼드 계열 16~18은 FluidR3 그대로)
     20: "harmonium",  # 리드 오르간
     24: "guitar-nylon", 25: "guitar-acoustic", 26: "guitar-electric", 27: "guitar-electric",
-    29: "guitar-electric", 30: "guitar-electric",  # 오버드라이브 · 디스토션은 같은 녹음을 앰프처럼 찌그러뜨린다 (audio/mix.ts) — dB는 27과 같게
     33: "bass-electric", 34: "bass-electric",  # 핑거 · 피크 베이스 (어쿠스틱 베이스 32는 콘트라베이스가 활로 켠 녹음이라 FluidR3)
     40: "violin", 42: "cello", 43: "contrabass", 46: "harp",
     56: "trumpet", 57: "trombone", 58: "tuba", 60: "french-horn",
@@ -157,7 +156,6 @@ def main() -> None:
     with ThreadPoolExecutor(12) as pool:
         dbs = {p: offset(p, s, notes[s], gm, pool) for p, s in PROGRAMS.items()}
     dbs |= {p: pad_offset(p, s, gm) for p, s in PROGRAMS.items() if s in FREEPATS}
-    dbs[29] = dbs[30] = dbs[27]  # 앰프로 찌그러뜨리기 전 크기가 같아야 한다 (audio/mix.ts)
     for program, source in PROGRAMS.items():
         print(f"{program:3} {gm[program]:28} {source:16} {dbs[program]:+5.1f} dB", file=sys.stderr)
     used = sorted(set(PROGRAMS.values()))

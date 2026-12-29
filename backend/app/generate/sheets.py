@@ -14,6 +14,7 @@ from dataclasses import replace
 from app.generate.club import CLUB
 from app.generate.extras import EXTRAS
 from app.generate.hiphop import HIPHOP as KINDS
+from app.generate.kinds import OTHERS
 from app.generate.sheet import CLAP, COUNTER, HAT, KICK, RIM, SNARE, VOX, Part, Sheet
 from app.generate.stack import SYNTHS
 
@@ -136,6 +137,6 @@ RNB = Sheet("R&B 밴드", kit=24, swing=.045, sounds={SNARE: "snare_soft", KICK:
     replace(COUNTER, volume=74), VOX,
 ))
 
-SHEETS = {k: replace(s, extra=(*EXTRAS[k], *SYNTHS.get(k, ()))) for k, s in {"kpop": KPOP, "trap": HIPHOP, "pop": POP, "rnb": RNB, **CLUB, **KINDS}.items()}
+SHEETS = {k: replace(s, extra=(*EXTRAS[k], *SYNTHS.get(k, ()))) for k, s in {"kpop": KPOP, "trap": HIPHOP, "pop": POP, "rnb": RNB, **CLUB, **KINDS, **OTHERS}.items()}
 
 __all__ = ["SHEETS"]

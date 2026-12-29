@@ -150,7 +150,7 @@ def _run_call(draft: Project, name: str, raw_args: str) -> tuple[Project, ToolSt
         return draft, ToolStep(name=name, ok=False, summary=msg), {"ok": False, "error": msg}
 
     try:
-        result = run_tool(draft, name, args)
+        result = run_tool(draft, name, {**args, "ask": True} if name == "arrange" else args)
     except ToolError as e:
         return draft, ToolStep(name=name, args=args, ok=False, summary=e.message), {"ok": False, "error": e.message}
 

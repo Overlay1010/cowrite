@@ -2,7 +2,7 @@ import * as Tone from 'tone'
 import type { AudioClip, Note, Track } from '../api/types'
 import { DRUM_DEFAULT, DRUM_ROLES, GM_NAMES, ROLE_DB, SNARE_LUFS, drumSample, gmProgramOf, kitOf } from './catalog'
 import { bufferIntegratedLoudness, bufferLoudness } from './loudness'
-import { levelGain, noteSource } from './soundset'
+import { currentSet, levelGain, noteSource } from './soundset'
 import { DRUM_DB } from './master'
 import { sampleBuffer, sampleMeta } from '../samples/library'
 import type { SampleMeta } from '../samples/analyze'
@@ -46,6 +46,7 @@ const BASS_GAIN = Math.pow(10, 3 / 20)
 const isBassProgram = (program: number) => program >= 32 && program <= 39
 
 function gmVoice(track: Track): Voice {
+  if (currentSet().id === 'hq' && GUITARS[gmProgramOf(track)]) return new GuitarVoice(track, GUITARS[gmProgramOf(track)])
   return sustains(gmProgramOf(track)) ? new LoopedVoice(track) : new SampledVoice(track)
 }
 
@@ -154,6 +155,125 @@ class SampledVoice implements Voice {
     this.sampler?.dispose()
     this.synth?.dispose()
     this.level.dispose()
+    this.output.dispose()
+  }
+}
+
+// ---------- 일렉 기타: 여러 번 나눠 친 녹음을 기타처럼 ----------
+
+/**
+ * 음마다 한 번 녹음한 기타를 그대로 틀면 세게 · 여리게 · 되풀이해도 같은 소리라 가짜로 들렸다 ("기타소리가 너무 촌스럽고 가짜같은데", 2026-12-30).
+ * - 같은 음을 다시 치면 다른 녹음으로, 세기에 따라 세게 · 여리게 친 녹음으로
+ * - 같은 줄(두 반음 안)을 다시 뜯으면 앞 소리가 끊기고, 다른 줄은 같이 울린다
+ * - 아주 여린 음(연주표의 g)과 뮤트 기타(28번)는 손날로 줄을 누른 소리: 짧고 먹먹하게
+ * 녹음: FreePats Electric Guitar FSBS (CC0), scripts/get_sounds.py. 파일이 없으면 고른 소리 세트의 기타로.
+ */
+const GUITARS: Record<number, 'clean' | 'dist'> = { 26: 'clean', 27: 'clean', 28: 'clean', 29: 'dist', 30: 'dist' }
+const TAKES = {
+  clean: { h: [36, 40, 41, 45, 48, 50, 52, 55, 59, 61, 64, 67, 71, 72, 74, 77], s: [36, 40, 41, 45, 48, 50, 52, 55, 59, 61, 64] },
+  dist: { h: [36, 40, 41, 45, 48, 50, 52, 55, 59, 61, 64], s: [] as number[] },
+}
+const GUITAR_DB = { clean: -13.5, dist: -22 } // 예전 기타와 같은 크기로 들리게 음원으로 재서 맞춘 값
+// 톤 손잡이: 브리지 픽업 녹음이라 사람이 친 기타 루프보다 2 ~ 5kHz가 9 ~ 15dB 밝았다. 세게 칠수록 조금 밝게 (바탕, 세기만큼 더하는 Hz)
+const TONE = { clean: [1000, 1800], dist: [2600, 1200] }
+const MUTED_AT = 44 // 이 세기까지는 손날로 누른다
+const HARD_AT = 88 // 이 세기부터 세게 친 녹음
+const MUTE = { clean: { hz: 1500, fade: 0.09, lift: 3 }, dist: { hz: 2200, fade: 0.07, lift: 5.5 } } // lift: 누르면 울림이 사라져 훨씬 작게 들려서 키우는 배수
+const SAME_STRING = 2 // 반음
+const DAMP = 0.05 // 초. 줄에서 손을 뗄 때 줄어드는 시간
+
+class GuitarVoice implements Voice {
+  output = new Tone.Gain()
+  ready: Promise<void>
+  fallback = false
+  private kind: 'clean' | 'dist'
+  private muted: boolean
+  private takes = new Map<string, Tone.ToneAudioBuffer>()
+  private inner: SampledVoice | null = null
+  /** 줄 여섯 개. 음마다 필터를 새로 만들면 700음짜리 곡을 음원으로 뽑는 데 3분이 넘었다 */
+  private strings = Array.from({ length: 6 }, () => {
+    const env = new Tone.Gain(0).connect(this.output)
+    const tone = new Tone.Filter({ type: 'lowpass', rolloff: -24, Q: 0.5 }).connect(env)
+    return { env, tone, pitch: 0, time: -1, end: -1, source: null as Tone.ToneBufferSource | null }
+  })
+  private struck = 0
+  private first: number
+  private turns = new Map<string, number>()
+  private disposed = false
+
+  constructor(track: Track, kind: 'clean' | 'dist') {
+    this.kind = kind
+    this.muted = gmProgramOf(track) === 28
+    this.first = Number(track.pan > 0) // 좌우 기타가 같은 녹음을 같이 틀지 않게
+    const names = new Set<string>()
+    for (const n of track.notes.length ? track.notes : [{ pitch: 60, velocity: 90 }]) for (const f of this.files(n.pitch, n.velocity)) names.add(f)
+    let buffers: Tone.ToneAudioBuffers | null = null
+    this.ready = waitLoad((done, fail) => {
+      buffers = new Tone.ToneAudioBuffers({ urls: Object.fromEntries([...names].map((f) => [f, `${f}.mp3`])), baseUrl: `/samples/guitar/${kind}/`, onload: done, onerror: fail })
+    }).then((ok) => {
+      if (ok && !this.disposed) {
+        for (const f of names) this.takes.set(f, trimStart(buffers!.get(f)))
+      } else if (!this.disposed) {
+        this.inner = new SampledVoice(track)
+        this.inner.output.connect(this.output)
+      }
+      buffers?.dispose()
+      return this.inner?.ready.then(() => void (this.fallback = this.inner!.fallback))
+    })
+  }
+
+  /** 이 음 · 세기로 칠 때 쓰는 녹음들 */
+  private files(pitch: number, velocity: number): string[] {
+    const soft = TAKES[this.kind].s
+    const how = velocity < HARD_AT && soft.length && pitch <= soft[soft.length - 1] + 1 ? 's' : 'h'
+    const near = TAKES[this.kind][how].reduce((a, b) => (Math.abs(b - pitch) < Math.abs(a - pitch) ? b : a))
+    const count = this.kind === 'dist' || (how === 's' && near === 45) ? 2 : 3
+    return Array.from({ length: count }, (_, i) => `${near}_${how}${i + 1}`)
+  }
+
+  play(pitch: number, duration: string, time: number, velocity: number) {
+    if (this.inner) return this.inner.play(pitch, duration, time, velocity)
+    const files = this.files(pitch, velocity)
+    const turn = this.turns.get(files[0]) ?? this.first
+    this.turns.set(files[0], turn + 1)
+    const file = files[turn % files.length]
+    const buffer = this.takes.get(file)
+    if (!buffer) return // 재생 중에 새로 넣은 음: 다음 재생부터
+    const wobble = (((this.struck++ + this.first * 5) * 7919) % 17) / 8 - 1 // -1 ~ 1. 손은 늘 조금씩 다르다
+    const mute = this.muted || velocity <= MUTED_AT
+    const fade = mute ? MUTE[this.kind].fade : DAMP
+    const end = time + this.output.toSeconds(duration)
+    const near = this.strings.find((x) => x.end > time && time - x.time > 0.02 && Math.abs(x.pitch - pitch) <= SAME_STRING)
+    const string = near ?? this.strings.reduce((a, b) => (b.end < a.end ? b : a))
+    string.source?.stop(time)
+    const loud = Math.pow(velocity / 127, 1.4) * Tone.dbToGain(GUITAR_DB[this.kind]) * (mute ? MUTE[this.kind].lift : 1)
+    const hz = mute ? MUTE[this.kind].hz : TONE[this.kind][0] + TONE[this.kind][1] * Math.pow(velocity / 127, 2)
+    string.tone.frequency.setValueAtTime(hz * (1 + wobble * 0.1), time)
+    string.env.gain.cancelScheduledValues(time)
+    string.env.gain.setValueAtTime(loud * (1 + wobble * 0.06), time)
+    string.env.gain.setTargetAtTime(0, mute ? time + 0.02 : end, fade)
+    const from = Number(file.split('_')[0])
+    const source = new Tone.ToneBufferSource({
+      context: this.output.context, url: buffer, playbackRate: Math.pow(2, (pitch - from + wobble * 0.03) / 12), fadeIn: 0.001, fadeOut: 0.01,
+    }).connect(string.tone)
+    source.start(time)
+    source.stop((mute ? Math.min(end, time + 0.3) : end) + fade * 6)
+    Object.assign(string, { pitch, time, end, source })
+  }
+
+  releaseAll() {
+    this.inner?.releaseAll()
+    for (const x of this.strings) {
+      x.source?.stop()
+      x.end = -1
+    }
+  }
+
+  dispose() {
+    this.disposed = true
+    this.inner?.dispose()
+    this.takes.forEach((b) => b.dispose())
+    this.strings.forEach((x) => (x.tone.dispose(), x.env.dispose()))
     this.output.dispose()
   }
 }

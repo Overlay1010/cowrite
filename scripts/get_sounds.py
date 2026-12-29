@@ -1,13 +1,16 @@
-"""앱 기본 소리를 채운다: 드럼 44개(frontend/public/samples/drums)와 원샷 8개(frontend/public/samples/oneshots).
+"""앱 기본 소리를 채운다: 드럼 44개(frontend/public/samples/drums)와 원샷 9개(frontend/public/samples/oneshots), 일렉 기타(frontend/public/samples/guitar).
 소리 파일은 저장소에 올리지 않는다 (2026-12-26). 이미 있는 파일은 그대로 둔다. 신스 패드는 받지 않고 앱이 주소에서 바로 읽는다(scripts/hq_soundset.py).
 
 - 드럼 42개: Sonic Pi(CC0). 클랩 둘은 직접 합성(저작권 없음): 잡음을 손뼉처럼 10ms 남짓 간격으로 서너 번 터뜨리고 짧은 꼬리를 붙인다.
   Sonic Pi 샘플에는 클랩이 없어 손가락 스냅(perc_snap)을 클랩이라고 써 왔다 — "애초에 스냅이 나오는게 말이안되잖아" (2026-12-23).
-- 808 · 플럭 · 커지는 잡음 · 쿵: 직접 합성. 배음 비율과 줄어드는 시간은 귀로 통과한 샘플들을 재서 맞췄다 (docs/devlog.md).
+- 808 · 로그 드럼 · 플럭 · 커지는 잡음 · 쿵: 직접 합성. 배음 비율과 줄어드는 시간은 귀로 통과한 샘플들을 재서 맞췄다 (docs/devlog.md).
 - 보컬 원샷 셋 · 거꾸로 커지는 보컬: Freesound 817609 "Beautiful Soul Woman Vocal Shots"(CVLTIV8R, CC0)에서 높이가 고른 곳을 자른 것.
   Freesound는 로그인해야 받을 수 있어, 네 토막으로 나눠 다시 올린 CC0 저장소(XSXB-Band-Samples)에서 받는다.
+- 일렉 기타: FreePats "Electric Guitar FSBS"의 clean · dist2(CC0). 한 음을 세게 · 여리게 여러 번 친 녹음이라, 되풀이해도 같은 소리가 나지 않는다
+  — 음마다 한 번 녹음한 기타는 "기타소리가 너무 촌스럽고 가짜같은데" (2026-12-30). 116MB를 받아 앞을 자르고 6초만 남긴 mp3로 줄인다.
 실행: backend\\compose_venv\\Scripts\\python scripts\\get_sounds.py
 """
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from urllib.request import urlopen
@@ -25,6 +28,42 @@ drum_bass_hard drum_bass_soft drum_cymbal_closed drum_cymbal_hard drum_cymbal_op
 drum_snare_hard drum_snare_soft drum_splash_hard drum_tom_hi_hard drum_tom_lo_hard drum_tom_mid_hard
 elec_cymbal elec_fuzz_tom elec_hi_snare elec_hollow_kick elec_lo_snare elec_snare elec_soft_kick
 hat_bdu hat_cats hat_gump hat_len hat_noiz hat_raw hat_sci hat_tap hat_zild ride_tri ride_via sn_dolf sn_dub sn_generic sn_zome""".split()
+
+
+GUITARS = "https://raw.githubusercontent.com/freepats/electric-guitar-FSBS-{}/{}/samples/bridge/{}.flac"
+GUITAR_AT = {"clean": "192cf0d9bf2c4ba6ead8e3524ba3f78818e4fe91", "dist": "21261b8bcb02d1cbf52dc02f1b1636df52d4a947"}
+STRUCK = {36: "C2_s1", 40: "E2_s1", 41: "F2_s1", 45: "A2_s2", 48: "C3_s2", 50: "D3_s3", 52: "E3_s3", 55: "G3_s4", 59: "B3_s5", 61: "C#4_s5", 64: "E4_s6",
+          67: "G4_s6", 71: "B4_s6", 72: "C5_s6", 74: "D5_s6", 77: "F5_s6"}  # 음 → 파일 이름 (뒤는 몇 번째 줄에서 쳤나)
+SOFT_TOP, DIST_TOP = 64, 64  # 여리게 친 녹음 · 디스토션 녹음은 이 음까지만 쓴다
+
+
+def guitar_files() -> dict[str, str]:
+    """앱 파일 이름(clean/45_s1) → 녹음 주소. h = 세게, s = 여리게"""
+    out = {}
+    for note, name in STRUCK.items():
+        takes = {("clean", "h"): (1, 2, 3)}
+        if note <= SOFT_TOP:
+            takes["clean", "s"] = (3, 4) if note == 45 else (1, 2, 3)  # A2의 앞 둘은 20센트 낮다
+        if note <= DIST_TOP:
+            takes["dist", "h"] = (2, 3) if note == 55 else (1, 2)  # G3의 첫 녹음은 47센트 낮다
+        for (kind, how), nums in takes.items():
+            for i, n in enumerate(nums, 1):
+                file = f"{name}_{'soft_' if how == 's' else ''}{n:02}".replace("#", "%23")
+                out[f"{kind}/{note}_{how}{i}"] = GUITARS.format("dist2" if kind == "dist" else kind, GUITAR_AT[kind], file)
+    return out
+
+
+def guitar(name: str, url: str) -> None:
+    if (path := SAMPLES / "guitar" / f"{name}.mp3").exists():
+        return
+    with urlopen(url, timeout=60) as r:
+        x, rate = sf.read(BytesIO(r.read()), always_2d=True)
+    loud = np.abs(x).max(axis=1)
+    first = max(0, int(np.argmax(loud > loud.max() * .05)) - round(rate * .003))
+    x = x[first:first + round(rate * 6)]
+    x[-round(rate * .8):] *= np.linspace(1, 0, round(rate * .8))[:, None]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(path, x / np.abs(x).max() * .8, rate)
 
 
 def band(x: np.ndarray, low: float, high: float, order: int) -> np.ndarray:
@@ -56,6 +95,16 @@ def bass808() -> np.ndarray:
     x = np.tanh(3 * np.sin(2 * np.pi * np.cumsum(freq) / SR) * (0.35 + 0.65 * env) + 0.18) - np.tanh(0.18)
     x = (x - x.mean()) * env + np.random.default_rng(8).standard_normal(len(t)) * np.exp(-t / 0.004) * 0.12
     return _finish(x, 0.25)
+
+
+def log_drum() -> np.ndarray:
+    """C2. 아마피아노의 로그 드럼: 두드릴 때 배음이 확 섰다가 0.1초 만에 둥근 저음만 남는다 (FM). 처음에 음이 살짝 떨어진다."""
+    t = np.arange(round(SR * 1.4)) / SR
+    phase = 2 * np.pi * np.cumsum(440 * 2 ** ((36 - 69) / 12) * (1 + 0.6 * np.exp(-t / 0.018))) / SR
+    x = np.sin(phase + 3.2 * np.exp(-t / 0.05) * np.sin(2 * phase) + 0.5 * np.exp(-t / 0.3) * np.sin(phase))
+    knock = band(np.random.default_rng(4).standard_normal(len(t)), 500, 2500, 2) * np.exp(-t / 0.008)
+    x = np.tanh(1.6 * x * np.exp(-t / 0.38)) + 0.25 * knock / np.abs(knock).max()
+    return _finish(x * np.minimum(1, t / 0.001), 0.2)
 
 
 def pluck() -> np.ndarray:
@@ -118,6 +167,7 @@ def vocal_reverse() -> np.ndarray:
 
 ONESHOTS = {
     "808": bass808,
+    "log": log_drum,
     "pluck": pluck,
     "vocal_1": lambda: _finish(vocal(4, 0, 1.12, 58.3, 58), 0.15),
     "vocal_2": lambda: _finish(vocal(2, 0.7, 1.66, 64.9, 65), 0.15, 0.015),
@@ -143,4 +193,7 @@ if __name__ == "__main__":
     for name, make in ONESHOTS.items():
         if not (path := SHOTS / f"{name}.flac").exists():
             sf.write(path, (make() * 32767).astype("<i2"), SR)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda kv: guitar(*kv), guitar_files().items()))
+    print(f"기타 {len(list((SAMPLES / 'guitar').glob('*/*.mp3')))}개")
     print(f"드럼 {len(list(OUT.glob('*.flac')))}개 · 원샷 {len(list(SHOTS.glob('*.flac')))}개 준비됨: {SAMPLES}")

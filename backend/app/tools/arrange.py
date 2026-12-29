@@ -30,6 +30,7 @@ from statistics import median
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from app.arrange.build import LONG, develop, levels, spans
 from app.arrange.read import read_song
@@ -84,8 +85,10 @@ GENRE_KEYS = {"jazz": 0, "soul": 4, "lofi": 0, "boombap": 4, "rock": 0, "latin":
 # 패드는 고음질 녹음이 없어 신스 느낌이 덜한 따뜻한 패드로
 GENRE_PAD = {"lofi": 89, "rock": 18}  # 록에 신스 패드가 깔렸다 ([듣기111]) → 록 오르간
 LOCKING = ("House Piano", "Keys", "Stab", "Chop Keys", "Soft Keys", "Cut Guitar")  # 아래 장르에서 베이스와 맞물려 치는 화음 악기
-LOCKED = {"kpop", "pop", "house", "reggaeton", "afrobeats"}  # 메인 루프까지 밴드와 맞물려 치고, 덜 닮은 샘플 대신 기본 악기를 쓰는 장르
+LOCKED = {"kpop", "pop", "house", "reggaeton", "afrobeats", "synthpop", "deephouse", "techhouse", "amapiano", "ukgarage"}  # 메인 루프까지 밴드와 맞물려 치고, 덜 닮은 샘플 대신 기본 악기를 쓰는 장르
 DARK = {"drill"}  # 분위기를 말하지 않아도 어둡게: "드릴은 좀더 어둡고 공격적인 음악이야" (2026-12-29). 밝게 해 달라고 하면 그 말대로
+RECORDED = {"ballad", "acoustic", "traprock", "neosoul"}  # 피아노 · 기타 · 현이 얼굴인 장르: 샘플 하나를 늘려 치지 않고 녹음된 악기로
+HANDMADE = {0, 4, 24, 25, 27, 28, 29, 30, 33, 40, 42, 46, 48, 49, 60, 73}
 SPARSE_COMP = {"lofi", "trap", "boombap"}  # 반주 리듬이 성긴 장르 (app/generate/chords.py GENRE_COMP)
 # 꽉 채우려고 더하는 아르페지오는 16분음표로 (chords.ARP_STYLES 3번째). 8분음표로는 예전 반주(마디당 16음)보다 덜 차서
 # 드럼이 촘촘하게 나온 날엔 "더 꽉 차게"가 안 찼다
@@ -128,9 +131,12 @@ class ArrangeArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     parts: list[PartPlan] = Field(min_length=1, max_length=8, description="깔 파트들. 순서는 상관없다 (코드가 드럼 → 멜로디 → 베이스 → 화음 순으로)")
-    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb", "drill", "melodic", "rage", "plugg", "jersey", "reggaeton", "afrobeats", "hiphop"] | None = Field(
+    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb", "drill", "melodic", "rage", "plugg", "jersey", "reggaeton", "afrobeats", "kpop_hiphop", "synthpop", "ballad", "acoustic", "trapsoul", "neosoul", "deephouse", "techhouse", "amapiano", "ukgarage", "traprock", "hiphop"] | None = Field(
         default=None, description="장르. 말이 없으면 비워 둬 (다섯 역할을 다 넣고 비워 두면 어울리는 장르 셋을 카드로 보여 주고 사용자가 고른다). jpop = J-POP 밴드 (drums · bass · keys · arp · pad를 다 넣으면 기타 넷 · 피아노 · 스트링까지 구간마다 다르게). funk = 펑크 밴드 (다섯 역할을 다 넣으면 슬랩 베이스 · 클라비넷 · 커팅 기타 · 브라스가 한 그루브로). kpop(하우스 · UK 개러지) · pop · rnb도 다섯 역할을 다 넣으면 한 그루브로 짠 밴드. "
-                                  "힙합의 갈래: trap = 트랩, melodic = 멜로딕 트랩(재즈 화음을 치는 두 손 피아노), rage = 레이지, plugg = 플러그, drill, boombap, jersey = 저지 클럽, lofi. 힙합이라고만 하고 갈래를 말하지 않았으면 hiphop — 갈래 셋을 카드로 보여 준다")
+                                  "힙합의 갈래: trap = 트랩, melodic = 멜로딕 트랩(재즈 화음을 치는 두 손 피아노), rage = 레이지, plugg = 플러그, drill, boombap, jersey = 저지 클럽, lofi. 힙합이라고만 하고 갈래를 말하지 않았으면 hiphop — 갈래 셋을 카드로 보여 준다. "
+                                  "K-POP의 갈래: kpop_hiphop = 힙합 댄스, synthpop, ballad, acoustic(팝도 이 셋). R&B의 갈래: trapsoul, neosoul. 하우스의 갈래: deephouse, techhouse, amapiano, ukgarage. traprock = 록 기타 + 트랩 드럼. "
+                                  "갈래를 말했으면 그 이름, 팝 · K-POP · R&B · 하우스라고만 했으면 pop · kpop · rnb · house (갈래 셋이 카드로 나온다)")
+    ask: SkipJsonSchema[bool] = Field(default=False, description="LLM이 부른 것인가 (agent/loop.py가 적는다). 큰 장르 이름만 말했으면 갈래를 카드로 묻는다")
     mood: list[Mood] | None = Field(default=None, min_length=1, max_length=3, description=(
         "사용자가 말한 분위기에 가까운 것 (suggest_chords의 mood와 같게). style이 kpop · trap · pop · rnb면 메인 루프 · 건반 · 패드의 악기와 메인 루프의 멜로디가 이 분위기를 따른다. "
         "분위기를 말하지 않았으면 비워 둬"))
@@ -426,7 +432,8 @@ BAND_KEYS = 30  # 디스토션 기타
 # 파트를 따로 깔지 않고 한 덩어리로 짜는 장르: (이름, 짜는 함수, 역할에 악기를 말했을 때 남길 트랙)
 BANDS = {"jpop": ("J-POP 밴드", jpop.band, {"keys": "Piano", "arp": "Clean Guitar"}), "funk": ("펑크 밴드", funk.band, {"keys": "Clav"}),
          **{style: (s.title, partial(sheet.band, s), {}) for style, s in SHEETS.items()}}  # 힙합(trap) · 팝도: "둘 다 새 밴드로" ([듣기88])
-BORROW = {"jpop": "rock", "kpop": "house", "rnb": "soul", "drill": "trap", "reggaeton": "latin", "afrobeats": "latin", "melodic": "trap", "rage": "trap", "plugg": "trap", "jersey": "house"}  # 파트를 따로 만드는 도구(멜로디 · 드럼 무늬 …)에 없는 장르가 빌리는 장르
+BORROW = {"jpop": "rock", "kpop": "house", "rnb": "soul", "drill": "trap", "reggaeton": "latin", "afrobeats": "latin", "melodic": "trap", "rage": "trap", "plugg": "trap", "jersey": "house",
+          "kpop_hiphop": "trap", "trapsoul": "trap", "traprock": "trap", "neosoul": "soul", **dict.fromkeys(("synthpop", "ballad", "acoustic"), "pop"), **dict.fromkeys(("deephouse", "techhouse", "amapiano", "ukgarage"), "house")}  # 파트를 따로 만드는 도구(멜로디 · 드럼 무늬 …)에 없는 장르가 빌리는 장르
 
 
 def _player(style: str, grooves: dict[str, str]) -> Callable[..., list[Track]]:
@@ -637,6 +644,7 @@ def _tune_sound(track: Track, style: str, moods: list[str], others: list[Track],
     r, want = Random(seed), TUNES[style]
     want = replace(want, hz=round(want.hz * (DARKER if "어두움" in moods else 1)))
     used, kind = _taken(others), r.choices([*TUNE_KINDS], [*TUNE_KINDS.values()])[0]
+    kind = kind if kind in want.kinds else want.kinds[0]
     best = _synth(track, replace(want, kinds=(kind,)), used, r) or _synth(track, want, used, r)
     volume = round(SAMPLE_VOLUME[LOOP_TRACK] * (LEAD_BACK if best and best.kind == "lead" else 1))
     return track.model_copy(update={"sample": SampleRef(id=best.id, name=best.name, leveled=True), "volume": min(127, volume)}) if best else None
@@ -645,7 +653,7 @@ def _tune_sound(track: Track, style: str, moods: list[str], others: list[Track],
 def loop_sound(project: Project, track_id: str, style: str) -> Project:
     """메인 루프를 다른 악기로 이어 치는 트랙(2절)도 샘플팩의 닮은 소리로, 드릴은 어두운 것으로. 늘 앱 기본 나일론 기타였다 (2026-12-29)"""
     t = next(t for t in project.tracks if t.id == track_id)
-    if not _plenty() or not t.notes:
+    if not _plenty() or not t.notes or style in RECORDED:
         return project
     used = {x.sample.id for x in project.tracks if x.sample}
     if tuned := _tune_sound(t, style, project.band.moods if project.band else [], project.tracks, f"{project.id}:{t.name}"):
@@ -679,6 +687,8 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: di
     roles = {**{p.name: p.role for p in SHEETS[args.style].parts if p.role in ("pad", "keys", "arp") or p.role == "bass" and p.tone}, LOOP_TRACK: "arp"}  # type: ignore[index]
     pack = _plenty()
     for t in out.tracks:
+        if args.style in RECORDED and t.program in HANDMADE and not t.is_drum:
+            continue
         plain = out.model_copy(update={"tracks": [x for x in out.tracks if x.name not in color]})  # 색깔 소리가 다른 파트의 소리를 바꾸지 않게
         near = NEAR if args.style in LOCKED and t.name in (*LOCKING, LOOP_TRACK) else ALIKE  # 없으면 앱 기본 악기로
         sung = wish.get(t.name) == "voice"
@@ -818,7 +828,7 @@ def _with_band(project: Project, args: ArrangeArgs, guitar: bool) -> ToolResult 
 
 def struck(tracks: list[Track]) -> set[float]:
     """반주(킥 · 백비트 · 베이스 · 건반 · 커팅 기타)가 네 마디 안에서 치는 자리(박)"""
-    band = [t for t in tracks if t.name in ("Kick", "Clap", "Bass", *LOCKING)]
+    band = [t for t in tracks if t.name in ("Kick", "Clap", "Bass", "Log Bass", *LOCKING)]
     return {round(n.start * 4) / 4 % 16 for t in band for n in t.notes}
 
 
@@ -903,14 +913,14 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
         rows = [r for r in rows if {t.name for t in new} & set(r["tracks"])]
     # 분위기에 맞춰 고른 악기: 트랙 이름 → 악기. 사용자가 악기를 말한 파트는 그대로
     said = {p.role for p in args.parts if p.program is not None}
-    part_of = {p.name: p.role for p in SHEETS[args.style].parts if p.role in felt and p.name != "Vox" and p.kind != "drum"} if felt else {}  # type: ignore[index]
+    part_of = {p.name: p.role for p in SHEETS[args.style].parts if p.role in felt and p.name != "Vox" and p.kind != "drum" and not (p.role == "keys" and args.style in RECORDED)} if felt else {}  # type: ignore[index]
     part_of = {n: r for n, r in part_of.items() if r != "arp"} | ({LOOP_TRACK: "arp", "Vox": "reply"} if felt else {})
     dressed = {t.name: felt[part_of[t.name]] for t in new if part_of.get(t.name, "") not in {"", *said}}
     loud = {LOOP_TRACK: "loop", "Counter": "counter"}
     new = [t.model_copy(update={"program": (sound := SOUNDS[dressed[t.name]]).program, "program_set": True, "volume": getattr(sound, loud[t.name]) if t.name in loud else ANSWER_VOLUME if t.name == "Vox" and sound.sample != "voice" else t.volume})
            if t.name in dressed else t for t in new]
-    if two:  # 화음과 왼손까지 치는 만큼 크다: 멜로디만 칠 때의 볼륨으로는 전체보다 3.5dB밖에 작지 않았다
-        new = [t.model_copy(update={"volume": round(t.volume * .92)}) if t.name == LOOP_TRACK else t for t in new]
+    if two:  # 화음과 왼손까지 치는 만큼 크다: 멜로디만 칠 때의 볼륨으로는 전체보다 3.5dB밖에 작지 않았다. 전자 피아노는 반대로 8dB 묻혔다
+        new = [t.model_copy(update={"volume": round(t.volume * (1.15 if t.program == 4 else .92))}) if t.name == LOOP_TRACK else t for t in new]
     alone = {g.track_id for g in args.given or [] if g.one_player}
     cut = {t.id: _split(t, args.style, lambda: next(free)) for t in loops if t.id not in alone} if whole and args.style in SHEETS else {}
     cut = {i: made for i, made in cut.items() if made}
@@ -959,13 +969,15 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
 
 
 def _no_genre(project: Project, args: ArrangeArgs) -> bool:
-    """장르를(힙합이면 갈래를) 말하지 않고 반주를 통째로 부탁했나 → 카드로 고르게 (3/4박자는 장르 연주가 없어 그대로 깐다)"""
-    return args.style in (None, "hiphop") and not args.picked and {p.role for p in args.parts} >= {"drums", "bass", "keys", "arp", "pad"} and project.beats_per_bar == 4
+    """장르를(힙합 · 팝 · 하우스처럼 큰 이름이면 갈래를) 말하지 않고 반주를 통째로 부탁했나 → 카드로 고르게 (3/4박자는 장르 연주가 없어 그대로 깐다)"""
+    known = project.band.style if project.band else None
+    broad = args.style in (None, "hiphop") or args.ask and args.style in genres.KINDS and known not in genres.KINDS[args.style]
+    return broad and not args.picked and {p.role for p in args.parts} >= {"drums", "bass", "keys", "arp", "pad"} and project.beats_per_bar == 4
 
 
 def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
     if _no_genre(project, args):
-        return genres.offer(project, args.model_dump(mode="json", exclude_none=True), lambda p, a: arrange(p, ArrangeArgs.model_validate(a)))
+        return genres.offer(project, args.model_dump(mode="json", exclude_none=True, exclude={"ask"}), lambda p, a: arrange(p, ArrangeArgs.model_validate(a)))
     if args.style == "hiphop":
         args = args.model_copy(update={"style": "trap"})
     song, seen = settle(project, args.given, guess=True)

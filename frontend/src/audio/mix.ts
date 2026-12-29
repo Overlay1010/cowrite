@@ -2,7 +2,6 @@ import * as Tone from 'tone'
 import type { Project, Track } from '../api/types'
 import { gmProgramOf } from './catalog'
 import { sampleMeta } from '../samples/library'
-import { currentSet } from './soundset'
 
 /**
  * 트랙 믹싱 (재생 · 음원 내보내기가 같이 쓴다). 패드: 마스터에 볼륨 · 리미터뿐이라 패드가 가운데에서 마른 채로 나오고
@@ -18,12 +17,6 @@ const DUCK_BACK = 0.15 // 초. 다시 돌아오는 시간
 // shortcut: [듣기71] 패드 하나로 잰 값, 패드 샘플이 바뀌면 다시 잰다
 const PAD_MAKEUP_DB = -2.2
 const KICKS = new Set([35, 36])
-/**
- * 록 기타: 깨끗한 일렉 기타 녹음을 앰프처럼 — 밀어 넣어 찌그러뜨리고 스피커 통처럼 높은 소리를 깎는다. GM 번호 → 미는 양과 되돌리는 양(dB).
- * 록 곡에 기타가 없어(피아노 · 스트링) "록은 록같진않고" (2026-12-23)
- */
-const AMPS: Record<number, { drive: number; makeup: number }> = { 29: { drive: 30, makeup: -27 }, 30: { drive: 36, makeup: -29.5 } }
-
 /**
  * 방 울림: 패드 말고는 모두 마른 채 가운데에서 나와 악기가 따로 놀았다. 모든 트랙을 한 잔향에 조금씩 보내 같은 방에서 치는 것처럼.
  * 베이스 · 킥은 흐려지지 않게 보내지 않는다 (드럼 트랙 하나에 킥이 섞여 있어도 잔향 앞에서 낮은 소리를 깎는다). 2026-12-25
@@ -146,7 +139,7 @@ function duskFx(out: Tone.ToneAudioNode): TrackFx {
  * 앱이 지은 메인 루프: 원샷 하나를 마른 채 치니 날카롭고 음 사이가 뚝 끊겼다 — "케이팝빼고는 멜로디악기가 너무 촌스러운데" ([듣기129], 2026-12-29).
  * 높은 소리를 깎고 좌우로 넓힌 뒤 점8분 메아리로 빈 곳을 잇는다. 사람이 만든 멜로디 음원(샘플팩 127곡)의 가운데값: 2kHz 위 트랩 -25 · R&B -43dB, 옆 소리 -4dB
  */
-const TUNE_CUT: Record<string, number> = { trap: 2200, rnb: 1100, kpop: 2200, pop: 2000, house: 1800, reggaeton: 1800, afrobeats: 1800, rage: 2600, plugg: 2000, jersey: 2400 } // 레이지는 밝은 리드가 얼굴
+const TUNE_CUT: Record<string, number> = { trap: 2200, rnb: 1100, kpop: 2200, pop: 2000, house: 1800, reggaeton: 1800, afrobeats: 1800, rage: 2600, plugg: 2000, jersey: 2400, kpop_hiphop: 2600, synthpop: 2200, trapsoul: 1200, deephouse: 1500, techhouse: 2000, amapiano: 2000, ukgarage: 2200 } // 레이지는 밝은 리드가 얼굴
 const TUNE = { widen: { ...WIDEN, wet: 0.5 }, echo: { feedback: 0.3, wet: 0.22 }, makeup: 1 } // 되돌리는 양은 세 곡에서 처리 전과 비교한 평균
 
 const isTune = (track: Track, project: Project) =>
@@ -169,33 +162,8 @@ function tuneFx(project: Project, out: Tone.ToneAudioNode): TrackFx {
   }
 }
 
-/** 앰프 없이 녹음된 기타일 때만 (다른 소리 세트의 29 · 30번은 이미 찌그러진 녹음) */
-const ampOf = (track: Track) => (track.is_drum || track.audio || track.sample || currentSet().id !== 'hq' ? undefined : AMPS[gmProgramOf(track)])
-
-function ampFx({ drive, makeup }: { drive: number; makeup: number }, out: Tone.ToneAudioNode): TrackFx {
-  const low = new Tone.Filter({ frequency: 90, type: 'highpass', rolloff: -12 })
-  const push = new Tone.Volume(drive)
-  const clip = new Tone.WaveShaper((x) => Math.tanh(x * 3), 4096)
-  clip.oversample = '4x'
-  const mids = new Tone.Filter({ frequency: 1800, type: 'peaking', Q: 0.8, gain: 4 })
-  const cab = new Tone.Filter({ frequency: 4500, type: 'lowpass', rolloff: -24 })
-  const back = new Tone.Volume(makeup).connect(out)
-  low.chain(push, clip, mids, cab, back)
-  return {
-    input: low,
-    ready: Promise.resolve(),
-    duckAt: [],
-    duck() {},
-    dispose() {
-      for (const n of [low, push, clip, mids, cab, back]) n.dispose()
-    },
-  }
-}
-
 /** 트랙 소리가 지나갈 처리. 처리할 것이 없으면 null (그대로 페이더로) */
 export function trackFx(track: Track, project: Project, out: Tone.ToneAudioNode): TrackFx | null {
-  const amp = ampOf(track)
-  if (amp) return ampFx(amp, out)
   if (track.sample && track.program === DRIVEN_BASS.program && isBass(track)) return bassFx(out)
   if (enabled && isDusk(track, project)) {
     const dusk = duskFx(out)

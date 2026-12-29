@@ -190,6 +190,25 @@ GENRE_LOOPS = {
             "minor": ("i bVI bIII bVII", "i iv bVII bIII", "bVI bVII i v", "iv bVII i bVI", "i bVII bVI V", "i bIII bVII bVI", "iv i bVII bVI")},
     "아프로비츠": {"major": ("I V vi IV", "vi IV I V", "IV I V vi", "IV V iii vi", "I iii vi IV", "ii IV I V", "I IV vi V"),
               "minor": ("i bVII bVI bVII", "bVI bVII i v", "i bIII bVII iv", "iv bVI bIII bVII", "bVI bIII bVII i")},
+    # K-POP · 팝 · R&B · 하우스의 갈래 (generate/kinds.py). 테크 하우스는 한 코드에 머문다
+    "신스팝": {"major": ("IV V vi I", "vi IV I V", "I V vi IV", "I iii IV V", "IV I V vi", "vi V IV V", "ii IV vi V"),
+            "minor": ("i bVI bIII bVII", "i bVII bVI bVII", "bVI bVII i bIII", "i v bVI bVII", "iv bVI i bVII", "i bIII bVI bVII")},
+    "발라드": {"major": ("I V vi IV", "I iii IV V", "vi IV I V", "IV V iii vi", "I vi IV V", "I iii vi IV", "IV iii ii V", "ii V iii vi"),
+            "minor": ("i bVI bIII bVII", "i iv bVII bIII", "bVI bVII i i", "i v bVI bIII", "i bVII bVI V", "iv bVII bIII bVI")},
+    "어쿠스틱 팝": {"major": ("I V vi IV", "I IV vi V", "vi IV I V", "I iii IV V", "IV I V vi", "I vi ii V", "ii IV I V"),
+               "minor": ("i bVI bIII bVII", "i bVII bVI bVII", "i iv bVI bVII", "bVI bIII bVII i", "i bIII bVII iv")},
+    "네오소울": {"major": ("ii V I vi", "IV iii ii I", "IV III vi I", "ii V iii VI", "I IV iii VI", "IV iii vi V", "ii iii IV III"),
+             "minor": ("i iv bVII bIII", "iv i bVI V", "bVI V i i", "i i iv bVII", "bVI bVII i iv", "iv v i bVI")},
+    "딥 하우스": {"major": ("vi ii vi IV", "IV iii vi vi", "ii V vi vi", "vi iii IV ii", "IV V vi iii", "ii vi IV V"),
+              "minor": ("i iv i v", "i i iv iv", "i bVI iv v", "i v iv bVI", "bVI bVII i v", "i bVII iv i")},
+    "테크 하우스": {"major": ("vi vi ii vi", "vi vi IV vi", "vi IV vi V", "vi vi vi V"),
+               "minor": ("i i i bVII", "i i iv i", "i bII i i", "i i bVI bVII", "i bVII i bVI")},
+    "아마피아노": {"major": ("vi IV I V", "ii V vi vi", "IV V vi iii", "vi ii V I", "IV iii vi V"),
+              "minor": ("i iv bVII bIII", "i bVI bVII v", "iv v i i", "i bIII bVII iv", "bVI bVII i iv", "i v bVI bVII")},
+    "UK 개러지": {"major": ("vi IV V iii", "ii V vi IV", "IV V vi vi", "vi ii IV V", "IV iii vi V"),
+               "minor": ("i bVI bVII v", "bVI bVII i i", "i bVII bVI v", "iv i bVI bVII", "i bIII bVI bVII")},
+    "트랩 록": {"major": ("IV V vi I", "IV IV vi V", "vi V IV I", "IV I vi V", "vi IV I V", "I vi ii IV", "vi V IV V"),
+             "minor": ("i bVI bIII bVII", "i bVII bVI bVII", "i bVI iv bVII", "bVI bVII i i", "i bIII bVII bVI", "i iv bVI bVII")},
     "K-POP": {"major": ("IV V iii vi", "vi IV I V", "IV iii vi I", "ii iii vi V", "IV V vi I", "I V vi IV", "vi ii IV V"),
               "minor": ("bVI bVII v i", "i bVI bIII bVII", "bVI v i bIII", "iv v i bVII", "bVI bVII i bIII", "bVI bVII i i", "i iv bVI bVII")},
     "R&B": {"major": ("IV iii vi vi", "IV V iii vi", "ii iii IV V", "IV III vi I", "ii V I vi", "I iii IV iv"),
@@ -202,7 +221,9 @@ GENRE_LOOPS = {
                         "bIII bVII i bVI", "iv bVII v i")},
 }
 GENRE_COLOR = {"rock": "록", "funk": "펑크", "soul": "소울", "jazz": "재즈", "latin": "라틴", "jpop": "J-POP", "rnb": "R&B", "kpop": "K-POP", "trap": "힙합",
-               "drill": "드릴", "house": "하우스", "reggaeton": "레게톤", "afrobeats": "아프로비츠", **dict.fromkeys(("boombap", "melodic", "rage", "plugg", "jersey"), "힙합")}
+               "drill": "드릴", "house": "하우스", "reggaeton": "레게톤", "afrobeats": "아프로비츠", **dict.fromkeys(("boombap", "melodic", "rage", "plugg", "jersey", "kpop_hiphop"), "힙합"),
+               "synthpop": "신스팝", "ballad": "발라드", "acoustic": "어쿠스틱 팝", "trapsoul": "R&B", "neosoul": "네오소울", "deephouse": "딥 하우스", "techhouse": "테크 하우스", "amapiano": "아마피아노",
+               "ukgarage": "UK 개러지", "traprock": "트랩 록"}
 NUMERALS = {"i": 0, "ii": 2, "iii": 4, "iv": 5, "v": 7, "vi": 9, "vii": 11}
 BLUES = {(0, ""): "7", (5, ""): "7"}  # 펑크: 으뜸 · 버금딸림도 딸림7 (E7 – A7)
 LOOP = 1.5  # 틀의 코드에 반 마디마다. 멜로디가 텐션이면 틀 그대로, 코드 음 반음 위로 부딪히면 다른 코드가 이긴다

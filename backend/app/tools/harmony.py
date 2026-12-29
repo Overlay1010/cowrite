@@ -246,7 +246,7 @@ class SuggestChordsArgs(BaseModel):
     mood: list[Mood] | None = Field(default=None, min_length=1, max_length=3, description=(
         "사용자가 말한 분위기에 가까운 것. 주면 그 분위기의 곡들에 많이 나오는 진행을 후보로 준다. "
         "\"세련되게 · 재즈바처럼\"같이 여기 없는 느낌이거나 추천만 물으면 비워 둬"))
-    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb", "drill", "melodic", "rage", "plugg", "jersey", "reggaeton", "afrobeats"] | None = Field(
+    style: Literal["lofi", "boombap", "house", "trap", "pop", "rock", "funk", "soul", "jazz", "latin", "jpop", "kpop", "rnb", "drill", "melodic", "rage", "plugg", "jersey", "reggaeton", "afrobeats", "kpop_hiphop", "synthpop", "ballad", "acoustic", "trapsoul", "neosoul", "deephouse", "techhouse", "amapiano", "ukgarage", "traprock"] | None = Field(
         default=None, description="말한 장르 (arrange의 style과 같게)")
 
 

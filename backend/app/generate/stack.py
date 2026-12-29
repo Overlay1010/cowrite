@@ -43,6 +43,8 @@ LEAD = Wanted(("lead", "pluck", "bell", "keys"), 680, slow=(0, .03), long=(.35, 
 # K-POP도 열 곡 중 셋이 전자 피아노 흉내라 같이 넣었다. 드릴은 어두운 샘플을 따로 고른다 (arrange.py DUSKY)
 TUNES = {k: replace(LEAD, hz=hz, synth=True, slow=(0, .12), within=1) for k, hz in {"trap": 661, "rnb": 454, "kpop": 649, "pop": 649, "house": 649, "reggaeton": 649, "afrobeats": 649, "plugg": 661, "jersey": 649}.items()}
 TUNES["rage"] = replace(LEAD, kinds=("lead", "pluck", "keys"), hz=900, synth=True, slow=(0, .06), within=.7)  # 밝고 넓은 리드. 밝기는 짐작 (이름이 적힌 자료가 한 곡뿐)
+TUNES |= {k: replace(LEAD, hz=hz, synth=True, slow=(0, .12), within=1) for k, hz in {"kpop_hiphop": 700, "synthpop": 649, "trapsoul": 454, "deephouse": 520, "techhouse": 649, "ukgarage": 649}.items()}  # 가까운 장르의 값에서
+TUNES["amapiano"] = replace(LEAD, kinds=("bell", "pluck", "keys"), hz=600, synth=True, slow=(0, .05), within=1)  # 짧게 울리는 두드리는 소리
 TUNE_KINDS = {"lead": 68, "keys": 30, "bell": 16, "pluck": 10}  # 그 127곡에 들어 있는 비율(%)의 평균. 안 나누면 열 곡 중 네댓이 벨이었다
 # 피아노는 뺀다: 신스용으로 지은 한 음짜리 멜로디를 피아노로 치니 "너무 별로야 앱에서찍은 피아노연주는" ([듣기130], 2026-12-29)
 KEYS = Wanted(("keys", "lead", "pluck"), 464, slow=(0, .05), long=(.3, 99), synth=True, within=1)  # 건반 자리에 닮은 샘플이 없을 때. 앱 피아노가 K-POP · 레게톤 열 곡 중 다섯에 남아 있었다
@@ -88,6 +90,17 @@ SYNTHS: dict[str, tuple[tuple[Part, ...], ...]] = {
     "plugg": (SLOW, DROPS, AIR, BELL),
     "boombap": (AIR, BELL),
     "jersey": (BOUNCE, WIDE, RUNS, AIR, BELL),
+    "kpop_hiphop": (BOUNCE, WIDE, DROPS, AIR),
+    "synthpop": (BOUNCE, WIDE, RUNS, AIR, BELL),
+    "ballad": (AIR,),
+    "acoustic": (AIR,),
+    "trapsoul": (SLOW, DROPS, AIR, BELL),
+    "neosoul": (AIR,),
+    "deephouse": (SLOW, DROPS, AIR, BELL),
+    "techhouse": (WIDE, DROPS, AIR),
+    "amapiano": (SLOW, DROPS, AIR, BELL),
+    "ukgarage": (BOUNCE, DROPS, AIR, BELL),
+    "traprock": (AIR,),
 }  # 드릴은 세 겹쯤이라 (샘플팩 25곡) 쌓지 않는다
 
 __all__ = ["ASIDE_SOUND", "DARKER", "KEYS", "LEAD", "SYNTHS", "TUNES", "TUNE_KINDS", "WANTED", "Wanted"]

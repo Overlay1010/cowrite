@@ -120,6 +120,29 @@ VOICES = {
         "x..x.x..x.x..x..x..x.x..x-......", "x.x..x.x..x.x...x.x..x.x..x-....", "...x..x.x..x..x....x..x.x-......", "x..x..x...x.x...x..x..x-..x.x...",
         "x-....x.x..x....x-....x.x.x-....", "..x.x..x..x.x.....x.x..x-.......", "....x.x.x-......x.x...x.x-......"),
         tone={"bright": 3, "long": 3, "wide": 3, "rough": 1}),
+    # K-POP · 팝 · R&B · 하우스의 갈래와 트랩 록 (kinds.py)
+    "kpop_hiphop": Voice(81, 67, 92, 8, "", (
+        "x-x---x-x-------x-x---x-x---x---", "x--x--x-........x--x--x-x-x-....", "..x-x-x-..x-x---..x-x-x-..x-x-x-", "x-x-x---x-x-x---x-x-x-x-x-------"), half=True, tone={"bright": 4, "long": 2, "wide": 4, "rough": 4}),
+    "synthpop": Voice(81, 69, 90, 12, "pluck", (
+        "x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.", "x-x-..x-x-..x-..x-x-..x-x-......", "x--x--x-x--x--x-x--x--x-x-......", "x...x.x.x...x.x.x...x.x.x-......"), tone={"bright": 4, "long": 3, "wide": 5, "rough": 2}),
+    "ballad": Voice(0, 72, 98, 0, "", (
+        "x---x-x-x-------x---x-x-x---x---", "x-----x-x---x---x-----x-x-------", "....x-x-x---x-------x-x-x-------", "x---x---x-x-x---x-------x---x---"), hands=True),
+    "acoustic": Voice(24, 64, 96, 0, "", (
+        "x..x..x.x.x.x...x..x..x.x-......", "x.x.x.x.x.x.x.x.x.x.x.x.x-......", "x...x.x...x.x-..x...x.x.x-......", "..x.x.x-..x.x-....x.x.x.x---....")),
+    "trapsoul": Voice(27, 64, 96, 18, "", (
+        "x-----x-x-------x-----x---x-----", "....x-x-x-------....x-x-x---x---", "x---x-----x-----x---x-------x---", "x-x-------x-----x-x---x---x-----"), half=True, tone={"bright": 2, "long": 4, "moving": 3, "wide": 4, "rough": 1}),
+    "neosoul": Voice(4, 71, 98, 0, "", (
+        "x..x--..x.x-....x..x..x-........", "..x.x-x-x--.....x.x-x--..x---...", "x--x..x-..x-....x--x..x.x---....", "....x.xx--x-........x.x-x--x--..", "x-..x.x-x-......x-..x.x.x---...."), hands=True),
+    "deephouse": Voice(81, 67, 86, 14, "", (
+        "x.....x...x.....x.....x.........", "..x..x....x.....x..x......x-....", "x--...x-....x...x--...x-........", "....x..x..x.........x..x..x-...."), tone={"bright": 2, "long": 3, "wide": 4, "rough": 1}),
+    "techhouse": Voice(81, 67, 86, 10, "pluck", (
+        "x..x..x.........x..x..x...x.....", "..x...x..x........x...x..x..x...", "x.x.......x.....x.x.......x..x..", "......x..x..x.........x..x......"), tone={"bright": 3, "long": 1, "wide": 3, "rough": 3}),
+    "amapiano": Voice(12, 69, 92, 14, "12", (
+        "x..x..x.........x..x..x...x.....", "....x..x..x...x.....x..x..x.....", "x.....x..x..x...x.....x..x......", "..x...x...x.x.....x...x...x....."), tone={"bright": 3, "long": 2, "wide": 3, "rough": 1}),
+    "ukgarage": Voice(81, 69, 88, 12, "pluck", (
+        "x..x..x...x..x..x..x..x.........", "..x..x..x.....x...x..x..x.x.....", "x.x...x..x.x....x.x...x..x-.....", "...x..x..x..x......x..x..x..x-.."), tone={"bright": 4, "long": 2, "wide": 4, "rough": 2}),
+    "traprock": Voice(27, 62, 104, 0, "", (
+        "x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-", "x---x-x-x---x-x-x---x-x-x---x---", "x-x-x---x-x-x---x-x-x-x-x-------", "x-----x-x---x---x-----x-x-------"), half=True),
 }
 
 

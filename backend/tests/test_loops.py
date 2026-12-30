@@ -1,11 +1,13 @@
 """메인 루프: 올린 것이 무엇인지 가리고, 구간마다 그대로 · 새 코드로 · 쉼 (2026-12-24)."""
 
 from collections import Counter
+from random import Random
 from statistics import median
 
 import pytest
 
 from app.agent.prompt import project_summary
+from app.generate.embellish import varied
 from app.generate.moods import CHOICES, GUITARS, KEYBOARDS, OPEN, SOUNDS, pick_sounds
 from app.generate.riff import VOICES
 from app.generate.sheets import SHEETS
@@ -64,7 +66,7 @@ def test_guess_from_the_notes():
 
 
 # 비워 두면 곡마다 다르다 (form.py LOOPS · SWAPS · GAPS). 하나하나가 제대로 되는지 보는 시험은 적어 준다
-PLAN = {"pre": "vary", "chorus": "play", "verse2": "play", "pre2": "thin", "chorus2": "play", "bridge": "vary", "last": "lift", "outro": "thin", "swap": ["verse2", "bridge"], "swap_to": 24, "gap": ["chorus", "verse2"]}
+PLAN = {"pre": "vary", "chorus": "play", "verse2": "play", "pre2": "thin", "chorus2": "play", "bridge": "vary", "last": "lift", "outro": "thin", "swap": ["verse2", "bridge"], "swap_to": 24, "gap": ["chorus", "verse2"], "melody": []}
 
 
 def test_uploaded_loop_changes_instead_of_dropping_out():
@@ -90,7 +92,7 @@ def test_uploaded_loop_changes_instead_of_dropping_out():
 
 
 def test_llm_chooses_each_turn():
-    r = whole(riff(), pre="play", chorus="rest", verse2="rest", pre2="thin", chorus2="play", bridge="rest", last="play", outro="rest", swap=[], gap=[])
+    r = whole(riff(), pre="play", chorus="rest", verse2="rest", pre2="thin", chorus2="play", bridge="rest", last="play", outro="rest", swap=[], gap=[], melody=[])
     t = by(r.project)["Track 1"]
     assert bars(t, 8, 11) == bars(t, 0, 3) and max(s for s, _ in bars(t, 8, 12)) < 14
     assert not bars(t, 12, 24) and bars(t, 24, 28) == bars(t, 4, 8) and not bars(t, 40, 48) and not bars(t, 56, 59)
@@ -406,3 +408,56 @@ def test_the_main_loop_is_a_synth_not_an_imitation():
         assert A._tune_sound(track, "drill", [], [], "0") is None  # 어두운 샘플을 따로 고른다
     finally:
         patch.undo()
+
+
+def test_the_band_follows_a_chord_the_left_hand_passes_through():
+    """왼손이 한 마디 안에서 A → G# → C#m로 지나가는데 마디를 A로 읽어 808이 반음 옆에 머물렀다 (2026-12-30)"""
+    notes = []
+    for b in range(0, 8, 2):
+        for at, long, ps in ((0, 1.5, (45, 57, 61, 64, 68)), (1.5, 1.5, (44, 56, 60, 63, 68)), (3, 5, (37, 49, 56, 64, 68))):
+            notes += [Note(pitch=p, start=b * 4 + at, duration=long, velocity=80) for p in ps]
+    p = run_tool(up(notes), "arrange", {"style": "melodic", "parts": ALL, "given": [{"track_id": "t1", "use": "loop", "one_player": True}]}).project
+    hand, low = p.tracks[0], by(p)["808"]
+    rubs = [n for n in low.notes for m in hand.notes if (n.pitch - m.pitch) % 12 in (1, 11) and m.pitch < 52 and min(n.start + n.duration, m.start + m.duration) - max(n.start, m.start) > .3]
+    assert not rubs and any(n.pitch % 12 == 8 and abs(n.start % 8 - 1.5) < .2 for n in low.notes)
+    assert [round(a, 2) for a, _, _ in p.band.chords[:3]] == [0, 1.5, 3]
+
+
+def test_the_uploaded_melody_is_sung_differently_when_it_comes_back():
+    """"메인이 빠지거나 메인멜로디에 변주를주거나 그런부분이있어야할거같아" ([듣기147], 2026-12-30)"""
+    laid = run_tool(riff(), "arrange", {"style": "trap", "parts": ALL}).project
+    seen, rests = set(), set()
+    for k in range(1, 5):
+        a, b = (run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap", "version": k, "loop": {"swap": [], "gap": [], **more}}).project for more in ({}, {"melody": []}))
+        t, u = by(a)["Track 1"], by(b)["Track 1"]
+        assert bars(t, 0, 8) == bars(u, 0, 8) and bars(t, 12, 16) == bars(u, 12, 16)  # 1절과 후렴 앞 네 마디는 원래 멜로디
+        new, old = set(bars(t, 16, 20)), set(bars(u, 16, 20))
+        assert new != old and len(new & old) > len(old) / 2 and {x for x in new if x[1] < 60} == {x for x in old if x[1] < 60}  # 반 넘게 같고 왼손은 그대로
+        seen |= {tuple(bars(t, 16, 20)), tuple(bars(t, 36, 40))}
+        quiet = [x for x in range(0, 60, 4) if not bars(t, x, x + 4)]
+        assert len(quiet) == 1 and quiet[0] in (8, 28, 40) and any(bar for n in ("Pad", "Air Pad") if n in by(a) for bar in bars(by(a)[n], quiet[0], quiet[0] + 4))
+        rests.add(quiet[0])
+    assert len(seen) >= 4 and len(rests) >= 2  # 후렴마다, 곡마다 다르게
+
+
+def test_the_first_verse_changes_only_after_an_intro_played_it_straight():
+    laid = run_tool(riff(), "arrange", {"style": "trap", "parts": ALL}).project
+    p = run_tool(laid, "add_sections", {"sections": ["intro", *WHOLE], "style": "trap", "loop": {"swap": [], "gap": []}}).project
+    t, lead = by(p)["Track 1"], p.song_form[0].end
+    assert bars(t, 0, 4) == bars(t, lead, lead + 4) == bars(riff().tracks[0], 0, 4) and bars(t, lead + 4, lead + 8) != bars(t, 0, 4)
+
+
+def test_a_varied_piano_does_not_smear():
+    """길게 눌러 겹치는 피아노의 변주는 메인이 그 화음에서 치는 음만, 옆 음이 더 뭉치지 않게: "건반 변주가 좀 안맞는거같은데?" ([듣기148])"""
+    four = [Note(pitch=p, start=b * 4 + at, duration=1.5, velocity=78) for b, chord in enumerate(((57, 61, 64), (49, 56, 64), (54, 57, 61), (57, 61, 64)))
+            for at, p in [(0, chord[0] - 12), *((0, p) for p in chord), (1.5, chord[2] + 12), (2, chord[1] + 12), (2.5, chord[0] + 12), (3, chord[1])]]
+    twice = four + [n.model_copy(update={"start": n.start + 16}) for n in four]
+    ring = lambda ns: sum(min(x.start + x.duration, y.start + y.duration) - max(x.start, y.start) > .2 for i, x in enumerate(ns) for y in ns[i + 1:] if abs(x.pitch - y.pitch) == 1)  # noqa: E731
+    made = set()
+    for k in range(20):
+        new = [n.model_copy(update={"start": n.start - 16}) for n in varied(twice, [], [], 0, 32, 4, Random(k), .3) if n.start > 15.9]
+        for n in new:
+            assert any(n.pitch % 12 == m.pitch % 12 and m.start < n.start + n.duration - .1 and m.start + m.duration > n.start + .1 for m in four)
+        assert ring(new) <= ring(four)
+        made.add(tuple((n.start, n.pitch) for n in new))
+    assert len(made) > 5

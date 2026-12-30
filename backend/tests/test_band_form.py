@@ -101,9 +101,23 @@ def test_every_section_has_its_own_drums():
 
 
 def test_llm_chooses_the_beat_too():
-    r = run_tool(loop("trap"), "add_sections", {"sections": WHOLE, "style": "trap", "beat": {"pre2": "play", "bridge": "rest", "last": "play", "outro": "play", "gap": ["chorus"]}})
+    r = run_tool(loop("trap"), "add_sections", {"sections": WHOLE, "style": "trap", "beat": {"verse2": "play", "pre2": "play", "bridge": "rest", "last": "play", "outro": "play", "gap": ["chorus"]}})
     q = by(r.project)
     starts = lambda t, a, b: [round(n.start - a * 4, 1) for n in bar(t, a, b)]  # noqa: E731
     assert starts(q["Kick"], 28, 32) == starts(q["Kick"], 8, 12) and starts(q["Hats"], 48, 56) == starts(q["Hats"], 32, 40)
     assert not any(bar(t, 40, 48) for t in q.values() if t.is_drum) and not bar(q["Hats"], 15.5, 16) and bar(q["Hats"], 23.5, 24)
     assert "후렴 끝 두 박 멈춤" in r.summary and "브리지 앞 절반 쉼" in r.summary
+
+
+def test_a_long_song_leaves_the_main_loop_alone_somewhere():
+    """앱의 64마디 곡은 112초 가운데 104초가 같은 악기로 이어졌다. 들은 실제 곡은 대개 두세 번 메인만 남는다 (2026-12-30)"""
+    where, laid = set(), loop("trap")
+    for k in range(1, 6):
+        p = run_tool(laid, "add_sections", {"sections": WHOLE, "style": "trap", "version": k}).project
+        q = by(p)
+        quiet = {a for a in range(0, 56, 4) if not any(bar(t, a, a + 4) for t in p.tracks if t.is_drum or t.name in ("808", "Bass", "Counter"))}
+        assert quiet <= {20, 24, 40, 44} and all(bar(q["Melody"], a, a + 4) or bar(q["Main Loop"], a, a + 4) or any(bar(t, a, a + 4) for n, t in q.items() if n.startswith("Main Loop · ")) for a in quiet)
+        where.add(frozenset(quiet))
+    assert len(where) >= 2  # 곡마다 다르게
+    short = by(run_tool(laid, "add_sections", {"sections": ["pre", "chorus"], "style": "trap"}).project)
+    assert all(bar(short["Kick"], a, a + 4) for a in range(0, 20, 4))  # 짧은 곡에서는 넣고 빼지 않는다

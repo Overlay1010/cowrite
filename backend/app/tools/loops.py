@@ -18,7 +18,7 @@ from math import log10
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.harmony import ChordSpan
-from app.harmony.analyze import is_line
+from app.harmony.analyze import is_line, name_chord
 from app.harmony.reharm import INTERVALS
 from app.models.project import Note, Project, Track, Use
 from app.models.sound import role_of
@@ -159,7 +159,41 @@ def pushed(chords: list[ChordSpan], notes: list[Note]) -> list[ChordSpan]:
         new = [n for n in held if n.pitch % 12 in tones(b) - tones(a)]
         if new and all(n.pitch % 12 in tones(b) for n in held) and min(n.start for n in new) > a.start + .5:
             a.end = b.start = round(min(n.start for n in new) * 4) / 4
-    return out
+    fine: list[ChordSpan] = []
+    split = False
+    for c in out:
+        first, *more = _passing(c, notes)
+        if split and first.root == fine[-1].root:  # 지나간 다음 코드를 미리 친 것이면 그 코드가 거기서 시작한다
+            first = replace(first, start=fine.pop().start)
+        fine += [first, *more]
+        split = bool(more)
+    return fine
+
+
+def _passing(c: ChordSpan, notes: list[Note]) -> list[ChordSpan]:
+    """한 코드로 읽은 마디 안에서 루프의 왼손이 근음과 먼 음으로 옮겨 다른 화음을 한 박 가까이 울리면 그 코드를 끼운다. 왼손이 A → G# → C#로
+    가는데 마디를 통째로 A로 읽어 808이 A에 머물렀다 (Cymatics Move Over: 64마디에 25박)."""
+    if c.root is None:
+        return [c]
+    near = {(c.root + i) % 12 for i in (0, *INTERVALS.get(c.quality, (0, 4, 7))) if i not in (2, 5, 9, 11)}  # 7 · 9 · 11음도 왼손이 치면 다른 화음일 때가 많다 (F#m11 안의 G#m)
+    lows = sorted((n for n in notes if n.pitch < LOW and c.start - .05 <= n.start < c.end - .05), key=lambda n: (round(n.start * 4), n.pitch))
+    steps = [n for i, n in enumerate(lows) if not i or round(n.start * 4) > round(lows[i - 1].start * 4)]  # 칠 때마다 가장 낮은 음
+    out, at = [], c.start
+    for i, n in enumerate(steps):
+        a, z = round(n.start * 4) / 4, min(c.end, n.start + n.duration, steps[i + 1].start if i + 1 < len(steps) else c.end)
+        z = round(z * 4) / 4
+        after = bool(out) and abs(a - at) < .05  # 지나가는 코드 바로 다음
+        if not after and (a < at + .5 or n.pitch % 12 in near) or z - a < .75:
+            continue
+        w = [0.0] * 12
+        for m in notes:
+            w[m.pitch % 12] += max(0.0, min(z, m.start + m.duration) - max(a, m.start))
+        root, name, quality, _ = name_chord(w, n.pitch % 12, "b" in c.name)
+        if root is None or root == c.root or sum(x > .2 for x in w) < 3 or quality not in INTERVALS:
+            continue
+        out += [*([] if after else [replace(c, start=at, end=a)]), replace(c, start=a, end=z, root=root, bass=root, name=name.split("/")[0], quality=quality)]
+        at = z
+    return [*out, *([replace(c, start=at)] if at < c.end - .05 else [])]
 
 
 def level(track: Track) -> int:

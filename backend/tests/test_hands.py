@@ -60,9 +60,9 @@ def test_sections_keep_both_hands():
     p = song("melodic", 1)
     q = run_tool(p, "add_sections", {"sections": ["pre", "chorus", "second"], "style": "melodic", "verse_end": 8}).project
     t, end = piano(q), q.bar_count
-    for a in range(0, end - 4, 4):  # 어느 구간에서도 왼손만 · 멜로디만 남지 않는다
-        here = [n.pitch for n in t.notes if a * 4 <= n.start < a * 4 + 16]
-        assert min(here) < 55 and max(here) >= 70, a
+    fours = [[n.pitch for n in t.notes if a * 4 <= n.start < a * 4 + 16] for a in range(0, end - 4, 4)]
+    assert sum(not here for here in fours) == 1  # 메인이 쉬는 네 마디는 곡에 한 곳 ([듣기147])
+    assert all(min(here) < 55 and max(here) >= 70 for here in fours if here)  # 어느 구간에서도 왼손만 · 멜로디만 남지 않는다
     assert not any(x.name.startswith("Main Loop ·") for x in q.tracks)  # 두 손 연주를 다른 악기 하나로 옮기지 않는다
 
 

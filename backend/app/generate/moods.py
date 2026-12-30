@@ -26,7 +26,7 @@ class Sound:
 # 볼륨은 한 트랙씩 음원으로 뽑아 재고 맞췄다: 메인 루프 −22 LUFS, 대선율 −29.5 LUFS (한 곡의 전체가 −17쯤). 하프 · 신스 리드는 볼륨 끝까지 올려도 2dB쯤 작다
 SOUNDS = {
     "벨": Sound(11, "", 72, 92, 74), "플럭": Sound(45, "pluck", 67, 89), "피아노": Sound(0, "", 65, 104),
-    "전자 피아노": Sound(4, "", 64, 91), "어쿠스틱 기타": Sound(24, "", 59, 96), "일렉 기타": Sound(27, "", 60, 113), "뮤트 기타": Sound(28, "", 57, 120), "하프": Sound(46, "", 65, 127),
+    "전자 피아노": Sound(4, "", 64, 91), "어쿠스틱 기타": Sound(24, "", 59, 96), "일렉 기타": Sound(27, "", 60, 113), "뮤트 기타": Sound(28, "", 57, 92), "하프": Sound(46, "", 65, 127),
     "플루트": Sound(73, "", 69, 111, 80), "신스 리드": Sound(81, "", 65, 127, 90), "스트링": Sound(48, "", 62, 120, 82), "바이올린": Sound(40, "", 64, 100), "피치카토": Sound(45, "", 64, 100),
     "신스 패드": Sound(89), "보컬": Sound(85, "voice"),
 }
@@ -90,15 +90,14 @@ CHOICES["reply"] = {"trap": ("보컬", "벨", "플루트", "플럭", "어쿠스�
                     "reggaeton": ("보컬", "플루트", "벨", "플럭", "어쿠스틱 기타"), "afrobeats": ("보컬", "플루트", "벨", "어쿠스틱 기타", "플럭"),
                     **{g: ("보컬", "플럭", "벨", "신스 리드") for g in ("kpop_hiphop", "synthpop", "deephouse", "techhouse", "amapiano", "ukgarage")},
                     "ballad": ("보컬", "플루트", "하프", "벨"), "acoustic": ("보컬", "플루트", "벨", "하프"), "trapsoul": ("보컬", "플루트", "벨", "전자 피아노"), "neosoul": ("보컬", "플루트", "벨", "일렉 기타"), "traprock": ("보컬", "벨", "플럭")}
-# 그 장르 메인 루프에 자주 나오는 악기는 앞세운다. 없으면 어두운 드릴 200곡 중 135곡이 피아노였다 ("드릴에는 스트링루프 … 많이들어가고", 2026-12-29)
-OFTEN = {"drill": {"스트링": .9, "바이올린": .7, "피치카토": .7}}
 # 목록 밖의 악기도 곡에 따라 나온다. 목록만 쓰던 때는 24장르 가운데 18장르가 여덟 곡 모두 팩 소리였고 멜로딕 트랩 · 붐뱁 · 발라드의 메인 루프는 늘 피아노였다
 # — "모든곡에는 자유도를 줘야하는거아니야 우선??" (2026-12-30)
 OPEN = {"arp": ("피아노", "전자 피아노", "어쿠스틱 기타", "일렉 기타", "뮤트 기타", "플럭", "벨"), "keys": ("어쿠스틱 기타",)}
 SHUT = {("arp", "pop"): ("일렉 기타", "뮤트 기타")}  # 커팅 기타와 엉킨다
 GUITARS, KEYBOARDS = ("어쿠스틱 기타", "일렉 기타", "뮤트 기타"), ("피아노", "전자 피아노")
 AWAY = .3  # 목록 밖의 악기는 이만큼 뒤로
-PULL, COMMON, USUAL, CHANCE = 2.5, .1, .15, 1.6  # 분위기 · 흔한 정도(크게 하면 피아노만 나온다) · 장르에서 쓰던 악기 · 곡마다 다르게
+# PULL이 2.5일 때는 분위기도 틀이었다: 장르 24 × 분위기 8 가운데 83곳에서 한 악기가 60%를 넘고 테크하우스 "신남"은 늘 신스 리드였다 — "음악은 틀이없으니까" (2026-12-30)
+PULL, COMMON, USUAL, CHANCE = 1.3, .1, .15, 1.6  # 분위기 · 흔한 정도(크게 하면 피아노만 나온다) · 장르에서 쓰던 악기 · 곡마다 다르게
 
 
 def pick_sounds(moods: list[str], style: str, seed: str, single: bool = False) -> dict[str, str]:
@@ -110,7 +109,7 @@ def pick_sounds(moods: list[str], style: str, seed: str, single: bool = False) -
 
         def fit(name: str) -> float:
             lift = sum(LIFT[m].get(name, 0) for m in moods) / max(1, len(moods))
-            return PULL * lift + COMMON * log(SHARE[name]) + USUAL * (name == own[0] and role not in ("color", "reply")) - AWAY * (name not in own) + CHANCE * Random(f"{seed}:{role}:{name}").random() + (OFTEN.get(style, {}).get(name, 0) if role == "arp" else 0)
+            return PULL * lift + COMMON * log(SHARE[name]) + USUAL * (name == own[0] and role not in ("color", "reply")) - AWAY * (name not in own) + CHANCE * Random(f"{seed}:{role}:{name}").random()
         out[role] = max((n for n in names if n not in out.values()), key=fit)
     return out
 

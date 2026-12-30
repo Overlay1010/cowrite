@@ -87,7 +87,6 @@ GENRE_PAD = {"lofi": 89, "rock": 18}  # 록에 신스 패드가 깔렸다 ([듣�
 LOCKING = ("House Piano", "Keys", "Stab", "Chop Keys", "Soft Keys", "Cut Guitar")  # 아래 장르에서 베이스와 맞물려 치는 화음 악기
 LOCKED = {"kpop", "pop", "house", "reggaeton", "afrobeats", "synthpop", "deephouse", "techhouse", "amapiano", "ukgarage"}  # 메인 루프까지 밴드와 맞물려 치고, 덜 닮은 샘플 대신 기본 악기를 쓰는 장르
 DARK = {"drill"}  # 분위기를 말하지 않아도 어둡게: "드릴은 좀더 어둡고 공격적인 음악이야" (2026-12-29). 밝게 해 달라고 하면 그 말대로
-SINGLE = LOCKED | {"drill"}  # 메인 루프를 한 줄로만 치는 장르
 RECORDED = {"ballad", "acoustic", "traprock", "neosoul"}  # 피아노 · 기타 · 현이 얼굴인 장르: 샘플 하나를 늘려 치지 않고 녹음된 악기로
 HANDMADE = {0, 4, 24, 25, 27, 28, 29, 30, 33, 40, 42, 46, 48, 49, 60, 73}
 SPARSE_COMP = {"lofi", "trap", "boombap"}  # 반주 리듬이 성긴 장르 (app/generate/chords.py GENRE_COMP)
@@ -869,7 +868,9 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     used = {t.id for t in project.tracks}
     free = (f"t{i}" for i in range(1, 999) if f"t{i}" not in used)
     rows, new, done, tune, under, skipped, borrowed = [], [], [], [], [], [], ""
-    felt = pick_sounds(args.mood or [], args.style, f"{project.id}:{project.version}:{args.style}", args.style in SINGLE) if args.style in SHEETS else {}  # type: ignore[arg-type]
+    felt = pick_sounds(args.mood or [], args.style, f"{project.id}:{project.version}:{args.style}", args.style in LOCKED) if args.style in SHEETS else {}  # type: ignore[arg-type]
+    if args.style in DARK and not {"밝음", "어두움"} & set(args.mood or []):  # 말하지 않은 어두움은 멜로디에만. 악기까지 끌면 피아노로 쏠린다
+        args = args.model_copy(update={"mood": [*(args.mood or []), "어두움"]})
     loops = [t for t in project.tracks if t.use == "loop"]
     said = {p.role for p in args.parts}
     whole = {"drums", "bass"} <= said
@@ -882,7 +883,7 @@ def _band(project: Project, args: ArrangeArgs, guitar: bool = True) -> ToolResul
     if args.style in SHEETS:
         free_choice = {p.role for p in args.parts if p.program is None}
         if "arp" in free_choice:
-            grooves["face"] = riff.played_like(args.style, felt["arp"], args.style in SINGLE)  # type: ignore[arg-type]
+            grooves["face"] = riff.played_like(args.style, felt["arp"], args.style in LOCKED)  # type: ignore[arg-type]
         if "keys" in said:
             grooves.pop("strum", None)
             if "keys" in free_choice and felt["keys"] == "어쿠스틱 기타" and args.style not in RECORDED:
@@ -1018,8 +1019,6 @@ def _arrange(project: Project, args: ArrangeArgs) -> ToolResult:
             raise ToolError("lift의 bars는 [시작, 끝] 순서여야 해요.", code="invalid_args")
     guitar = args.picked or any(p.role == "arp" for p in args.parts)  # 빠뜨린 루프를 더할 때는 루프만
     args = _with_rest(project, args)
-    if args.style in DARK and not {"밝음", "어두움"} & set(args.mood or []):
-        args = args.model_copy(update={"mood": [*(args.mood or []), "어두움"]})
     genre = DRUM_STYLES.get(args.style) or BANDS[args.style][0] if args.style else None
     if args.style in BANDS:  # 따로 깐 파트로는 "그냥 록" · "펑크가아닌데"였다 (2026-12-23)
         if done := _with_band(project, args, guitar):

@@ -11,7 +11,7 @@ from app.generate.riff import VOICES
 from app.generate.sheets import SHEETS
 from app.models.project import Note, Project, SampleRef, Track
 from app.tools import arrange, form, run_tool, samples
-from app.tools.arrange import SINGLE, face_of
+from app.tools.arrange import LOCKED, face_of
 from app.tools.base import ToolError
 from app.tools.loops import candidates, guess_use, layers, repeats
 from app.tools.samples import SampleInfo
@@ -219,10 +219,12 @@ def test_mood_changes_the_instruments_and_the_hook(style):
 def test_every_genre_is_free_to_pick_other_instruments():
     """ "모든곡에는 자유도를 줘야하는거아니야 우선??" (2026-12-30): 24장르 가운데 18장르가 여덟 곡 모두 팩 소리였고 셋은 늘 피아노였다"""
     for style in SHEETS:
-        picks = [pick_sounds(m, style, f"s{i}", style in SINGLE) for m in ([], ["어두움"], ["밝음"], ["잔잔함"]) for i in range(30)]
+        picks = [pick_sounds(m, style, f"s{i}", style in LOCKED) for m in ([], ["어두움"], ["밝음"], ["잔잔함"]) for i in range(30)]
         assert len({p["arp"] for p in picks}) >= 5 and max(Counter(p["arp"] for p in picks).values()) <= 80, style
+        for m in ("어두움", "신남", "몽환", "밝음"):  # 분위기도 틀이 아니다. 테크하우스 "신남"은 백 번 모두 신스 리드였다
+            assert max(Counter(pick_sounds([m], style, f"s{i}", style in LOCKED)["arp"] for i in range(100)).values()) <= 92, (style, m)
         assert any(p["arp"] in GUITARS for p in picks), style
-        if style in SINGLE:  # 밴드의 리듬에 맞춰 한 줄로 치는 장르는 목록에 없던 두 손 건반을 부르지 않는다
+        if style in LOCKED:  # 밴드의 리듬에 맞춰 한 줄로 치는 장르는 목록에 없던 두 손 건반을 부르지 않는다
             assert all(p["arp"] in CHOICES["arp"][style] for p in picks if p["arp"] in KEYBOARDS), style
 
 

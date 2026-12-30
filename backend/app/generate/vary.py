@@ -84,6 +84,21 @@ def _bass_tones(part: Part, r: Random, keep: set[int]) -> Part:
     return replace(part, rows={k: rows if k in FIXED_ROWS else tuple(row(x) for x in rows) for k, rows in part.rows.items()})
 
 
+def _split_ends(part: Part, kick: Part, r: Random) -> Part:
+    """두 마디마다 끝을 쪼갠다. 후렴 말고는 묶음의 마지막 마디만 다 쪼개고 앞에서는 마지막 박만. 킥 자리에는 늘 808이 있게"""
+    ends = r.sample(part.ends, 2)
+
+    def split(kind: str, rows: tuple[str, ...]) -> tuple[str, ...]:
+        kicks, out = kick.rows.get(kind, kick.rows["all"]), list(rows)
+        for k in range(1, len(rows), 2):
+            end, at = ends[k // 2 % 2], 6 if kind == "all" or k == len(rows) - 1 else 12
+            row = rows[k][:at].rstrip("-" if at == 6 else "").ljust(at, ".") + end[at - 6:]
+            on = {i for i, *_ in _read(kicks[k % len(kicks)])}
+            out[k] = "".join("R" if i in on and ch in ".-" else ch for i, ch in enumerate(row))
+        return tuple(out)
+    return replace(part, rows={k: rows if k in FIXED_ROWS else split(k, rows) for k, rows in part.rows.items()})
+
+
 # 건반을 화음으로 찍지 않고 한 음씩 펼쳐 치는 줄 (숫자 = 화음의 몇째 음). 대선율은 두 번째 박 언저리에서 들어와 루프와 엇갈린다
 BROKEN = (("1-2-3-4-3-2-3-2-",), ("1-3-2-4-1-3-2-4-",), ("1--3--2-4--3--2-",), ("1---3-2---4-3-2-", "1---4-3---2-3-4-"), ("1-2-3---4-3-2---",))
 LINES = (
@@ -212,7 +227,7 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
             out.append(part)
             continue
         if sets and part.kind != "drum" and part.role in ("bass", "keys", "arp"):  # 음만 다르게
-            out.append(_bass_tones(part, r, keep) if part.role == "bass" else _chords(part, r, broken=False) if part.kind == "chord" else part)
+            out.append(_split_ends(part, kick, r) if part.ends else _bass_tones(part, r, keep) if part.role == "bass" else _chords(part, r, broken=False) if part.kind == "chord" else part)
             continue
         if lock:
             r = Random(f"{seed}:lock")

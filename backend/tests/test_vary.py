@@ -61,6 +61,19 @@ def test_songs_do_not_share_their_notes(style):
     assert len({t["Main Loop"].program for t in songs}) >= 2
 
 
+def test_drill_bass_holds_then_splits_at_the_end():
+    """"드릴베이스는 좀더 마지막에 쪼갠다니까 다른노랠좀 들어봐" ([듣기144], 2026-12-30): 첫 마디는 끌고, 둘째 마디 끝에서 짧은 음을 몰아 친다"""
+    shapes = set()
+    for k in range(40):
+        bass = rolled("drill", k)["808"].rows
+        for first, last in zip(bass["all"][::2], bass["all"][1::2]):
+            assert not set(first) & set("O357tfs") and len(spots(last) - set(range(8))) >= 3
+            assert max(held for i, _, held, _ in _read(last) if i >= 8) <= 4
+        assert all(spots(row) & {12, 13, 14, 15} for row in bass["verse"][1::2])
+        shapes.add(bass["all"][1:4:2])
+    assert len(shapes) >= 30
+
+
 def test_no_seed_plays_the_table_as_written():
     for sheet in SHEETS.values():
         assert fresh(sheet, {}) == sheet  # 예전에 깐 곡을 이어도 리듬이 바뀌지 않는다

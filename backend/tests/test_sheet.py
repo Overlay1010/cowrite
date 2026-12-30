@@ -40,7 +40,7 @@ def steps(track, bar):
 
 @pytest.mark.parametrize("style", SHEETS)
 def test_every_row_is_one_bar_of_known_marks(style):
-    marks = {"drum": set(LOUD), "line": set("RO3579>"), "chord": set("xog"), "arp": set("123456"), "guitar": set("BDU#Tt123Ph")}
+    marks = {"drum": set(LOUD), "line": set("RO3579>rtfs"), "chord": set("xog"), "arp": set("123456"), "guitar": set("BDU#Tt123Ph")}
     for part in SHEETS[style].parts:
         for rows in part.rows.values():
             for row in rows:

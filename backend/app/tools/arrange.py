@@ -724,7 +724,7 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: di
             continue
         if t.name == "Gunshot" and t.id in ids and (guns := [s for s in current_library() if GUN.search(s.name) and s.kind != "loop"]):
             best = Random(f"{project.id}:{project.version}:{t.name}").choice(guns)
-            shots = [n.model_copy(update={"pitch": best.root or n.pitch, "duration": max(n.duration, SHOT)}) for n in t.notes]  # 녹음된 높이 그대로, 끝까지 울리게
+            shots = [n.model_copy(update={"pitch": best.root or n.pitch, "duration": max(n.duration, min(SHOT, out.bar_count * out.beats_per_bar - n.start))}) for n in t.notes]  # 녹음된 높이 그대로, 끝까지 울리게. 곡 끝을 넘으면 한 마디가 늘어 뒤 구간이 밀린다
             t = t.model_copy(update={"sample": SampleRef(id=best.id, name=best.name, leveled=True), "notes": shots})
             out = out.model_copy(update={"tracks": [t if x.id == t.id else x for x in out.tracks]})
             continue

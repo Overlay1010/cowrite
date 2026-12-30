@@ -12,7 +12,7 @@ from app.harmony.harmonize import GENRE_LOOPS
 from app.models.project import Note, Track
 from app.tools import run_tool
 from app.tools.arrange import _dusky, face_of
-from app.tools.samples import Pick, SampleInfo, Tone
+from app.tools.samples import Pick, SampleInfo, Tone, library
 from tests.test_vary import BAND, by, song
 
 BONES = {  # 드럼 음 → 두 마디의 칸. 곡이 달라져도 그 장르로 들리게 하는 자리
@@ -79,6 +79,25 @@ def test_drill_has_string_loops_gunshots_and_a_lead_bass():
             leads += 1
             assert [(round(n.start * 4), n.pitch - 12) for n in lead.notes] == [(round(n.start * 4), n.pitch) for n in t["808"].notes]
     assert strings >= 6 and 6 <= guns < 12 and 6 <= leads < 12, (strings, guns, leads)
+
+
+def test_a_ringing_gunshot_does_not_make_the_song_longer():
+    """총소리의 울림이 곡 끝을 넘어 8마디가 9마디로 세어지고, 이은 구간이 한 마디씩 밀렸다 (드릴 16곡 중 5곡, 2026-12-30)"""
+    gun = SampleInfo(id="gun", name="Gunshot", kind="other", length=2.0, brightness=.5)
+    rang = 0
+    for k in range(12):
+        p = song(142).model_copy(update={"id": f"g{k}"})
+        with library([gun]):
+            q = run_tool(p, "arrange", {"style": "drill", "parts": BAND}).project
+        rang += "Gunshot" in by(q) and by(q)["Gunshot"].sample is not None
+        assert q.bar_count == p.bar_count
+    assert rang >= 6
+
+
+def test_slow_trap_rock_strums_still_fit():
+    """느린 곡에서 짧은 자리를 훑으면 음 길이가 0보다 작아져 편곡이 멈췄다 (100 BPM 16곡 중 3곡, 2026-12-30)"""
+    for k in range(12):
+        run_tool(song(100).model_copy(update={"id": f"s{k}"}), "arrange", {"style": "traprock", "parts": BAND})
 
 
 def test_more_instruments_from_start_to_end():

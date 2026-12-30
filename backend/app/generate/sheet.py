@@ -4,6 +4,7 @@
 한 마디는 16분음표 칸 16자. 파트마다 구간(verse · pre · chorus …)별로 마디 줄을 적고, 없으면 all을 쓴다. 빈 줄 묶음 ()은 쉼.
 - drum : X 아주 세게 · x 세게 · o 여리게 · g 고스트 · + 오픈햇 · r 한 칸에 두 번 · t 두 칸에 세 번 (뒤 칸은 .)
 - line : R 근음 · O 옥타브 위 · 3 5 7 코드 음 · 9 옥타브 위의 9음 (곡에 없는 음이면 5음) · > 다음 근음으로 다가가는 음 · - 이어 누름
+         t f s 옥타브 위의 3음 · 5음 · 5음 바로 위 음계 음 · r 미끄러져 내려온 근음 (드릴 808의 묶음 끝)
 - chord: x 세게 · o 여리게 · g 아주 여리게 · - 이어 누름 (음은 voice)
 - arp  : 1~6 코드 음을 아래부터 센 번호 · - 이어 누름
 - guitar: 통기타의 오른손 (글자는 guitar.py)
@@ -18,6 +19,7 @@ from math import ceil
 from random import Random
 
 from app.generate import guitar
+from app.generate.hands import chord_scale
 from app.generate.jpop import BAR, _Band, _near, _note
 from app.generate.links import TOMS, link
 from app.harmony import ChordSpan
@@ -56,6 +58,7 @@ class Part:
     slide: bool = False  # line만: 이어 누르다 다른 음(O 5 7 >)으로 갈 때 미끄러진다. 앞 음을 다음 음과 겹쳐 두면 화면이 다시 치지 않고 음 높이만 옮긴다 (instruments.ts)
     ring: bool = False  # line · arp만: 기타처럼 뜯은 줄이 계속 울린다 (같은 줄을 다시 뜯거나 코드가 바뀔 때까지)
     shape: str = ""  # chord만: 기타로 짚는 모양 (voice 대신). barre = 다섯 줄(1 5 1 3 5), 뒷박은 가는 세 줄만 올려 친다 · power = 근음 · 5음 · 옥타브
+    ends: tuple[str, ...] = ()  # line만: 두 마디 묶음의 끝을 잘게 쪼개는 모양들 (7번째 칸부터 열 칸). 곡마다 둘을 골라 번갈아 (vary.py)
     follow: str = ""  # 이 이름의 파트와 같은 리듬으로 (드릴의 리드 베이스 = 808)
     sample: str = ""  # program 말고 이 소리와 닮은 것을 찾는다 (808 · pluck · voice, app/tools/samples.py prints)
 
@@ -188,13 +191,18 @@ class _Player:
                 if ch == ">":
                     following = z.at(min(z.n - 1, b + 1) * BAR)
                     p = _near(following.root, part.low) - 1 if following.root != c.root else _near(tone(c, "5"), part.low)  # type: ignore[arg-type]
+                elif ch in "rtfs":
+                    steps = INTERVALS.get(c.quality, (0, 4, 7))
+                    third, fifth = next((i for i in (3, 4, 5, 2) if i in steps), 4), 6 if 6 in steps and 7 not in steps else 7
+                    above = next(i for i in (1, 2, 3) if i == 3 or (c.root + fifth + i) % 12 in chord_scale(z, c))  # type: ignore[operator]
+                    p = _near(c.root, part.low) + {"r": 0, "t": 12 + third, "f": 12 + fifth, "s": 12 + fifth + above}[ch]  # type: ignore[arg-type]
                 else:
                     low = _near(c.root, part.low)  # type: ignore[arg-type]
                     pc = tone(c, ch)
                     if ch in "79" and part.role != "bass" and (pc not in self.key or z.rub(pc, t, t + length) >= RUB):  # type: ignore[arg-type]
                         ch, pc = "5", tone(c, "5")
                     p = low + 12 if ch == "O" else low + 14 if ch == "9" else _near(pc if pc is not None else tone(c, "5"), low)  # type: ignore[arg-type]
-                if part.slide and ch in "O57>" and out and out[-1].pitch != p and t - out[-1].start - out[-1].duration < TIED:
+                if part.slide and ch in "O57>tfsr" and out and out[-1].pitch != p and t - out[-1].start - out[-1].duration < TIED:
                     out[-1] = out[-1].model_copy(update={"duration": round(t - out[-1].start + SLIDE, 4)})
                 turn = next((x for x in z.chords if t + .3 < x.start < t + length - .2 and x.root != c.root), None)
                 out.append(_note(p, t, turn.start - t if turn else length, v(weight)))
@@ -217,7 +225,7 @@ class _Player:
                     ps = ps[:1:-1]
                 if part.role == "extra":  # 더한 악기가 노래와 반음으로 부딪히면 그 음은 빼고
                     ps = [p for p in ps if z.rub(p, s, e) < RUB]
-                out += [_note(p, s + i * part.strum, e - s - i * part.strum, v(LOUD[ch]) - 2 * i) for i, p in enumerate(ps)]
+                out += [_note(p, s + i * part.strum, max(.05, e - s - i * part.strum), v(LOUD[ch]) - 2 * i) for i, p in enumerate(ps)]
         return _ringing(out, z.chords, z.n * BAR) if part.ring else out
 
 

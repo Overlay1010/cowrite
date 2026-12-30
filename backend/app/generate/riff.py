@@ -22,7 +22,7 @@ from app.generate.hands import LONG, LOWEST as LEFT_END, Under, flowing, human_h
 from app.generate.jpop import BAR, _Band, _note
 from app.generate.melody import STEP, copied
 from app.generate.sheet import SLOW, SOFT
-from app.harmony.analyze import KeyInfo
+from app.harmony.analyze import KeyInfo, is_line
 from app.harmony.reharm import INTERVALS
 from app.harmony import ChordSpan
 from app.models.phrase import Phrase
@@ -81,6 +81,7 @@ HELD_ROWS = ("x-------x-------x-------x-------", "x---------------x-------x-----
              "x---x---x---x---x---x---x-------", "x-----------x---x-----------x---", "x---------------x---x---x-------")
 RUN_ROWS = ("x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-", "x-x-x---x-x-x---x-x-x---x-x-x---", "x-x-x-x-x-------x-x-x-x-x-------", "x-x-xxx-x-x-x---x-x-xxx-x-x-x---")
 DRILL_NOTES = (0, 2, 3, 7, 8)  # 으뜸음에서 반음 수. 반음으로 붙은 두 쌍(2-3 · 7-8)이 드릴의 어두운 움직임
+DRILL_BEST = 6  # 가장 맞는 이만큼 가운데 곡마다 하나. 코드에 덜 묶이니 늘 1등만 쓰면 같은 가락이 나왔다
 # 네 마디의 짜임과 무게(%): 샘플팩의 드릴 18곡 가운데 15곡이 한 마디나 두 마디를 음까지 그대로 되풀이한다. 앱은 두 마디 뒤에 늘 음을 바꿔 같은 음이 되돌아오는 비율이 29%였다 (2026-12-29)
 DRILL_FORMS = {"same": 60, "bar": 22, "tail": 13, "answer": 5}
 RUNNING = .22  # 오래 울리는 악기가 달리는 가락을 칠 비율. 금방 꺼지는 악기(피아노 · 벨 …)는 이것의 두 배
@@ -165,6 +166,15 @@ def _hits(row: str) -> list[tuple[int, int]]:
     return out
 
 
+def _stage(style: str, project: Project, chords: list[ChordSpan], kinds: list[str]) -> _Band:
+    """드릴의 메인은 올린 화음과 스쳐도 둔다: 노래가 아닌 화음까지 피하다가 어두운 반음이 다 사라졌다 (고른 줄 18% → 친 것 6%, 2026-12-30)"""
+    z = _Band(project, chords, kinds)
+    if style == "drill":
+        sung = {id(n) for t in project.tracks if is_line(t) for n in t.notes}
+        z.tune = [n for n in z.tune if id(n) in sung]
+    return z
+
+
 def _tones(c: ChordSpan) -> set[int]:
     return {(c.root + i) % 12 for i in INTERVALS.get(c.quality, (0, 4, 7))}  # type: ignore[operator]
 
@@ -175,9 +185,13 @@ def _dark(riff: Riff) -> bool:
     return any((p + 1) % 12 in top for p in top)
 
 
-def _settled(pitch: int, chord: ChordSpan, length: float, dark: bool = False) -> int:
-    """dark: 짧은 음은 코드 음과 반음으로 스쳐도 둔다. 반주가 치는 코드 음과 반음으로 붙거나(maj7 코드의 근음도) 길게 누르는데 코드 밖인 음은 가까운 코드 음으로"""
+def _settled(pitch: int, chord: ChordSpan, length: float, dark: bool = False, drill: bool = False) -> int:
+    """drill: 코드 밖의 음도 길게 누른다 (2음 · b6음이 화음과 스치는 것이 드릴의 어두움이다. Know Better는 2음과 b3음을 두 박씩 오간다). 장화음의 근음 · 3음과 부딪히는 것만 그 음으로 (bII 위의 2음은 틀린 음으로 들린다).
+    dark: 짧은 음은 코드 음과 반음으로 스쳐도 둔다. 반주가 치는 코드 음과 반음으로 붙거나(maj7 코드의 근음도) 길게 누르는데 코드 밖인 음은 가까운 코드 음으로"""
     tones = _tones(chord)
+    if drill:
+        off = (pitch - chord.root) % 12 if (chord.root + 4) % 12 in tones and length > BRUSH else 0  # type: ignore[operator]
+        return pitch - 1 if off in (1, 5) else pitch + 1 if off == 3 else pitch
     clear = {t for t in tones if not any((t - x) % 12 in (1, 11) for x in tones)}
     if pitch % 12 in clear or (dark and length <= BRUSH) or (length < HELD and not any((pitch - t) % 12 in (1, 11) for t in tones)):
         return pitch
@@ -331,7 +345,7 @@ def _score(riff: Riff, z: _Band, step: float, drill: bool = False) -> float:
     for lap in range(max(1, int(z.n * BAR // size))):
         for at, held, p in riff:
             t, length = lap * size + at * step, held * step
-            q = _settled(p, z.at(t), length, dark)
+            q = _settled(p, z.at(t), length, dark, drill)
             heard.append(q)
             points -= KEEP * (q != p) + 2.0 * _rubs(q, t, length, z.tune)
             if z.tune and not any(n.start < t + .1 and n.start + n.duration > t + .1 for n in z.tune):
@@ -353,7 +367,7 @@ def _step(voice: Voice, tempo: float) -> float:
 def compose(style: str, project: Project, chords: list[ChordSpan], kinds: list[str], key: KeyInfo, moods: list[str] | None = None,
             low: int | None = None, beats: set[float] | None = None, brief: bool = False) -> Riff:
     """그 장르의 모양으로, moods를 주면 그 분위기만큼 옮겨서. low: 고른 악기의 자리. beats: 밴드가 치는 자리(네 마디 안의 박), 주면 거기에 맞물리게. brief: 금방 꺼지는 악기인가"""
-    voice, z = VOICES[style], _Band(project, chords, kinds)
+    voice, z = VOICES[style], _stage(style, project, chords, kinds)
     step = _step(voice, project.tempo)
     said, moods = bool(moods), moods or []
     dark = "어두움" in moods
@@ -365,7 +379,7 @@ def compose(style: str, project: Project, chords: list[ChordSpan], kinds: list[s
     voice = replace(voice, low=max(LOWEST, (low or voice.low) + shape.shift + max(-5, min(5, round(feel.lean(moods, "height"))))))
     goal = {k: max(0.0, v + own.uniform(-1, 1) * SPREAD * feel.WIDTH[k]) for k, v in _goal(voice, moods).items()}  # 곡마다 촘촘하거나 성기게
     if style == "drill":
-        return max(_drill(voice, key, own, seed, brief), key=lambda d: _score(d, z, step, drill=True))
+        return own.choice(sorted(_drill(voice, key, own, seed, brief), key=lambda d: -_score(d, z, step, drill=True))[:DRILL_BEST])
     drafts = [_phrase(voice, key, goal, Random(f"{seed}:{k}"), dark, shape) for k in range(MOODY_TAKES)]
     drafts = [d for d in drafts if _dark(d) == dark] or drafts  # 반음으로 붙은 두 음은 어두운 곡에 꼭 있고, 다른 곡에는 없게
     alone = lambda d: LOCK * sum(at * step not in beats for at, _, _ in d) / len(d) if beats else 0.0  # noqa: E731
@@ -382,7 +396,7 @@ def compose(style: str, project: Project, chords: list[ChordSpan], kinds: list[s
 
 def renote(style: str, project: Project, chords: list[ChordSpan], kinds: list[str], key: KeyInfo, riff: Riff) -> Riff:
     """riff의 리듬은 그대로 두고 음만 새로 (되풀이되던 마디는 새 음으로도 되풀이된다). 이 구간의 코드에 가장 맞는 것"""
-    voice, z = VOICES[style], _Band(project, chords, kinds)
+    voice, z = VOICES[style], _stage(style, project, chords, kinds)
     step, dark, out = _step(voice, project.tempo), _dark(riff), []
     top = {at: (held, p) for at, held, p in sorted(riff, key=lambda x: x[2])}  # 겹친 음은 윗줄만
     units = [[(at - 16 * n, held, p) for at, (held, p) in sorted(top.items()) if 16 * n <= at < 16 * n + 16] for n in range(4)]
@@ -451,22 +465,22 @@ def borrow(style: str, project: Project, chords: list[ChordSpan], kinds: list[st
            asked: bool = False) -> tuple[str, Riff, Under] | None:
     """샘플팩의 멜로디 미디 가운데 이 곡에 맞는 것 하나 (이름, 멜로디, 두 손 건반이면 그 밑의 화음 · 왼손). 코드에 맞추느라 음을 많이 바꿔야 하면 그 멜로디가 아니게 되므로 None.
     asked: 사용자가 이름을 말해 고른 것이면 많이 바꿔야 해도 쓴다"""
-    voice, z = VOICES[style], _Band(project, chords, kinds)
+    voice, z = VOICES[style], _stage(style, project, chords, kinds)
     step, moods, fits = _step(voice, project.tempo), moods or [], []
     goal, lap = _goal(voice, moods), 64 * step * 60 / project.tempo  # lap = 네 마디(칸 64개)의 초
     laps = range(max(1, int(z.n * BAR // (64 * step))))
     for name in sorted(phrases):
         fitted = _fitted(phrases[name], voice.low, key, project.tempo, step, HANDS_TOP if voice.hands else 127)
         line, under = fitted or ([], [])
-        if not line or "어두움" in moods and phrases[name].mode == "major" or "밝음" in moods and _dark(line):
+        if not line or "어두움" in moods and (phrases[name].mode == "major" or not _dark(line)) or "밝음" in moods and _dark(line):
             continue
         if voice.hands and not asked and (len(line) < HANDS_FEW or sum(p < HANDS_LOW for _, _, p in line) > len(line) / 6 or len({at for at, _, _ in line}) / lap > HANDS_BUSY
                                           or len({at for at, *_ in [*line, *under]}) / lap > HANDS_BOTH):
             continue
         spots = [(n * 64 * step + at * step, held * step, p) for n in laps for at, held, p in line]
-        kept = sum((sung_over(p, t, length, z) if voice.hands else _settled(p, z.at(t), length, _dark(line))) == p and _rubs(p, t, length, z.tune) < (LONG if voice.hands else .2) for t, length, p in spots) / len(spots)
+        kept = sum((sung_over(p, t, length, z) if voice.hands else _settled(p, z.at(t), length, _dark(line), style == "drill")) == p and _rubs(p, t, length, z.tune) < (LONG if voice.hands else .2) for t, length, p in spots) / len(spots)
         if asked or kept >= (KEPT_HANDS if voice.hands else KEPT):
-            fits.append((_score(line, z, step) - _off_goal(line, goal) / 2, name, line, under if voice.hands else []))
+            fits.append((_score(line, z, step, style == "drill") - _off_goal(line, goal) / 2, name, line, under if voice.hands else []))
     if not fits:
         return None
     if voice.hands and not asked:
@@ -484,7 +498,7 @@ def borrow(style: str, project: Project, chords: list[ChordSpan], kinds: list[st
 
 def play(style: str, riff: Riff, project: Project, chords: list[ChordSpan], kinds: list[str], new_id: str, under: Under | None = None) -> Track:
     """구간마다 가락 처음부터 다시. 후렴 바로 앞 반 마디는 밴드와 같이 멈춘다. under: 두 손 건반이 옮겨 칠 사람의 화음 · 왼손"""
-    voice, z = VOICES[style], _Band(project, chords, kinds)
+    voice, z = VOICES[style], _stage(style, project, chords, kinds)
     z.varied = True
     step = _step(voice, project.tempo)
     bars = round(64 * step / BAR)  # 가락 한 바퀴의 마디
@@ -499,7 +513,7 @@ def play(style: str, riff: Riff, project: Project, chords: list[ChordSpan], kind
                 continue
             t = b * BAR + inside
             chord = z.at(t)
-            p = sung_over(p, t, length, z) if voice.hands else _settled(p, chord, length, dark)
+            p = sung_over(p, t, length, z) if voice.hands else _settled(p, chord, length, dark, style == "drill")
             if _rubs(p, t, length, z.tune) >= grate:
                 p = next((q for d in range(1, 6) for q in (p - d, p + d) if q % 12 in _tones(chord) and _rubs(q, t, length, z.tune) < .1), 0)
             over = z.at(chord.end + .01) if .2 < chord.end - t < length - .1 and chord.end < z.n * BAR - .1 else None

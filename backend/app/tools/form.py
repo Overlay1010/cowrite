@@ -60,7 +60,7 @@ from app.generate.motif import follow_up
 from app.harmony import ChordSpan
 from app.harmony.analyze import KeyInfo, melody_ids, pc_name
 from app.harmony.dress import dress
-from app.harmony.harmonize import GENRE_COLOR, PALETTES, loop, song_chords
+from app.harmony.harmonize import GENRE_COLOR, GENRE_LOOPS, PALETTES, drill_loops, loop, song_chords
 from app.harmony.progressions import ranked, rare
 from app.harmony.reharm import INTERVALS
 from app.harmony.voicing import apply_progression
@@ -248,7 +248,10 @@ def _chords(kind: Kind, key: KeyInfo, verse: list[int], version: int, style: str
         options = [[((key.tonic + i) % 12, q) for i, q in p] for p in BRIDGES[key.mode]]
     else:
         options = [[((home + DEGREES[d][0]) % 12, DEGREES[d][1]) for d in p] for p in (PRES if kind == "pre" else CHORUSES[key.mode])]
-    if genre != "jpop":  # J-POP은 표의 진행이 장르의 얼굴이다 ([듣기39] ~ [듣기41])
+    if style in ("drill", "techhouse") and kind != "bridge":  # 테크 하우스도 한 코드 둘레에 머문다 (들은 네 곡 중 셋). 구간이 바뀌어도 드릴은 으뜸 단화음 둘레에 머문다: 배운 진행으로 넘어가면 후렴이 팝처럼 밝아졌다 (2026-12-30)
+        turns = [[((key.tonic + i) % 12, q) for i, q in loop(t)[::2]] for t in (drill_loops(key.mode, moods or []) if style == "drill" else GENRE_LOOPS["테크 하우스"][key.mode])]
+        options = turns if kind == "pre" else [o * 2 for o in turns]
+    elif genre != "jpop":  # J-POP은 표의 진행이 장르의 얼굴이다 ([듣기39] ~ [듣기41])
         options += _learned(kind, key, genre, moods or [], seed)
     Random(f"{seed}:{kind}:chords").shuffle(options)
     if kind == "pre":  # 벌스 마지막 코드로 다시 시작하면 바뀐 줄 모른다

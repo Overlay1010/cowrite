@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.harmony import ChordSpan
 from app.harmony.analyze import family
-from app.harmony.harmonize import COLORS, GENRE_COLOR, GENRE_LOOPS, harmonize, known_color, loop, needs_harmony, plan_genre, read_chords
+from app.harmony.harmonize import COLORS, GENRE_COLOR, GENRE_LOOPS, STAY_LOOPS, STAYS, drill_loops, harmonize, known_color, loop, needs_harmony, plan_genre, read_chords
 from app.harmony.progressions import GENRE, Mood, bank, ranked, rare, turn
 from app.harmony.reharm import INTERVALS, Suggestion, suggest
 from app.harmony.voicing import apply_progression
@@ -335,7 +335,11 @@ def _learned(project: Project, args: SuggestChordsArgs, least: int = AT_LEAST) -
     seen: set = set()
     names = ranked(key.mode, args.mood or [], args.style, f"{project.id}:{project.version}")
     if drill:
-        names = Random(f"{project.id}:{project.version}").sample(GENRE_LOOPS["드릴"][key.mode], len(GENRE_LOOPS["드릴"][key.mode]))
+        names = drill_loops(key.mode, args.mood or [])
+        names = Random(f"{project.id}:{project.version}").sample(names, len(names))
+    elif args.style in STAYS:  # 후보의 절반은 한 코드에 머무는 것 (실제 곡 스물넷에 열셋)
+        held = Random(f"{project.id}:{project.version}:held").sample(STAY_LOOPS[key.mode], 3)
+        names = [*(n for pair in zip(held, names) for n in pair), *names[3:]]
     for name in names:
         color = f"{genre}: {name}" if genre else name
         a = harmonize(project, key=key, color=color)
@@ -347,7 +351,7 @@ def _learned(project: Project, args: SuggestChordsArgs, least: int = AT_LEAST) -
             continue
         seen |= {bars, turn(name)}
         minor = sum(c.end - c.start for c in real if family(c.quality) == "min") / sum(c.end - c.start for c in real)
-        item = {"color": color, "bars": bars, "단화음 비율": f"{minor:.0%}", **({} if drill else {"이 진행이 되풀이되는 곡": bank()[name]["songs"]}),
+        item = {"color": color, "bars": bars, "단화음 비율": f"{minor:.0%}", **({} if name not in bank() else {"이 진행이 되풀이되는 곡": bank()[name]["songs"]}),
                 "멜로디가 코드 음 위에 있는 비율": f"{on:.0%}", "reasons": _reasons(project, a.chords, bpb)}
         if on >= floor:
             items.append(item)
@@ -395,7 +399,7 @@ def plan_song(project: Project, style: str | None, mood: list[Mood] | None) -> P
     percent = lambda c, what: int(c[what].rstrip("%"))  # noqa: E731
     found = _learned(project, SuggestChordsArgs(mood=mood, style=style), MAX_CANDIDATES) if style in GENRE else None  # type: ignore[arg-type]
     picks = found.data["candidates"] if found else []
-    picks = [c for c in picks if not rare(c["color"].rpartition(": ")[2], style)] or picks
+    picks = [c for c in picks if (name := c["color"].rpartition(": ")[2]) not in bank() or not rare(name, style)] or picks
     if len(picks) < ENOUGH:
         picks = [*picks, *(c for c in _own(project, GENRE_COLOR.get(style)) if c["color"] != "어둡게" or not {"밝음", "신남"} & set(mood or []))]
     if not picks:
@@ -404,7 +408,9 @@ def plan_song(project: Project, style: str | None, mood: list[Mood] | None) -> P
     picks = sorted(picks, key=lambda c: -percent(c, "멜로디가 코드 음 위에 있는 비율"))
     fit = FIT if style in GENRE else FIT_OWN
     picks = [c for i, c in enumerate(picks) if percent(c, "멜로디가 코드 음 위에 있는 비율") >= best - (fit if i >= ENOUGH else 2 * fit)]  # 다섯까지는 조금 덜 맞아도
-    if "어두움" in (mood or []) and style != "drill":  # 드릴은 밝은 코드여도 드릴이다. 단화음이 많은 셋 가운데 하나
+    if style == "drill":
+        picks = [c for c in picks if {"밝음", "신남"} & set(mood or []) or percent(c, "단화음 비율") >= 50] or picks
+    elif "어두움" in (mood or []):  # 단화음이 많은 셋 가운데 하나
         picks = sorted(picks, key=lambda c: -percent(c, "단화음 비율"))[:3]
     color = Random(f"{project.id}:{project.version}:chords").choice(picks)["color"]
     return project.model_copy(update={"chord_plan": plain.chord_plan.model_copy(update={"color": color})})

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 
 from app.harmony.analyze import ChordSpan, HarmonyAnalysis, KeyInfo, analyze, is_line, label, spell
@@ -183,9 +184,12 @@ GENRE_LOOPS = {
     # 아래 셋도 네 마디를 돌린다. 없을 때는 공용 색으로 떨어져 네 마디 내내 G 하나거나 마디 중간에 바뀌었다 (2026-12-28)
     "하우스": {"major": ("IV V iii vi", "vi IV I V", "IV iii ii vi", "I vi IV V", "ii iii IV V", "vi V IV V", "I iii IV V"),
             "minor": ("i bVI bIII bVII", "i iv bVI bVII", "bVI bVII i i", "i v bVI iv", "i bIII bVII iv", "iv bVI i bVII")},
-    # 드릴: 으뜸 단화음에 머물다 반음으로 조이는 틀(bII · 장화음 V)과 밝은 틀을 같이. "밝은코드여도 좀 uk스럽게" (2026-12-29) — 드릴다움은 드럼 · 미끄러지는 808이 맡는다
-    "드릴": {"major": ("vi vi IV III", "vi IV vi III", "vi bVII vi III", "vi ii IV III", "IV III vi vi", "vi IV I V", "IV V vi vi", "vi I IV V", "IV I V vi"),
-           "minor": ("i i bVI V", "i bVI i V", "i bII i V", "i iv bVI V", "bVI V i i", "i bVI bIII bVII", "bVI bVII i i", "i bIII bVI bVII", "bVI bIII bVII i")},
+    # 드릴: 으뜸 단화음에 머물다 iv · bVI · bII · 장화음 V로 조인다. 드릴 반주 열여섯 곡을 들으니 열한 곡쯤이 네 마디 가운데 둘 넘게 한 단화음에 있었다 (Woi · 18HUNNA · Deadly … "메인이 어둡지가않네", 2026-12-30)
+    # 단화음이 절반이 안 되는 밝은 틀은 밝게 해 달라고 할 때만 (drill_loops). 코드를 직접 준 곡은 밝아도 그대로: "밝은코드여도 좀 uk스럽게" (2026-12-29)
+    "드릴": {"major": ("vi vi vi vi", "vi vi ii vi", "vi vi IV III", "vi vi bVII vi", "vi IV vi III", "vi bVII vi III", "vi ii IV III", "vi ii vi III", "vi vi IV V", "IV III vi vi", "IV V vi vi",
+                     "vi IV I V", "vi I IV V", "IV I V vi"),
+           "minor": ("i i i i", "i i iv i", "i i bVI V", "i i bII i", "i bVI i V", "i bII i V", "i iv bVI V", "i iv i V", "i i bVI bVII", "bVI V i i", "bVI bVII i i",
+                     "i bVI bIII bVII", "i bIII bVI bVII", "bVI bIII bVII i")},
     "레게톤": {"major": ("vi IV I V", "I V vi IV", "IV I V vi", "ii V vi IV", "IV V vi I", "vi ii IV V"),
             "minor": ("i bVI bIII bVII", "i iv bVII bIII", "bVI bVII i v", "iv bVII i bVI", "i bVII bVI V", "i bIII bVII bVI", "iv i bVII bVI")},
     "아프로비츠": {"major": ("I V vi IV", "vi IV I V", "IV I V vi", "IV V iii vi", "I iii vi IV", "ii IV I V", "I IV vi V"),
@@ -248,6 +252,17 @@ def loop(text: str) -> tuple[tuple[int, str], ...]:
     return tuple(out)
 
 
+# 한 코드에 머무는 진행: 자료(progressions.json)를 만들 때 세 마디 넘게 머무는 것을 빼서 힙합에 하나도 없었다. 힙합 반주 스물여덟 곡을 들으니 열세 곡이
+# 마디의 6할 넘게 한 근음에 있었다 (붐뱁 셋 · K-POP 힙합 셋 · 트랩 · 플러그 · 저지 둘씩, 멜로딕 트랩은 없음. "드릴뿐만아니라 다른것도 다듣고 해봐", 2026-12-30)
+STAY_LOOPS = {"minor": ("i i i i", "i i i bVII", "i i i bVI", "i i i V"), "major": ("vi vi vi vi", "I I I I", "vi vi vi IV", "I I I V")}
+STAYS = frozenset({"trap", "rage", "plugg", "boombap", "jersey", "kpop_hiphop"})
+
+
+def drill_loops(mode: str, moods: Collection[str] = ()) -> tuple[str, ...]:
+    """드릴의 틀: 밝게 해 달라고 하지 않으면 단화음이 절반이 넘는 어두운 것만"""
+    return tuple(t for t in GENRE_LOOPS["드릴"][mode] if {"밝음", "신남"} & set(moods) or 2 * sum(q == "m" for _, q in loop(t)) >= 8)
+
+
 def _genre_palette(genre: str, mode: str, texts: tuple[str, ...] = (), whole: bool = False) -> Palette:
     """texts: 그 장르의 틀 대신 쓸 진행. whole: 마디마다 코드 하나 (자료에서 고른 것)."""
     loops = tuple(loop(x) for x in texts or GENRE_LOOPS[genre][mode])
@@ -273,7 +288,7 @@ def _palettes(color: str | None) -> dict[str, Palette]:
     row = bank().get(text)
     if row and genre in ("", *GENRE.values()):
         return {row["mode"]: _genre_palette(genre, row["mode"], (text,), whole=True)}
-    return {mode: _genre_palette(genre, mode, (text,)) for mode, texts in GENRE_LOOPS.get(genre, {}).items() if text in texts}
+    return {mode: _genre_palette(genre, mode, (text,)) for mode, texts in GENRE_LOOPS.get(genre, {}).items() if text in texts or genre == "힙합" and text in STAY_LOOPS[mode]}
 
 
 def known_color(color: str) -> bool:

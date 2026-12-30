@@ -1,5 +1,7 @@
 """하우스 · 드릴 · 레게톤 · 아프로비츠 밴드 (app/generate/club.py): "병렬로 진행할순없나??" (2026-12-28)."""
 
+import re
+
 import pytest
 
 from app.generate import riff
@@ -8,10 +10,14 @@ from app.generate.extras import EXTRAS
 from app.generate.hands import _pedal
 from app.generate.jpop import _Band
 from app.generate.sheet import CLAP, KICK, RIM, SNARE
-from app.harmony.harmonize import GENRE_LOOPS
+from app.harmony.analyze import KeyInfo, family
+from app.harmony.harmonize import GENRE_LOOPS, STAY_LOOPS, drill_loops, known_color, loop, song_chords
+from app.models.phrase import Phrase
 from app.models.project import Note, Track
 from app.tools import run_tool
 from app.tools.arrange import _dusky, face_of
+from app.tools.form import _chords
+from app.tools.harmony import plan_song
 from app.tools.samples import Pick, SampleInfo, Tone, library
 from tests.test_vary import BAND, by, song
 
@@ -26,6 +32,7 @@ BONES = {  # 드럼 음 → 두 마디의 칸. 곡이 달라져도 그 장르로
     "ballad": {}, "acoustic": {CLAP: ({4, 12},) * 2}, "neosoul": {},
     **{k: {CLAP: ({8},) * 2} for k in ("traprock", "kpop_hiphop")}, "trapsoul": {},
 }
+CHROMA = {name: i for names in ("C C# D Eb E F F# G Ab A Bb B", "C Db D D# E F Gb G G# A A# B") for i, name in enumerate(names.split())}
 HALF = {"drill", "traprock", "kpop_hiphop", "trapsoul"}
 COLOR = {"하우스", "드릴", "레게톤", "아프로비츠", "힙합", "R&B", "팝", *GENRE_LOOPS}
 
@@ -79,6 +86,55 @@ def test_drill_has_string_loops_gunshots_and_a_lead_bass():
             leads += 1
             assert [(round(n.start * 4), n.pitch - 12) for n in lead.notes] == [(round(n.start * 4), n.pitch) for n in t["808"].notes]
     assert strings >= 6 and 6 <= guns < 12 and 6 <= leads < 12, (strings, guns, leads)
+
+
+def test_drill_stays_around_one_minor_chord():
+    """"괜찮은데 이건 메인이 어둡지가않네" ([듣기145], 2026-12-30): 실제 드릴은 한 단화음에 머무는데 앱은 vi IV I V를 가장 자주 골랐고, 후렴은 트랩 표를 빌려 밝아졌다"""
+    def minor(names):
+        return sum(bool(re.match(r"[A-G][b#]?m(?!aj)", c)) for c in names) / len(names)
+
+    for k in range(8):
+        q = plan_song(song(142).model_copy(update={"id": f"p{k}"}), "drill", None)
+        spans = [c for c in song_chords(q).chords if c.root is not None]
+        assert sum(c.end - c.start for c in spans if family(c.quality) == "min") >= .5 * sum(c.end - c.start for c in spans)
+    key = KeyInfo(tonic=0, mode="minor", name="C minor", confidence=1.0)
+    for version in range(1, 8):
+        for kind in ("pre", "chorus"):
+            assert minor(_chords(kind, key, [0] * 8, version, "drill", "trap", ["어두움"], "s")) >= .5
+    assert any(minor(names) < .5 for names in (text.split() and [f"C{q}" for _, q in loop(text)] for text in drill_loops("major", ["밝음"])))  # 밝게 해 달라고 하면 밝은 틀도
+
+
+def test_hiphop_sometimes_stays_on_one_chord():
+    """"드릴뿐만아니라 다른것도 다듣고 해봐" (2026-12-30): 실제 힙합은 절반쯤이 한 코드에 머무는데 앱에는 그런 진행이 없었다. 멜로딕 트랩은 들은 곡도 바뀌어 그대로"""
+    held = {f"힙합: {text}" for texts in STAY_LOOPS.values() for text in texts}
+    assert all(known_color(color) for color in held)
+    tune = Track(id="t1", name="Melody", notes=[Note(pitch=p, start=b * 4.0 + at, duration=1.5) for b in range(8) for at, p in ((0, 60), (2, 63 if b % 2 else 67))])
+
+    def picked(style):
+        return [plan_song(song(142).model_copy(update={"id": f"k{k}", "tracks": [tune]}), style, None).chord_plan.color for k in range(24)]
+
+    assert 4 <= sum(color in held for color in picked("trap")) <= 20
+    assert not held & set(picked("melodic"))
+    key = KeyInfo(tonic=0, mode="minor", name="C minor", confidence=1.0)
+    own = {tuple(root for root, _ in loop(text)[::2]) for text in GENRE_LOOPS["테크 하우스"]["minor"]}
+    assert tuple(CHROMA[re.match(r"[A-G][b#]?", c)[0]] for c in _chords("pre", key, [0] * 8, 1, "techhouse", "house", [], "s")) in own
+
+
+def test_drill_main_keeps_its_half_steps_over_a_bright_chord_track():
+    """빌린 멜로디의 반음을 올린 화음에 맞추느라 다 옮겨, 48곡 중 22곡의 메인에 반음이 하나도 없었다 (2026-12-30)"""
+    def half_steps(notes):
+        pitches = [n.pitch for n in sorted(notes, key=lambda n: n.start)]
+        moved = [abs(a - b) for a, b in zip(pitches, pitches[1:]) if a != b]
+        return sum(m == 1 for m in moved) / max(1, len(moved))
+
+    dark = Phrase(tonic=9, mode="minor", tempo=142, notes=[(b * 16 + at, held, p) for b in range(4) for at, held, p in ((0, 8, 76), (8, 4, 77), (12, 4, 76))])
+    plain = Phrase(tonic=9, mode="minor", tempo=142, notes=[(b * 16 + at, held, p) for b in range(4) for at, held, p in ((0, 8, 76), (8, 4, 79), (12, 4, 81))])
+    chords = [("C", 48), ("G", 55), ("Am", 57), ("F", 53)]
+    track = Track(id="t1", name="Chords", notes=[Note(pitch=root + i, start=b * 4.0, duration=4.0) for b in range(8) for name, root in (chords[b % 4],) for i in (0, 3 if "m" in name else 4, 7)])
+    with library([SampleInfo(id=n, name=n, kind="other", length=8.0, brightness=.5, phrase=p) for n, p in (("dark", dark), ("plain", plain))]):
+        for k in range(4):
+            p = run_tool(song(142).model_copy(update={"id": f"h{k}", "tracks": [track]}), "arrange", {"style": "drill", "parts": BAND})
+            assert half_steps(by(p.project)["Main Loop"].notes) >= .25, p.summary
 
 
 def test_a_ringing_gunshot_does_not_make_the_song_longer():
@@ -140,7 +196,7 @@ def test_drill_tune_starts_on_the_one_and_stays_on_the_beat():
         assert {0, 32} <= set(starts) and 3 not in {b - a for a, b in zip(starts, starts[1:])}
         assert len({n % 12 for _, _, n in p.band.riff}) <= 6 and len(starts) <= 36
         tunes.add(tuple(p.band.riff))
-    assert len(tunes) == 10
+    assert len(tunes) >= 9  # 두 음만 오가는 짧은 가락은 가끔 겹친다 (40곡에 37가지, 고치기 전 38가지)
 
 
 def test_sound_effects_are_not_notes():

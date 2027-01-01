@@ -21,7 +21,7 @@ from random import Random
 from app.generate import guitar
 from app.generate.hands import chord_scale
 from app.generate.jpop import BAR, _Band, _near, _note
-from app.generate.links import TOMS, link
+from app.generate.links import hits, link
 from app.harmony import ChordSpan
 from app.harmony.reharm import INTERVALS
 from app.models.project import Note, Project, Track
@@ -275,9 +275,9 @@ def band(sheet: Sheet, project: Project, chords: list[ChordSpan], kinds: list[st
                              notes=sorted(kept, key=lambda n: (n.start, n.pitch))))
     if "drums" in roles and out:
         turns = [(b, link(project.id, b, z.kinds[b])) for b in range(z.n) if z.start[b]]
-        crash = [_note(49, b * BAR, .2, 96) for b, how in turns if how.crash or not b and z.kinds[0] != "pre"]
-        crash += [_note(p, (b - 1) * BAR + at * .25, .2, 78 + at) for b, how in turns if b and how.fill for at, p in Random(f"{project.id}:{b}:toms").choice(TOMS)]
-        out.append(Track(id=ids(), name="Drum FX", program=sheet.kit, program_set=True, is_drum=True, volume=84, drum_sounds=sheet.sounds, notes=sorted(crash, key=lambda n: (n.start, n.pitch))))
+        turns = [(b, how if b else frozenset({"crash"} if z.kinds[0] != "pre" else ())) for b, how in turns]
+        crash = [_note(p, at, .2, v) for b, how in turns for p, at, v in hits(project.id, b, how, z.kinds[b] == "chorus")]
+        out.append(Track(id=ids(), name="Drum FX", program=sheet.kit, program_set=True, is_drum=True, volume=106, drum_sounds=sheet.sounds, notes=sorted(crash, key=lambda n: (n.start, n.pitch))))
     return out
 
 

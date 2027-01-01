@@ -11,7 +11,7 @@ from app.agent.loop import TOO_MANY_STEPS, in_english, track_names
 from app.agent.prompt import system_prompt
 from app.main import app
 from app.midi_io.convert import midi_bytes_to_project
-from app.models.project import Project, Track
+from app.models.project import Note, Project, Track
 from app.store.memory import PreviewConflict, ProjectNotFound, ProjectStore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -595,3 +595,18 @@ def test_arranging_is_not_done_until_sounds_are_picked(lofi):
     assert r.reply == "골랐어요." and r.llm_calls == 3
     told = ("arrange", {"parts": [{"role": "arp", "program": 46}]})
     assert run_agent(lofi, "하프로 깔아줘", FakeLLM(calls(told), say("깔았어요.")), base=lofi).llm_calls == 2
+
+
+def test_a_long_song_is_not_done_until_its_turns_are_picked():
+    """칸만 만들어 두었더니 Haiku가 네 번에 세 번 비웠다 (2026-12-30). 구간을 이은 뒤 넘기는 소리를 안 고르면 한 번 다시 묻는다."""
+    from app.tools import run_tool
+
+    chords = ((57, 60, 64), (53, 57, 60), (55, 60, 64), (55, 59, 62))
+    p = Project(id="turns", tempo=120, tracks=[Track(id="t1", name="Chords", use="chords", notes=[Note(pitch=k, start=4 * b, duration=4) for b in range(8) for k in chords[b % 4]])])
+    p = run_tool(p, "arrange", {"style": "kpop", "parts": [{"role": r} for r in ("drums", "bass", "keys", "pad")]}).project
+    add = ("add_sections", {"sections": ["pre", "chorus"], "style": "kpop"})
+    r = run_agent(p, "후렴까지 이어줘", llm := FakeLLM(calls(add), say("이었어요."), say("다시 답")), base=p)
+    assert r.llm_calls == 3 and "shape_sections" in llm.calls[-1][-1]["content"]
+    pick = ("shape_sections", {"scenes": [], "joints": [{"bar": 9, "sounds": []}, {"bar": 13, "sounds": ["stop", "crash"]}]})
+    r = run_agent(p, "후렴까지 이어줘", FakeLLM(calls(add), calls(pick), say("골랐어요.")), base=p)
+    assert r.reply == "골랐어요." and r.llm_calls == 3

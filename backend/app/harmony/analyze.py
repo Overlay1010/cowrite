@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from itertools import groupby
 
 from app.models.project import Project, Track
 from app.models.sound import heard_program
@@ -365,6 +366,13 @@ def cadences(spans: list["ChordSpan"], tonic: int, mode: str) -> float:
     return hits / (len(groups) - 1) if len(groups) > 1 else 0.0
 
 
+def looping(chords: list["ChordSpan"]) -> bool:
+    """끝에서 처음으로 이어지는 자리가 안에도 있다. 되풀이하는 루프의 마지막 코드는 끝맺는 코드가 아니다:
+    Cm7 – Ab을 네 번 돌면 Ab으로 끝난다고 Ab장조로 읽었다. 이름에 조가 적힌 미디 54개에서 맞힌 곡 44 → 48 (2027-01-01)"""
+    roots = [r for r, _ in groupby(c.root for c in chords)]
+    return (roots[-1], roots[0]) in zip(roots, roots[1:]) or roots[0] == roots[-1] and roots[0] in roots[1:-1]
+
+
 def chord_fit(spans: list["ChordSpan"], tonic: int, mode: str) -> float:
     """코드들이 그 조의 음계 화음과 얼마나 맞나 (0~1, 길이 가중) + 마지막 · 첫 코드가 으뜸화음이면 · V → I 종지만큼 더함."""
     table = DIATONIC[mode]
@@ -383,7 +391,7 @@ def chord_fit(spans: list["ChordSpan"], tonic: int, mode: str) -> float:
     score = fit / total if total else 0.0
     real = [c for c in spans if c.root is not None]
     if real:
-        if real[-1].root == tonic and family(real[-1].quality) in (want_tonic, None):
+        if real[-1].root == tonic and family(real[-1].quality) in (want_tonic, None) and not looping(real):
             score += LAST_BONUS
         if real[0].root == tonic and family(real[0].quality) in (want_tonic, None):
             score += FIRST_BONUS

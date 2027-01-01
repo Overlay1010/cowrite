@@ -528,4 +528,24 @@ def play(style: str, riff: Riff, project: Project, chords: list[ChordSpan], kind
     return Track(id=new_id, name="Main Loop", program=voice.program, program_set=True, volume=voice.volume, pan=voice.pan, use="loop", notes=notes)
 
 
-__all__ = ["Riff", "VOICES", "borrow", "compose", "play", "played_like", "renote"]
+def carry(style: str, line: list[Note], project: Project, chords: list[ChordSpan], kinds: list[str]) -> list[Note]:
+    """사람이 친 멜로디를 다른 악기가 새 코드 위에서 이어 부른다: 박자 · 세기는 그대로, 한 줄로 끊어서. 짧게 지나가는 음은 두고 길게 울리며 코드와 부딪히는 음만 가까운 코드 음으로"""
+    z, out = _stage(style, project, chords, kinds), []
+    for n, after in zip(line, [*(m.start for m in line[1:]), z.n * BAR]):
+        length = round(min(n.duration, after - n.start), 4)
+        chord = z.at(n.start)
+        p = _settled(n.pitch, chord, length, dark=True)
+        if chord.end < n.start + length - .1 and any((p - x) % 12 in (1, 11) for x in _tones(z.at(chord.end + .01))):  # 다음 코드와 부딪히면 코드가 바뀌는 데서 끊는다
+            length = round(chord.end - n.start, 4)
+        if length > .05 and _rubs(p, n.start, length, z.tune) < .2:
+            out.append(n.model_copy(update={"pitch": p, "duration": length}))
+    return out
+
+
+def one_line(style: str) -> str:
+    """한 줄로 치는 손. 두 손 건반 장르면 그 자리에 다른 악기가 왔을 때의 손"""
+    voice = VOICES.get(style)
+    return style if voice and not voice.hands else "trap" if voice and voice.half else "rnb"
+
+
+__all__ = ["Riff", "VOICES", "borrow", "carry", "compose", "one_line", "play", "played_like", "renote"]

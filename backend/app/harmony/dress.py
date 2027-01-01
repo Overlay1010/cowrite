@@ -25,6 +25,7 @@ RECOLORED = .6  # 같은 코드라도 뒤 네 마디에서 다른 색으로 치�
 HEARD = .25  # 박. 이보다 짧게 스친 음은 보지 않는다
 PHRASE = 16.0  # 박
 BAR = 4.0
+LEFT = 48  # 이 아래에서 누가 근음을 치면 코드를 바꾸지 않는다: 메인의 왼손은 G#인데 808이 E를 쳤다 (2027-01-01)
 
 
 def _pcs(notes: list[Note], c: ChordSpan) -> set[int]:
@@ -82,6 +83,8 @@ def dress(chords: list[ChordSpan], key: KeyInfo, notes: list[Note], seed: str, s
     for spot in (turn, *(x for x in (3, 2, 1) if x != turn)) if swaps else ():  # 올린 코드의 음이 다 들어가는 코드가 없는 마디면 다른 마디에서
         for i, c in enumerate(chords):
             if c.root is None or c.quality not in COLORS or int((c.start + .1) // PHRASE) % 2 == 0 or int((c.start + .1) % PHRASE // BAR) != spot:
+                continue
+            if c.root in _pcs([n for n in notes if n.pitch < LEFT], c):
                 continue
             near = {x.root for x in chords[max(0, i - 1):i + 2]}
             if options := _others(c, _pcs(notes, c), scale, near):

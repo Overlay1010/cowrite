@@ -37,7 +37,7 @@ from app.arrange.read import read_song
 from app.arrange.review import CLASH_LIMIT, OVERLAP, review as run
 from app.generate import funk, jpop, riff, sheet, vary
 from app.generate.chords import ARP_STYLES, GENRE_COMP, follow, place
-from app.generate.extras import LEAD_BASS, SAMPLED
+from app.generate.extras import LEAD_BASS, PICKED, SAMPLED
 from app.generate.jpop import SHORT, describe, sections
 from app.generate.moods import GUITARS, SOUNDS, Sound, pick_sounds
 from app.generate.sheet import Part
@@ -436,12 +436,14 @@ BORROW = {"jpop": "rock", "kpop": "house", "rnb": "soul", "drill": "trap", "regg
           "kpop_hiphop": "trap", "trapsoul": "trap", "traprock": "trap", "neosoul": "soul", **dict.fromkeys(("synthpop", "ballad", "acoustic"), "pop"), **dict.fromkeys(("deephouse", "techhouse", "amapiano", "ukgarage"), "house")}  # 파트를 따로 만드는 도구(멜로디 · 드럼 무늬 …)에 없는 장르가 빌리는 장르
 
 
+def _score_of(style: str, grooves: dict[str, str]) -> sheet.Sheet:
+    mine = vary.fresh(SHEETS[style], grooves)
+    return vary.unplugged(mine, grooves["strum"]) if "strum" in grooves else mine
+
+
 def _player(style: str, grooves: dict[str, str]) -> Callable[..., list[Track]]:
     """그 장르의 밴드가 이 곡의 리듬으로"""
-    if style not in SHEETS:
-        return partial(BANDS[style][1], seeds=grooves)
-    mine = vary.fresh(SHEETS[style], grooves)
-    return partial(sheet.band, vary.unplugged(mine, grooves["strum"]) if "strum" in grooves else mine)
+    return partial(sheet.band, _score_of(style, grooves)) if style in SHEETS else partial(BANDS[style][1], seeds=grooves)
 
 
 def face_of(plan: BandPlan) -> str:
@@ -695,7 +697,11 @@ def _pack_sounds(project: Project, ids: set[str], args: ArrangeArgs, dressed: di
     roles = {**{p.name: p.role for p in SHEETS[args.style].parts if p.role in ("pad", "keys", "arp") or p.role == "bass" and p.tone}, LOOP_TRACK: "arp"}  # type: ignore[index]
     pack = _plenty()
     for t in out.tracks:
-        if args.style in RECORDED and t.program in HANDMADE and not t.is_drum or t.id in ids and dressed.get(t.name) in GUITARS:  # 기타는 여러 번 친 녹음이라 팩 소리 사이에 있어도 진짜로 들린다 ([듣기139] · [듣기141])
+        # 기타는 여러 번 친 녹음이라 팩 소리 사이에 있어도 진짜로 들린다 ([듣기139] · [듣기141]). 더하는 기타만 "닮은" 신스 · 건반 · 벨이 대신 쳐서 아르페지오 소리가 별로였다 ([듣기157], 2027-01-01)
+        guitar = dressed.get(t.name) in GUITARS or t.name in extra and not t.is_drum and 24 <= t.program <= 30
+        if args.style in RECORDED and t.program in HANDMADE and not t.is_drum or t.id in ids and guitar:
+            if pack and guitar and t.name in extra and t.program == 25 and args.style not in RECORDED:
+                out = out.model_copy(update={"tracks": [x.model_copy(update={"volume": PICKED}) if x.id == t.id else x for x in out.tracks]})
             continue
         plain = out.model_copy(update={"tracks": [x for x in out.tracks if x.name not in color]})  # 색깔 소리가 다른 파트의 소리를 바꾸지 않게
         near = NEAR if args.style in LOCKED and t.name in (*LOCKING, LOOP_TRACK) else ALIKE  # 없으면 앱 기본 악기로
@@ -772,17 +778,25 @@ def band_mark(project: Project, ids: list[str]) -> str:
 
 
 def continue_band(project: Project, kinds: list[str], chords: list[ChordSpan], start: float, end: float, gain: float = 1.0, loop: bool = True,
-                  tune: tuple[riff.Riff, riff.Under] | None = None) -> Project:
-    """곡을 깐 밴드가 start~end박을 kinds(곡 처음부터 마디마다)대로 친다. loop가 False면 앱이 지은 메인 루프는 쉰다. tune: 이 구간에서 대신 칠 메인 루프. 그 자리에 있던 밴드 연주는 바뀐다. 지운 트랙은 다시 만들지 않는다."""
+                  tune: tuple[riff.Riff, riff.Under] | None = None, grow: tuple[str, str] | None = None) -> Project:
+    """곡을 깐 밴드가 start~end박을 kinds(곡 처음부터 마디마다)대로 친다. loop가 False면 앱이 지은 메인 루프는 쉰다. tune: 이 구간에서 대신 칠 메인 루프. 그 자리에 있던 밴드 연주는 바뀐다. 지운 트랙은 다시 만들지 않는다.
+    grow: (구간, 씨앗) — 이 구간에서 다르게 칠 반주만 다시 친다 (vary.grown)"""
     plan = project.band
     assert plan is not None
     others = project.model_copy(update={"tracks": [t for t in project.tracks if t.id not in plan.tracks.values()]})
-    made = {t.name: t for t in _player(plan.style, plan.grooves)(others, chords, kinds, [*(r for r in ROLES if r != "melody"), "color", "extra"], lambda: "x")}
+    play, tracks = _player(plan.style, plan.grooves), plan.tracks
+    if grow:
+        base = _score_of(plan.style, plan.grooves)
+        new = vary.grown(base, grow[0], kinds[round(start / jpop.BAR)], grow[1])
+        play, tracks = partial(sheet.band, new), {p.name: plan.tracks[p.name] for p, was in zip(new.parts, base.parts) if p != was and p.name in plan.tracks}
+        if not tracks:
+            return project
+    made = {t.name: t for t in play(others, chords, kinds, [*(r for r in ROLES if r != "melody"), "color", "extra"], lambda: "x")}
     if plan.riff:
         line, under = tune or (plan.riff, plan.under)
         made[LOOP_TRACK] = riff.play(face_of(plan), line if loop else [], others, chords, kinds, "x", under)
-    mine = {i: made.get(name, Track(id=i, name=name)).model_copy(update={"id": i}) for name, i in plan.tracks.items()}  # 이 구간들에서 쉬는 파트는 비운다
-    mine = {t.id: t for t in _make_way(list(mine.values()), others.tracks, face_of(plan))}
+    mine = {i: made.get(name, Track(id=i, name=name)).model_copy(update={"id": i}) for name, i in tracks.items()}  # 이 구간들에서 쉬는 파트는 비운다
+    mine = {t.id: t for t in _make_way(list(mine.values()), [t for t in project.tracks if t.id not in mine], face_of(plan))}
     inside = lambda n: start - 0.05 <= n.start < end - 0.05
     here, rest = [], {}
     for t in project.tracks:

@@ -43,7 +43,9 @@ def test_the_same_band_plays_the_whole_song(style):
     assert any(beats(n, 0, 8) != beats(n, 12, 20) or len(bar(sec[n], 0, 8)) != len(bar(sec[n], 12, 20)) for n in ("Kick", "Hats", low))
     for t in (t for t in q.tracks if t.name not in ("Main Loop", "Hats", "Drum FX", "Swell", "Riser", "Impact")):  # 앞 셋은 마지막 후렴에서 더 채우고, 효과음은 자리마다 다르다
         first, last = bar(t, 12, 20), bar(t, 48, 56)
-        assert [n.pitch for n in first] == [n.pitch for n in last] and all(abs(x.start + 144 - y.start) < .01 for x, y in zip(first, last)), t.name  # 마지막 후렴은 앞 후렴 그대로
+        if t.is_drum or t.name in ("Pad", "Melody", low):  # 마지막 후렴의 뼈대는 앞 후렴 그대로, 반주는 달라질 수 있다 (test_links)
+            assert [n.pitch for n in first] == [n.pitch for n in last] and all(abs(x.start + 144 - y.start) < .01 for x, y in zip(first, last)), t.name
+        assert bool(first) == bool(last), t.name
     assert bar(sec["Melody"], 12, 20) and bar(sec["Melody"], 0, 8) == by(p)["Melody"].notes
 
 

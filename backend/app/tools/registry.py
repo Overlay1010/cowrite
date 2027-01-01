@@ -50,7 +50,7 @@ from app.tools.samples import AddLoopArgs, GrooveFromLoopArgs, UseSampleArgs, ad
 from app.tools.tracks import DeleteTrackArgs, DuplicateTrackArgs, delete_track, duplicate_track
 from app.tools.suggest import SuggestInstrumentsArgs, suggest_instruments
 from app.tools.arrange import ArrangeArgs, arrange
-from app.tools.form import AddSectionsArgs, add_sections
+from app.tools.form import AddSectionsArgs, ShapeSectionsArgs, add_sections, shape_sections
 from app.tools.sounds import ListSoundsArgs, SetSoundsArgs, list_sounds, set_sounds
 from app.tools.play import PlaySectionsArgs, ReadRhythmArgs, play_sections, read_rhythm
 
@@ -274,11 +274,18 @@ TOOLS: dict[str, Tool] = {
             "지금 곡을 벌스로 두고 뒤에 프리코러스 · 후렴 · 2절 · 브리지 · 아웃트로를 이어 붙인다 (송폼). 구간마다 코드 진행이 바뀌고 멜로디가 높아지며 후렴에서 풀린다. "
             "드럼 · 베이스 · 화음 · 멜로디가 지금 트랙 · 소리 그대로 이어 친다 (새 트랙을 만들지 않음). 화음 트랙이 있어야 한다 — 없으면 arrange로 먼저 깐다. "
             "2절(second)은 벌스부터 후렴까지를 한 바퀴 더 하고 벌스 멜로디만 조금 바꾼다. "
-            "브리지(bridge)는 8마디 새 진행 뒤 마지막 후렴(앞 후렴 그대로), 아웃트로(outro)는 후렴 끝 반주를 한 번 더 하고 으뜸화음을 길게 끝낸다. "
+            "브리지(bridge)는 8마디 새 진행 뒤 마지막 후렴(앞 후렴을 다시, 반주는 조금 다르게), 아웃트로(outro)는 후렴 끝 반주를 한 번 더 하고 으뜸화음을 길게 끝낸다. "
             "인트로(intro)는 곡 맨 앞에 드럼 없이 메인 루프 · 기타만 4마디. "
             "\"다른 버전\"은 after_bar(결과에 나온 값)와 version + 1.",
             AddSectionsArgs,
             add_sections,
+        ),
+        Tool(
+            "shape_sections",
+            "이은 구간을 다듬는다: 구간 안에서 악기가 빠졌다 들어오거나 건반이 코드만 치게 하고(scenes), 사용자가 말하면 뒤 네 마디의 코드를 바꾸고(halves), 구간이 바뀌는 자리마다 넘기는 소리(크래시 · 탐 · 멈춤 · 커지는 소리 · 쿵)를 고른다. "
+            "add_sections 결과의 scenes · joints를 보고 이어서 한 번 부르고, 이미 만든 곡에서 한 자리만 바꿀 때도 쓴다. 이미 비우거나 멈춘 자리를 다시 이어 치게는 못 한다.",
+            ShapeSectionsArgs,
+            shape_sections,
         ),
         Tool(
             "read_rhythm",

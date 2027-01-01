@@ -67,6 +67,10 @@ NO_SOUNDS = (
     "(시스템) 아직 악기를 고르지 않아서 임시 소리 그대로야. 방금 받은 sounds 후보에서 이 곡의 장르 · 분위기에 맞는 소리를 트랙과 드럼 lane마다 골라 "
     "set_sounds를 부른 다음 다시 답해."
 )
+NO_JOINTS = (
+    "(시스템) 구간 안에서 아직 아무도 들고 나지 않고, 넘기는 소리는 임시로 뽑은 그대로야. 방금 받은 scenes · joints와 이 곡의 분위기, 사용자가 한 말을 보고 골라 shape_sections를 부른 다음 다시 답해."
+)
+NAGS = {"set_sounds": NO_SOUNDS, "shape_sections": NO_JOINTS}  # 결과에 고를 것이 있는데 안 고르고 답하면 한 번씩 다시 묻는다
 NOT_EDITED = (
     "(시스템) 아직 도구를 하나도 부르지 않아서 곡은 그대로야. 편집하려면 알맞은 도구를 불러. "
     "편집할 게 아니면 바꿨다 · 미리보기로 만들었다고 말하지 말고 다시 답해."
@@ -190,7 +194,9 @@ def run_agent(
     out = AgentResult(reply="", model=llm.model)
     emit = on_event or (lambda kind, data: None)
 
-    nudged = asked_sounds = unpicked = False
+    nudged = False
+    todo: list[str] = []  # 아직 안 고른 것 (NAGS)
+    asked: set[str] = set()
     plan = None  # 이번 명령에서 choose_chords로 고른 코드
     for round_no in range(1, max_steps + 1):
         emit("thinking", {"round": round_no})
@@ -206,9 +212,9 @@ def run_agent(
                 nudged = True
                 messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": NOT_EDITED}]
                 continue
-            if unpicked and not asked_sounds:  # 편곡만 하고 악기를 안 골랐다. 한 번만 다시 묻는다
-                asked_sounds = True
-                messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": NO_SOUNDS}]
+            if left := [x for x in todo if x not in asked]:
+                asked.add(left[0])
+                messages += [{"role": "assistant", "content": reply.text}, {"role": "user", "content": NAGS[left[0]]}]
                 continue
             out.reply = track_names(plain(reply.text), draft) or "알겠어요."
             break
@@ -241,8 +247,9 @@ def run_agent(
                 draft, step, content = _run_call(draft, call.name, call.arguments)
                 if call.name == "choose_chords" and step.ok:
                     plan = draft.chord_plan
-            if step.ok and (call.name in ("set_sounds", START_OVER) or "sounds" in (content.get("data") or {})):
-                unpicked = call.name not in ("set_sounds", START_OVER)
+            if step.ok:
+                new = [] if call.name in NAGS else [x for x, data in (("set_sounds", "sounds"), ("shape_sections", "joints")) if data in (content.get("data") or {})]
+                todo = [] if call.name == START_OVER else [*(x for x in todo if x != call.name and x not in new), *new]
             out.steps.append(step)
             emit("tool_done", step.model_dump())
             messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(content, ensure_ascii=False)})

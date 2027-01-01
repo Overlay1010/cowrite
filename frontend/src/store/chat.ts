@@ -65,6 +65,7 @@ const TOOL_LABELS: Record<string, string> = {
   generate_bassline: '베이스 만들기',
   generate_melody: '멜로디 만들기',
   add_sections: '곡 구간 잇기',
+  shape_sections: '이은 구간 다듬기',
   read_rhythm: '구간 리듬 읽기',
   play_sections: '구간마다 연주 짜기',
   list_sounds: '악기 후보 보기',

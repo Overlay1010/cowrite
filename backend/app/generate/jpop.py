@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from itertools import product
 from random import Random
 
-from app.generate.links import link
 from app.harmony import ChordSpan
 from app.harmony.analyze import melody_ids
 from app.harmony.reharm import INTERVALS
@@ -129,7 +128,7 @@ def _first_bar(tune: list[Note], bar: int) -> tuple[tuple[int, int], ...]:
 
 
 class _Band:
-    varied = False  # 구간을 넘기는 방법을 곡마다 고르나 (연주표의 장르)
+    varied = False  # 구간을 넘기는 방법을 LLM이 고르나 (연주표의 장르). 고른 자리만 나중에 멈춘다
 
     def __init__(self, project: Project, chords: list[ChordSpan], kinds: list[str], feel: _Feel = _Feel()):  # noqa: B008
         self.feel = feel
@@ -173,7 +172,7 @@ class _Band:
 
     def stop(self, b: int) -> bool:
         """후렴 바로 앞 마디: 반 마디 멈춘다"""
-        return self.kinds[b] == "pre" and b + 1 < self.n and self.kinds[b + 1] == "chorus" and (not self.varied or link(self.seed, b + 1, "chorus").stop)
+        return self.kinds[b] == "pre" and b + 1 < self.n and self.kinds[b + 1] == "chorus" and not self.varied
 
     def pushes(self, b: int) -> bool:
         """이 마디 끝에서 다음 코드를 반 박 당겨 치나"""

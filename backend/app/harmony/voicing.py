@@ -259,6 +259,9 @@ def untangle(notes: list[Note], before: set[tuple[int, float, float]]) -> list[N
     return out
 
 
+LEFT_HAND = 52  # 이 아래에서 베이스와 옥타브로 겹친 음은 왼손
+
+
 def apply_progression(project: Project, base: list[ChordSpan], new: list[ChordSpan]) -> tuple[Project, dict[str, int]]:
     """(새 프로젝트, 트랙 이름별 바뀐 음 수). 원래 project는 고치지 않는다."""
     segs = segments(base, new)
@@ -310,9 +313,14 @@ def apply_progression(project: Project, base: list[ChordSpan], new: list[ChordSp
                 low = stroke[0]
                 floor = None
                 if bass is None and self_bass(notes, low, seg.old, first=k == 0 and notes[low].start <= seg.start + 0.25):
-                    notes[low] = notes[low].model_copy(update={"pitch": bass_note(notes[low].pitch, seg.old, seg.new)})
+                    was = notes[low].pitch
+                    notes[low] = notes[low].model_copy(update={"pitch": bass_note(was, seg.old, seg.new)})
                     floor = notes[low].pitch
-                    stroke = stroke[1:]
+                    # 왼손 옥타브는 옥타브 그대로. 화음으로 보고 가까운 음으로 옮기면 A1+A2가 A1+G#2가 되어 낮은 데서 탁했다 ("너무 이상해", [듣기153])
+                    twins = [i for i in stroke[1:] if notes[i].pitch - was in (12, 24) and notes[i].pitch < LEFT_HAND]
+                    for i in twins:
+                        notes[i] = notes[i].model_copy(update={"pitch": floor + notes[i].pitch - was})
+                    stroke = [i for i in stroke[1:] if i not in twins]
                 if k == 0:
                     opening = (stroke, floor)
                 # 맨 위 음이 바로 아래 음과 5도 넘게 떨어졌으면 화음이 아니라 윗선율 (한 트랙에 섞인 멜로디). 혼자 친 음도 선율처럼

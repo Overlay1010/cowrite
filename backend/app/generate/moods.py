@@ -118,8 +118,8 @@ PLAIN = ("어쿠스틱 기타", "일렉 기타", "피아노", "전자 피아노"
 
 
 def other_loop(moods: list[str], style: str, seed: str, playing: list[int], now: int) -> int:
-    """다른 구간에서 메인 루프를 이어받는 악기. 지금 치는 것과 다른 종류로, 곡마다 다르게. 장르마다 하나로 정해 두어 힙합 2절은 늘 나일론 기타였다 (2026-12-29)"""
-    own = [n for n in CHOICES["arp"].get(style, PLAIN) if not SOUNDS[n].sample and n not in ("신스 리드", "피치카토") and SOUNDS[n].program != now]  # 앞의 둘은 기본 음원이 어색하다
+    """다른 구간에서 메인 루프를 이어받는 악기. 지금 치는 것과 다른 종류로, 곡마다 다르게. 장르마다 하나로 정해 두어 힙합 2절은 늘 나일론 기타였다 (2026-12-29). 장르 목록에 피아노뿐인 멜로딕 트랩도 그래서 목록 밖의 악기까지 본다 (2026-12-30)"""
+    own = [n for n in dict.fromkeys((*CHOICES["arp"].get(style, PLAIN), *OPEN["arp"])) if not SOUNDS[n].sample and n not in ("신스 리드", "피치카토") and SOUNDS[n].program != now]  # 앞의 둘은 기본 음원이 어색하다
     names = [n for n in own if SOUNDS[n].program // 8 != now // 8] or own  # 기타뿐인 장르(트랩 록)는 다른 기타로
     names = [n for n in names if SOUNDS[n].program not in playing] or names or ["어쿠스틱 기타" if now // 8 != 3 else "피아노"]
 

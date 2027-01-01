@@ -75,30 +75,33 @@ def test_uploaded_loop_changes_instead_of_dropping_out():
     t, guitar = tracks["Track 1"], next(x for n, x in tracks.items() if n.startswith("Track 1 · "))
     first, starts = bars(t, 0, 8), lambda x, a, z: {s for s, _ in bars(x, a, z)}
     for a in range(0, 60, 4):
-        assert bars(t, a, a + 4) or bars(guitar, a, a + 4)  # 통째로 비는 네 마디가 없다
-    pre = bars(t, 8, 12)
-    assert starts(t, 8, 12) <= starts(t, 0, 4) and pre != first[:len(pre)] and max(starts(t, 8, 12)) < 14  # 프리: 새 코드로
-    assert bars(t, 12, 20) == [x for x in first if not 14 <= x[0] < 16]  # 후렴: 네 마디 끝 두 박만 비었다 다시
-    assert bars(t, 32, 40) == first and bars(t, 24, 28) == bars(t, 4, 8)
+        assert bool(bars(t, a, a + 4)) != bool(bars(guitar, a, a + 4)) or a in (28, 48, 52)  # 통째로 비는 네 마디도 둘이 같이 치는 데도 없다 (2절 프리만 비우는 곡이 있고, 마지막 후렴은 겹쳐 친다)
+    pre = bars(guitar, 8, 12)
+    assert not bars(t, 8, 12) and starts(guitar, 8, 12) <= starts(t, 0, 4) and len(starts(guitar, 8, 12)) == len(pre)  # 프리: 코드가 바뀌니 메인은 쉬고 다른 악기가 그 멜로디를
+    assert bars(t, 12, 16) == [x for x in bars(t, 0, 4) if x[0] < 14] and bars(t, 32, 36) == bars(t, 0, 4)  # 후렴: 네 마디 끝 두 박만 비었다 다시
+    for a in (16, 24, 36):  # 뒤 네 마디는 다 친다
+        assert starts(t, a, a + 4) == starts(t, 4, 8)
+    assert bars(t, 24, 28) == bars(t, 4, 8)
     assert guitar.program == 24 and guitar.use == "loop" and not bars(t, 20, 24) and not bars(t, 40, 48)  # 2절 앞 절반 · 브리지: 다른 악기로
     assert bars(guitar, 20, 24) == [x for x in bars(t, 0, 4) if x[0] < 14] and starts(guitar, 40, 48) <= starts(t, 0, 8)
-    assert not bars(guitar, 0, 20) and not bars(guitar, 24, 40) and not bars(guitar, 48, 60)
-    assert 0 < len(bars(t, 28, 32)) < len(pre)  # 2절 프리: 1절과 다르게, 덜어서
-    assert set(first) < set(bars(t, 48, 56))  # 마지막 후렴: 옥타브를 겹쳐
+    assert not bars(guitar, 0, 8) and not bars(guitar, 12, 20) and not bars(guitar, 24, 28) and not bars(guitar, 32, 40) and not bars(guitar, 56, 60)
+    assert not bars(t, 28, 32) and bars(guitar, 28, 32) in ([], pre)
+    assert set(first) == set(bars(t, 48, 56)) and starts(guitar, 48, 56) <= starts(t, 48, 56)  # 마지막 후렴: 메인은 그대로, 다른 악기가 그 멜로디를 겹쳐
     assert "Main Loop" not in tracks and "Dark Keys" not in tracks  # 얼굴이 둘이 되지 않게
     chorus = next(x for x in r.data["sections"] if x["kind"] == "chorus")
-    assert chorus["loop"] == "play" and len(chorus["chords"]) == 16 and chorus["chords"][:8] == chorus["chords"][8:]  # 반 마디마다 바뀌는 루프
+    assert chorus["loop"] == "play" and len(chorus["chords"]) == 16  # 반 마디마다 바뀌는 루프
     assert "메인 루프 쉼" not in r.summary and "끝 두 박 비움" in r.summary and "loop_note" not in r.data
 
 
 def test_llm_chooses_each_turn():
     r = whole(riff(), pre="play", chorus="rest", verse2="rest", pre2="thin", chorus2="play", bridge="rest", last="play", outro="rest", swap=[], gap=[], melody=[])
     t = by(r.project)["Track 1"]
-    assert bars(t, 8, 11) == bars(t, 0, 3) and max(s for s, _ in bars(t, 8, 12)) < 14
-    assert not bars(t, 12, 24) and bars(t, 24, 28) == bars(t, 4, 8) and not bars(t, 40, 48) and not bars(t, 56, 59)
+    assert bars(t, 8, 11) == bars(t, 0, 3)
+    assert not bars(t, 12, 24) and {s for s, _ in bars(t, 24, 28)} == {s for s, _ in bars(t, 4, 8)} and not bars(t, 40, 48) and not bars(t, 56, 59)
     assert 0 < len(bars(t, 28, 32)) < len(bars(t, 8, 12))
-    assert [s for s, _ in bars(t, 32, 40)] == [s for s, _ in bars(t, 0, 8)] == [s for s, _ in bars(t, 48, 56)]  # 1절에서 쉰 후렴도 2절에서는 친다
-    assert "after_bar 8" in r.data["loop_note"] and len([x for x in r.project.tracks if x.use == "loop"]) == 1  # 통째로 쉬는 곳이 넷
+    other = [x for x in r.project.tracks if x.use == "loop" and x.id != "t1"]
+    assert len(other) == 1 and all(bars(other[0], a, a + 8) and not bars(t, a, a + 8) for a in (32, 48))  # 1절에서 쉰 후렴은 코드가 새것이라, 2절에서도 다른 악기가 친다
+    assert "after_bar 8" in r.data["loop_note"]  # 통째로 쉬는 곳이 넷
 
 
 def test_swapped_sound_is_one_track_and_stays_in_its_range():
@@ -114,10 +117,10 @@ def test_said_progression_moves_the_loop():
     laid = run_tool(riff(), "arrange", {"style": "trap", "parts": ALL}).project
     r = run_tool(laid, "add_sections", {"sections": ["chorus"], "style": "trap", "chorus_progression": ["Dm", "Bb", "F", "C"]})
     row = r.data["sections"][0]
-    assert row["loop"] in ("vary", "lift") and row["chords"][:4] == ["Dm", "Bb", "F", "C"]
-    t = by(r.project)["Track 1"]
-    low = [p % 12 for s, p in bars(t, 8, 9) if s == 0]
-    assert set(low) <= {2, 5, 9} and {s for s, _ in bars(t, 8, 9)} == {s for s, _ in bars(t, 0, 1)}
+    assert row["loop"] in ("vary", "new") and row["chords"][:4] == ["Dm", "Bb", "F", "C"]
+    t, other = by(r.project)["Track 1"], next(x for n, x in by(r.project).items() if n.startswith("Track 1 · "))
+    assert not bars(t, 8, 16) and {p % 12 for s, p in bars(other, 8, 9) if s == 0} <= {2, 5, 9}
+    assert {s for s, _ in bars(other, 8, 9)} <= {s for s, _ in bars(t, 0, 1)}
 
 
 def test_what_was_said_wins_and_is_told():
@@ -325,7 +328,7 @@ def test_layers_go_through_the_song_together():
     face, chords = t["Track 1"], t["Track 1 · 화음"]
     guitar = next(x for n, x in t.items() if n == "Track 1 · 나일론 기타")
     assert not bars(face, 20, 24) and bars(guitar, 20, 24) and median(n.pitch for n in guitar.notes) > max(n.pitch for n in chords.notes)  # 다른 악기로 바뀌는 것은 얼굴만
-    assert all(bars(chords, a, a + 4) for a in range(0, 60, 4))
+    assert all(bool(bars(chords, a, a + 4)) == (a not in (8, 28, 40, 44)) for a in range(0, 60, 4))  # 코드가 바뀌는 프리 · 브리지에서는 한 사람처럼 다 같이 쉰다
     assert bars(chords, 48, 56) == bars(chords, 12, 20) and len(bars(face, 48, 56)) > len(bars(face, 12, 20))  # 겹치는 것도 얼굴만
 
 
@@ -349,7 +352,7 @@ def test_answers_come_from_different_instruments(monkeypatch):
 
 
 def test_color_sounds_answer_in_the_chorus_and_lead_into_it(monkeypatch):
-    monkeypatch.setattr(form, "link", lambda seed, bar, kind: form.Link(fx="swell" if kind == "chorus" else None))
+    monkeypatch.setattr(form, "link", lambda seed, bar, kind, before=(): frozenset({"swell"} if kind == "chorus" else ()))
     with samples.library(VOICE_PACK):  # 대선율 · 보컬이 곡에 안 맞아 빠져도 후렴으로 들어가는 소리는 있다
         monkeypatch.setattr(arrange, "_fit_layers", lambda p, tracks, args: [t for t in tracks if t.name not in ("Counter", "Vox", "Answer")])
         assert "Swell" in by(whole(packed_loop()).project)
@@ -434,9 +437,11 @@ def test_the_uploaded_melody_is_sung_differently_when_it_comes_back():
         new, old = set(bars(t, 16, 20)), set(bars(u, 16, 20))
         assert new != old and len(new & old) > len(old) / 2 and {x for x in new if x[1] < 60} == {x for x in old if x[1] < 60}  # 반 넘게 같고 왼손은 그대로
         seen |= {tuple(bars(t, 16, 20)), tuple(bars(t, 36, 40))}
-        quiet = [x for x in range(0, 60, 4) if not bars(t, x, x + 4)]
-        assert len(quiet) == 1 and quiet[0] in (8, 28, 40) and any(bar for n in ("Pad", "Air Pad") if n in by(a) for bar in bars(by(a)[n], quiet[0], quiet[0] + 4))
-        rests.add(quiet[0])
+        assert [x for x in range(0, 60, 4) if not bars(t, x, x + 4)] == [8, 28, 40, 44]  # 코드가 바뀌는 프리 · 브리지에서는 다른 악기가 받는다
+        other = next(x for n, x in by(a).items() if n.startswith("Track 1 · "))
+        quiet = tuple(x for x in (8, 28, 40, 44) if not bars(other, x, x + 4))
+        assert quiet in ((), (28,)) and all(any(bars(by(a)[n], x, x + 4) for n in ("Pad", "Air Pad") if n in by(a)) for x in quiet)  # 곡에 따라 2절 프리만 밴드와 패드가
+        rests.add(quiet)
     assert len(seen) >= 4 and len(rests) >= 2  # 후렴마다, 곡마다 다르게
 
 

@@ -239,6 +239,8 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
             continue
         if part.name == "Hats":
             out.append(_hats(part, r))
+        elif part.kind == "guitar" and part.role == "extra":  # 손이 오가는 순서가 있어 자리를 옮기지 않고 다른 주법으로
+            out.append(replace(part, rows={**part.rows, "all": r.choice(guitar.PICKS)}))
         elif part.kind == "drum":  # 백비트는 두고 여린 장식음 · 림만
             out.append(_moved(part, _moves(r, {0, 4, 8, 12}, [part])))
         elif part.name == "Counter":
@@ -250,6 +252,41 @@ def fresh(sheet: Sheet, seeds: dict[str, str]) -> Sheet:
             out.append(_moved(part, _moves(r, {0}, [part])))
     rows = {p.name: p.rows for p in out}
     return replace(sheet, parts=tuple(replace(p, rows=rows[p.follow]) if p.follow else p for p in out))
+
+
+# 이은 구간에서 반주가 달라지는 길. 기타 · 벨의 표가 한두 마디 한 줄이라 곡 내내 그것만 되풀이했다: 한 악기가 네 마디마다 새로 치는 몫이 사람 곡 69%, 앱 41% (2026-12-31)
+# same = 앞에서 치던 대로, turn = 치던 것과 새 줄을 번갈아, more = 촘촘히, less = 성기게
+GROW = {"chorus": ("same", "turn", "turn", "more"), "verse2": ("same", "turn", "turn", "less"), "chorus2": ("same", "turn", "more"), "bridge": ("turn", "less"), "last": ("turn", "more", "more")}
+FIGURES = {
+    "less": (("1-----3---------", "2-----------1---"), ("1-------3-------", "2---------------"), ("....1---3-------", "2-------1-------"), ("1---2-----------", "3-----------....")),
+    "turn": (("1...3...2...4...", "1...3...2.3.4..."), ("1..2..3.1..2..3.", "1..2..3.1..3.2.."), ("1..3..2...3..1..", "..2..3..1...2..."), ("..1...3...2...4.", "..1...3...4.3.2."), ("1..2..3...2.....", "3..2..1.....2...")),
+    "more": (("1.2.3.4.3.2.3.4.", "1.2.3.4.5.4.3.2."), ("1.3.2.3.4.3.2.3.", "1.3.2.3.4.3.2.1."), ("1..3..2.1..3..4.", "1..3..2.4..3..2."), ("3.1.2.1.4.1.2.1.", "3.1.2.1.5.1.4.1.")),
+}
+SPARSE, SHORT_GATE = 2, .8  # 마디에 이만큼 넘게 치지 않거나 짧게 끊어 치는 줄은 리듬을 두고 음만 바꾼다 (길게 까는 현 · 뮤트 기타)
+TURNED = ("132", "213", "231", "312", "321")
+HIGHER = (3, 5)  # 반음. 화음은 자리바꿈만
+
+
+def grown(sheet: Sheet, slot: str, kind: str, seed: str) -> Sheet:
+    """이은 구간(slot, 밴드에게는 kind)에서 다르게 칠 반주 파트만 새 줄로. 베이스 · 킥과 맞물린 건반과 장르의 얼굴 리듬은 두고, 한 파트도 안 바뀔 수 있다"""
+    def grow(part: Part, slot: str = slot) -> Part:
+        r, at = Random(f"{seed}:{slot}:{part.name}"), kind if kind in part.rows else "all"
+        picked = part.kind == "guitar" and part.role == "extra"
+        way = r.choice(GROW.get(slot, ("same",)))
+        if way == "same" and slot == "chorus2":  # 1절 후렴에서 치던 대로
+            return grow(part, "chorus")
+        if way == "same" or part.fixed or part.kind not in ("arp", "chord") and not picked or part.answer or not part.rows.get(at):
+            return part
+        if part.kind == "chord":
+            return replace(part, low=part.low + r.choice(HIGHER)) if part.role == "extra" and not part.shape else part  # 패드는 올리면 메인과 같은 높이에서 반음으로 붙는다 (일곱 장르에서 370 -> 902박)
+        old = part.rows[at]
+        if sum(len(_read(row)) for row in old) <= SPARSE * len(old) or part.gate < SHORT_GATE:
+            turned = str.maketrans("123", r.choice(TURNED))
+            new = tuple(row.translate(turned) for row in old)
+            return replace(part, rows={**part.rows, at: (*old, *new) if way == "turn" else new})
+        new = r.choice([f for f in (guitar.PICKS if picked else FIGURES[way]) if f != old])
+        return replace(part, rows={**part.rows, at: (old[0], new[0], old[-1], new[1]) if way == "turn" else new})
+    return replace(sheet, parts=tuple(grow(p) for p in sheet.parts))
 
 
 def unplugged(sheet: Sheet, seed: str) -> Sheet:
@@ -284,4 +321,4 @@ def pick(sheet: Sheet, seed: str, tune: list[Note]) -> str:
     return max((f"{seed}:{k}" for k in range(2 if _sets(sheet) else TAKES)), key=meet)  # 묶음은 일곱뿐이라 많이 견주면 같은 노래는 늘 같은 것이 된다
 
 
-__all__ = ["fresh", "moves_for", "pick", "unplugged"]
+__all__ = ["GROW", "fresh", "grown", "moves_for", "pick", "unplugged"]

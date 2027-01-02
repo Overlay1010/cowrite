@@ -91,6 +91,7 @@ def offer(project: Project, args: dict, run: Callable[[Project, dict], ToolResul
     return ToolResult(
         summary=f"{f'{TITLE.get(broad, '힙합')}의 갈래' if (broad := args.get('style')) else '장르'}를 말하지 않아서 {names} 반주를 카드로 보여 줬어요 (아직 깔지 않음)",
         data={"offered": made, "tell": "아직 아무것도 깔지 않았다. 카드에서 '들어 보기'로 듣고 '이걸로 깔기'로 고르라고, 다른 장르는 말해 달라고 한두 문장으로만. "
+                                       "처음부터 끝까지 한 곡을 부탁했으면, 카드는 반주만 깔아 주니 고른 다음 '끝까지 한 곡으로'라고 말해 달라고 덧붙여. "
                                        "깔았다고 말하지 말고 arrange를 다시 부르지 마"},
         view={"genres": {"version": project.version, "args": args, "options": made,
                          "more": [{"style": s, "title": TITLE[s]} for s in order if s not in {m["style"] for m in made}]}})

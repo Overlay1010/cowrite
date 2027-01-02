@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agent.loop import _run_call
+from app.agent.prompt import system_prompt
 from app.main import app
 from app.models.project import Note, Project, Track
 from app.store.memory import ProjectStore, store
@@ -28,6 +29,8 @@ def test_no_genre_offers_three_and_touches_nothing():
     assert all("드럼" in c["sounds"] for c in cards) and "아직 깔지 않음" in r.summary
     assert "arrange" in run_tool(tune(), "arrange", {"parts": WHOLE, "style": "rnb"}).view  # 장르를 말하면 바로
     assert run_tool(tune(), "arrange", {"parts": WHOLE[:2]}).project is not None  # 집어 말한 파트도 바로
+    assert all(run_tool(tune(), "arrange", {"parts": [p for p in WHOLE if p["role"] != r]}).project is None for r in ("keys", "arp", "pad"))  # LLM이 하나를 빠뜨려도 카드 (2027-01-02)
+    assert run_tool(tune(), "arrange", {"parts": WHOLE[:4], "picked": True}).project is not None
     assert {c["style"] for c in cards} | {c["style"] for c in r.view["genres"]["more"]} == set(TITLE)  # 나머지도 화면에서 고를 수 있다
 
 
@@ -104,3 +107,13 @@ def test_earlier_edits_stay_under_the_cards(tmp_path):
     later = ProjectStore(db)  # 서버를 다시 켜도
     under, labels = later.under_preview(p.id)
     assert under.tempo == 100 and labels == ["템포 100"] and later.preview(p.id).labels == ["템포 100", "힙합"]
+
+
+def test_laid_band_is_told_and_never_stacked():
+    """카드로 깐 뒤 "끝까지 한 곡으로"에 LLM이 또 깔아 킥 · 스네어 · 베이스가 두 벌씩 쌓였다"""
+    p = run_tool(tune(), "arrange", {"parts": WHOLE, "style": "rnb"}).project
+    assert "style rnb" in system_prompt(p) and "style rnb" not in system_prompt(tune())
+    for style in ("rnb", "trap"):
+        q = run_tool(p.model_copy(update={"version": 2}), "arrange", {"parts": WHOLE, "style": style}).project
+        names = [t.name for t in q.tracks]
+        assert len(names) == len(set(names)) and "Melody" in names and q.band.style == style and set(q.band.tracks.values()) <= {t.id for t in q.tracks}

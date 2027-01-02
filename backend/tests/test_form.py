@@ -66,7 +66,7 @@ def test_minor_song_lands_on_its_own_tonic():
     am = p.model_copy(update={"tracks": [t.model_copy(update={"notes": []}) for t in p.tracks if t.name == "Melody"]})
     notes = [Note(pitch=x, start=b * 4 + i, duration=0.9) for b in range(8) for i, x in enumerate([(69, 72, 76, 69), (65, 69, 72, 69), (74, 69, 65, 69), (71, 68, 64, 68)][b % 4])]
     am.tracks[0] = am.tracks[0].model_copy(update={"notes": notes})
-    q = run_tool(am, "arrange", {"parts": PARTS, "progression": ["Am", "F", "Dm", "E"]}).project
+    q = run_tool(am, "arrange", {"parts": PARTS, "picked": True, "progression": ["Am", "F", "Dm", "E"]}).project
     r = run_tool(q, "add_sections", {})
     assert r.data["key"] == "A minor" and r.data["sections"][1]["chords"][-1] == "Am"
 

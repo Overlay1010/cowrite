@@ -46,7 +46,7 @@ def test_levels_follow_the_chorus_the_song_already_has():
 
 @pytest.mark.parametrize("style", [None, "lofi", "soul"])
 def test_long_songs_build_up_by_themselves(style):
-    res = arrange(song(32), ArrangeArgs(parts=ALL, style=style))
+    res = arrange(song(32), ArrangeArgs(parts=ALL, style=style, picked=style is None))
     energy = bar_energy(res.project, 32)
     assert sum(energy[8:16]) / 8 - sum(energy[:8]) / 8 >= 0.07
     assert "1~8 · 17~24마디는 단순하게" in res.summary
@@ -62,7 +62,7 @@ def test_long_songs_build_up_by_themselves(style):
 @pytest.mark.parametrize("bars", [16, 24])
 def test_short_songs_keep_every_part_in(style, bars, monkeypatch):
     """"너무 짧은곡에서 빼고 넣고가있으면 안돼" (2026-12-21)"""
-    args = ArrangeArgs(parts=ALL, style=style)
+    args = ArrangeArgs(parts=ALL, style=style, picked=style is None)
     res = arrange(song(bars), args).project
     monkeypatch.setattr("app.tools.arrange.levels", lambda *a: [])
     plain = arrange(song(bars), args).project

@@ -297,3 +297,12 @@ def test_minor_scale_chords_keep_the_key_spelling():
     a = analyze(song(gsm, cs, fs, ds, gsm))
     assert a.key.name == "G# minor"
     assert "F#" in [x.name for x in a.chords]
+
+
+def test_melody_in_the_same_hand_does_not_rename_the_chord():
+    """Eb Gb Bb을 짚고 옥타브로 Gb → F를 부르면 Gbmaj7/Eb라고 읽어 패드가 F를 깔고 메인의 Gb와 부딪혔다. 조는 C♮이 있으니 B♭단조"""
+    def bar(at, chord, tune):
+        return [Note(pitch=p, start=at, duration=3.9) for p in chord] + [Note(pitch=p + o, start=at + s, duration=d) for p, s, d in tune for o in (0, 12)]
+    notes = [n for k in range(4) for n in (*bar(8 * k, (51, 54, 58), [(66, 0, 3.4), (65, 2, 2)]), *bar(8 * k + 4, (46, 49, 53), [(61, 0, 3.9), (60, 2, 1.9)]))]
+    r = analyze(Project(id="k", tracks=[Track(id="t", name="Piano", program=0, notes=notes)]))
+    assert {c.root for c in r.chords} == {3, 10} and all(c.bass == c.root for c in r.chords) and r.key.name == "Bb minor"

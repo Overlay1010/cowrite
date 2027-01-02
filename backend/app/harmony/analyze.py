@@ -124,8 +124,8 @@ class ChordSpan:
     score: float  # 근음 판단 점수 (높을수록 확실)
 
 
-def _weights(tones: list[Tone], start: float, end: float) -> tuple[list[float], int | None, list[float], set[int], bool]:
-    """구간에서 12음이 울린 길이(가중치 반영), 베이스음, 화음 트랙 안에서 충분히 울린 음, 베이스가 밀집 화음의 맨 아래인지.
+def _weights(tones: list[Tone], start: float, end: float) -> tuple[list[float], int | None, list[float], set[int], str]:
+    """구간에서 12음이 울린 길이(가중치 반영), 베이스음, 화음 트랙 안에서 충분히 울린 음, 베이스가 밀집 화음의 맨 아래인지("close", 그 화음이 기본 자리 3화음이면 "triad").
 
     베이스 = 구간 첫 박에 울리는 가장 낮은 음 (왈츠의 "쿵"처럼 첫 박 음이 베이스다).
     첫 박에 울리는 음이 없으면, 같은 음높이 길이를 합쳐 구간의 1/4 이상 울린 음 중 가장 낮은 음
@@ -157,12 +157,13 @@ def _weights(tones: list[Tone], start: float, end: float) -> tuple[list[float], 
         first.append(min(late))
     own = {pc for tw in by_track.values() for pc in range(12) if tw[pc] >= sum(tw) * TRACK_SHARE}
     if not by_pitch:
-        return w, None, wh, own, False
+        return w, None, wh, own, ""
     span = end - start
     pool = first or [p for p, d in by_pitch.items() if d >= span * 0.25] or list(by_pitch)
     low = min(pool)
     above = [p for p in pool if p % 12 != low % 12]
-    return w, low % 12, wh, own, bool(above) and min(above) - low < CLOSE_BASS
+    triad = [p - low for p in sorted(set(above))[:2]] in ([3, 7], [4, 7])
+    return w, low % 12, wh, own, "" if not above or min(above) - low >= CLOSE_BASS else "triad" if triad else "close"
 
 
 def _chord_struck(tones: list[Tone], t: float) -> bool:
@@ -230,18 +231,21 @@ def _quality(present: set[int]) -> str:
 
 def name_chord(
     w: list[float], bass: int | None, flats: bool, wh: list[float] | None = None, own: set[int] | None = None,
-    close_bass: bool = False,
+    close_bass: str = "",
 ) -> tuple[int | None, str, str, float]:
     """(근음, 이름, 종류, 점수). 울린 음이 없으면 근음 None · "N.C.".
 
     own: 화음 트랙 안에서 충분히 울린 음 (_weights) — 짧게 짚은 코드음도 울린 음으로 넣는다.
-    close_bass: 베이스가 밀집 화음의 맨 아래 음이면 근음 가산점 없이 고른다 (슬래시 표기는 그대로).
+    close_bass: 베이스가 밀집 화음의 맨 아래 음이면 근음 가산점 없이 고른다 (슬래시 표기는 그대로). 맨 아래가 기본 자리 3화음("triad")인데
+    고른 근음의 5음이 안 울리면 베이스가 근음이다: Eb Gb Bb 위에서 같은 손이 아닌 멜로디가 Gb → F를 치면 Gbmaj7/Eb라고 읽어 패드가 F를 깔았다 (2027-01-01)
     """
     if sum(w) <= 1e-6:
         return None, "N.C.", "", 0.0
     root, score = _best_root(w, None if close_bass else bass)
     top = max(w)
     own = own or set()
+    if close_bass == "triad" and bass is not None and root != bass and w[(root + 7) % 12] < top * PRESENT:
+        root = bass
     present = {(pc - root) % 12 for pc in range(12) if w[pc] >= top * PRESENT or pc in own}
     # 덧붙인 음(9 · 11 · 13)은 화음 트랙에서 울렸을 때만 (멜로디의 지나가는 음은 빼고)
     if wh is not None and sum(wh) > 1e-6:
@@ -414,6 +418,9 @@ def decide_key(hist: list[float], spans: list["ChordSpan"]) -> KeyInfo:
         ranked.sort(key=lambda x: x[1:] == ((t + 5) % 12, "minor"), reverse=True)
         if ranked[0][2] == "major":
             ranked.insert(0, (ranked[0][0], (t + 5) % 12, "minor"))
+    # E♭m – B♭m을 되풀이하며 C♮을 치는 루프는 E♭단조(i – v, 6음은 C♭)가 아니라 B♭단조(iv – i)다 (2027-01-01)
+    if m == "minor" and (7, "min") in heard and (5, "maj") not in heard and hist[(t + 9) % 12] > 0 and not hist[(t + 8) % 12]:
+        ranked.sort(key=lambda x: x[1:] == ((t + 7) % 12, "minor"), reverse=True)
     best, second = ranked[0], ranked[1]
     name = _key_name(best[1], best[2])
     alts = [_key_name(t, m) for _, t, m in ranked[1:3]]

@@ -1011,7 +1011,9 @@ def _no_genre(project: Project, args: ArrangeArgs) -> bool:
     """장르를(힙합 · 팝 · 하우스처럼 큰 이름이면 갈래를) 말하지 않고 반주를 통째로 부탁했나 → 카드로 고르게 (3/4박자는 장르 연주가 없어 그대로 깐다)"""
     known = project.band.style if project.band else None
     broad = args.style in (None, "hiphop") or args.ask and args.style in genres.KINDS and known not in genres.KINDS[args.style]
-    return broad and not args.picked and {p.role for p in args.parts} >= {"drums", "bass", "keys", "arp", "pad"} and project.beats_per_bar == 4
+    said = {p.role for p in args.parts}
+    whole = {"drums", "bass"} <= said and len(said & {"keys", "arp", "pad"}) >= 2  # LLM이 하나(arp)를 빠뜨리면 카드 없이 팝 드럼이 깔렸다 (2027-01-02)
+    return broad and not args.picked and whole and project.beats_per_bar == 4
 
 
 def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
@@ -1019,6 +1021,9 @@ def arrange(project: Project, args: ArrangeArgs) -> ToolResult:
         return genres.offer(project, args.model_dump(mode="json", exclude_none=True, exclude={"ask"}), lambda p, a: arrange(p, ArrangeArgs.model_validate(a)))
     if args.style == "hiphop":
         args = args.model_copy(update={"style": "trap"})
+    if project.band and not args.picked and {"drums", "bass"} <= {p.role for p in args.parts if not p.bars}:  # 카드로 깐 밴드 위에 또 깔려 드럼 · 베이스가 두 벌이었다 (2027-01-01)
+        old = set(project.band.tracks.values())
+        project = project.model_copy(update={"tracks": [t for t in project.tracks if t.id not in old], "band": None})
     song, seen = settle(project, args.given, guess=True)
     done = _arrange(song, args)
     if not seen:

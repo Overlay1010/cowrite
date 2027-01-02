@@ -11,17 +11,19 @@ from app.harmony import ChordSpan
 from app.harmony.analyze import KeyInfo
 from app.harmony.dress import dress
 from app.harmony.harmonize import song_chords
+from app.harmony.reharm import INTERVALS
 from app.harmony.voicing import apply_progression
 from app.models.phrase import Phrase
 from app.models.project import Note, Project, Track
 from app.tools import form, run_tool, samples
+from app.tools.arrange import band_mark
 from app.tools.base import ToolError
 
 CHORDS = ((57, 60, 64), (53, 57, 60), (55, 60, 64), (55, 59, 62))
 
 
-def song(i=0, style="kpop"):
-    notes = [Note(pitch=p, start=4 * b, duration=4) for b in range(8) for p in CHORDS[b % 4]]
+def song(i=0, style="kpop", bars=8):
+    notes = [Note(pitch=p, start=4 * b, duration=4) for b in range(bars) for p in CHORDS[b % 4]]
     p = Project(id=f"s{i}", tempo=120, tracks=[Track(id="t1", name="Chords", notes=notes, use="chords")])
     return run_tool(p, "arrange", {"style": style, "parts": [{"role": r} for r in ("drums", "bass", "keys", "arp", "pad")]}).project
 
@@ -346,3 +348,114 @@ def test_uploaded_left_hand_keeps_its_chord():
     left = [Note(pitch=24 + c.root, start=c.start, duration=4, velocity=90) for c in chords]
     roots = lambda notes: [[c.root for c in dress(chords, key, notes, str(s), "melodic")] for s in range(40)]  # noqa: E731
     assert any(r != [8, 1, 6, 8] * 2 for r in roots([])) and all(r == [8, 1, 6, 8] * 2 for r in roots(left))
+
+
+def test_someone_always_plays_when_the_band_steps_out():
+    """메인을 쉬게 한(rest) 브리지에서 드럼 · 베이스까지 비우면(break) 여덟 마디 내내 패드만 남았다"""
+    p = looped()
+    q = run_tool(p, "add_sections", {"sections": ["pre", "chorus", "second", "bridge"], "style": "melodic", "loop": {"bridge": "rest"}, "beat": {"bridge": "break"}}).project
+    bridge = next(x for x in q.form if x.kind == "bridge")
+    sung = [n for t in q.tracks if t.use == "loop" for n in t.notes if (bridge.start - 1) * 4 <= n.start < bridge.end * 4]
+    assert len(sung) >= 8
+
+
+def test_the_other_instrument_is_never_the_same_piano():
+    """swap_to에 메인과 같은 피아노를 적어 바뀐 코드를 같은 피아노가 이어 쳤다"""
+    p = looped()
+    now = p.tracks[0].program
+    q = run_tool(p, "add_sections", {"sections": ["pre", "chorus"], "style": "melodic", "loop": {"pre": "vary", "swap_to": now}}).project
+    other = [t for t in q.tracks if t.use == "loop" and t.id != "t1"]
+    assert other and all(t.program != now for t in other)
+
+
+def test_four_bar_main_still_gets_an_eight_bar_verse():
+    """네 마디 메인으로 끝까지 만들면 1절이 8초 만에 끝났다 (2027-01-02)"""
+    p = song(3, bars=4)
+    assert p.bar_count == 4
+    q = run_tool(p, "add_sections", {"sections": ["intro", "pre", "chorus", "second"], "style": "kpop"}).project
+    assert [(s.kind, s.end - s.start + 1) for s in q.form[1:]] == [("verse", 8), ("pre", 4), ("chorus", 8), ("verse", 8), ("pre", 4), ("chorus", 8)]
+    at, main = (q.form[1].start - 1) * 4, next(t for t in q.tracks if t.id == "t1").notes
+    assert {n.pitch for n in main if at + 16 <= n.start < at + 32} and q.band.mark == band_mark(q, list(q.band.tracks.values()))
+    short = run_tool(p, "add_sections", {"sections": ["pre", "chorus"], "style": "kpop"}).project
+    assert short.form[0].end == 4  # 짧은 곡은 올린 길이 그대로
+
+
+def test_the_first_verse_opens_little_by_little_after_the_intro():
+    """"처음이 벌스인건데 너무 갑자기 확나오네" ([듣기160], 2027-01-02): 인트로 다음 첫 박에 밴드가 다 같이 들어왔다"""
+    whole, ways = ["intro", "pre", "chorus", "second"], set()
+    on = lambda p, a, z: {t.name for t in p.tracks for n in t.notes if (a - 1) * 4 - .05 <= n.start < z * 4 - .05}  # noqa: E731
+    for i in range(8):
+        r = run_tool(song(i), "add_sections", {"sections": whole, "style": "kpop"})
+        p = r.project
+        intro, verse, pre, chorus = p.form[:4]
+        first, full = on(p, verse.start, verse.start + 1), on(p, chorus.start, chorus.end)
+        drums = {t.name for t in p.tracks if t.is_drum}
+        groups = {"드럼" if x in drums else x for x in first - on(p, intro.start, intro.end) - {"Chords"}}  # Chords는 올린 트랙
+        assert len(groups) <= 1, (i, first)
+        assert len(on(p, verse.start, verse.end)) < len(full), i
+        assert "1절은 메인" in r.summary and p.band.mark == band_mark(p, list(p.band.tracks.values()))
+        ways.add((frozenset(first), frozenset(on(p, verse.start, verse.end))))
+    assert len(ways) >= 4
+    told = run_tool(song(1), "add_sections", {"sections": whole, "style": "kpop", "opening": {"first": ["kick", "snare", "hats", "bass"], "then": ["backing"]}}).project
+    soft = run_tool(song(1), "add_sections", {"sections": whole, "style": "kpop", "opening": {"first": ["bass"], "then": ["kick", "hats", "pad"]}}).project
+    v, z = soft.form[1].start, soft.form[1].end + 1
+    loud = lambda p, name, a: [n.velocity for t in p.tracks if t.name == name for n in t.notes if (a - 1) * 4 - .05 <= n.start < a * 4 - .05]  # noqa: E731
+    enter = lambda name: next(b for b in range(v, z) if loud(soft, name, b))  # noqa: E731
+    assert max(loud(soft, "Bass", v)) < .7 * max(loud(soft, "Bass", z)) and enter("Kick") < enter("Pad")  # 여리게 들어와 차츰 세지고, 가운데서는 차례로
+    at = told.form[1].start
+    assert {"Kick", "Bass"} <= on(told, at, at + 1)
+    short = run_tool(song(1), "add_sections", {"sections": whole[:3], "style": "kpop"})  # 짧은 곡은 그대로
+    assert "1절은" not in short.summary and {"Kick", "Bass"} <= on(short.project, short.project.form[1].start, short.project.form[1].start + 1)
+
+
+def test_whole_songs_differ_in_shape():
+    """"구조는 둘다 똑같메?" ([듣기162], 2027-01-02): 처음부터 끝까지면 늘 같은 여섯 구간이었다"""
+    shapes = set()
+    for i in range(12):
+        p = song(i)
+        args = form._shape(p, form.AddSectionsArgs(whole=True))
+        assert args.sections[0] == "intro" and {"chorus", "second"} <= set(args.sections) and not {"bridge", "third"} <= set(args.sections)
+        assert args == form._shape(p, form.AddSectionsArgs(whole=True))
+        shapes.add((*args.sections, args.pre_bars, args.bridge_bars, args.last_chorus))
+    assert len(shapes) >= 6
+    told = form._shape(song(0), form.AddSectionsArgs(whole=True, sections=["intro", "chorus", "second"], last_chorus=8))
+    assert (told.sections, told.last_chorus) == (["intro", "chorus", "second"], 8)
+    assert form._shape(song(0), form.AddSectionsArgs()).sections == ["pre", "chorus"]
+
+
+def test_hook_third_verse_and_long_last_chorus():
+    p = run_tool(song(1), "add_sections", {"sections": ["intro", "hook", "pre", "chorus", "second", "third", "outro"], "style": "kpop", "pre_bars": 8, "last_chorus": 16}).project
+    kinds = [(s.kind, s.end - s.start + 1) for s in p.form]
+    lap = [("verse", 8), ("pre", 8), ("chorus", 8)]
+    assert kinds[1:] == [("chorus", 8), *lap, *lap, *lap[:2], ("chorus", 16), ("outro", 4)]
+    assert all(b.start == a.end + 1 for a, b in zip(p.form, p.form[1:]))
+    assert p.band.mark == band_mark(p, list(p.band.tracks.values()))
+    spans = p.band.chords
+    assert all(abs(a[1] - b[0]) < .01 for a, b in zip(spans, spans[1:]))  # 코드가 비거나 겹치지 않는다
+    hook, first = p.form[1], p.form[4]
+    main = lambda part: [(n.pitch, round(n.start - (part.start - 1) * 4, 2)) for t in p.tracks if t.use == "loop" for n in t.notes if (part.start - 1) * 4 - .05 <= n.start < part.end * 4 - .05]  # noqa: E731
+    assert main(hook) == main(first) and main(hook)
+    on = lambda part: {t.name for t in p.tracks for n in t.notes if (part.start - 1) * 4 - .05 <= n.start < part.end * 4 - .05}  # noqa: E731
+    assert on(hook) < on(first)  # 혼자 치던 인트로 다음이라 반주는 덜어 둔다
+    loud = lambda part: max(n.velocity for t in p.tracks if t.name == "Bass" for n in t.notes if (part.start - 1) * 4 - .05 <= n.start < part.start * 4 - .05)  # noqa: E731
+    assert loud(hook) < .7 * loud(first)  # 그리고 여리게 들어온다
+
+
+def test_short_bridge_then_last_chorus():
+    p = run_tool(song(2), "add_sections", {"sections": ["chorus", "second", "bridge"], "style": "kpop", "bridge_bars": 4}).project
+    assert [(s.kind, s.end - s.start + 1) for s in p.form] == [("verse", 8), ("chorus", 8), ("verse", 8), ("chorus", 8), ("bridge", 4), ("chorus", 8)]
+
+
+def test_new_sections_keep_the_pace_and_home_of_the_main():
+    """"코드도 너무 갑자기바뀌는거같아" ([듣기162], 2027-01-02): 두 마디에 한 번 바뀌던 메인 뒤에 마디마다 바뀌고 E7 · G#7이 나왔다"""
+    notes = [Note(pitch=x, start=b * 4.0, duration=3.9, velocity=80) for b in range(8) for x in ((45, 60, 64, 69) if b % 4 < 2 else (41, 60, 65, 69))]  # Am Am F F
+    seen = set()
+    for i in range(8):
+        p = Project(id=f"calm{i}", tracks=[Track(id="t1", name="Piano", program=0, notes=notes)])
+        p = run_tool(p, "arrange", {"parts": [{"role": x} for x in ("drums", "bass", "keys", "arp", "pad")], "style": "melodic", "picked": True, "given": [{"track_id": "t1", "use": "loop"}]}).project
+        for s in run_tool(p, "add_sections", {"sections": ["pre", "chorus", "second", "bridge"], "style": "melodic", "pre_bars": 4 + i % 2 * 4}).data["sections"]:
+            if s["kind"] in ("pre", "bridge"):
+                assert len(s["chords"]) == (s["bars"][1] - s["bars"][0] + 1) // 2, s  # 한 코드에 두 마디
+                assert all(8 not in {(r + x) % 12 for x in INTERVALS.get(q, (0,))} for r, q, _ in map(parse_chord, s["chords"])), s  # A단조에 G#이 없다
+                seen.add((s["kind"], *s["chords"]))
+    assert len(seen) >= 6
